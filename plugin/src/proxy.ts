@@ -37,7 +37,7 @@ import { setPixelCache } from "./core/pixels.ts";
 import { pruneDiskCaches } from "./core/disk-cache.ts";
 import { REMEMBERED, type SentPrefix } from "./adapters/protocols/anthropic-messages/cache.ts";
 import { readThinkingRecord, recordSent, writeThinkingRecord, type ThinkingRecord } from "./adapters/protocols/anthropic-messages/thinking.ts";
-import { connectUpstream, decodeBody, HOP_BY_HOP, log, outboundProxy, ownRequest, parseBody, readSystemProxy, redactImages, type ParsedBody } from "./core/engine/transport.ts";
+import { connectUpstream, decodeBody, HOP_BY_HOP, log, outboundProxy, ownRequest, parseBody, readSystemProxyAsync, redactImages, type ParsedBody } from "./core/engine/transport.ts";
 import { sendUpstream } from "./core/engine/upstream.ts";
 import { isEntryPoint } from "./core/entry.ts";
 import { LruCache } from "./core/memory.ts";
@@ -181,15 +181,38 @@ async function main(): Promise<void> {
   setPixelCache(pixelCacheDirOf());
   // v0.4: NO_PROXY may name one upstream host and not the other. v0.12: read again after a minute, so turning the
   // system proxy on or off (a VPN app does) reaches a running engine; it used to keep the setting it started with.
+  // Refresh the OS proxy setting asynchronously in a single background flight so /__cam/health and request paths
+  // never block the event loop on reg.exe / scutil.
+  let systemProxy: string | null = await readSystemProxyAsync(2000);
+  let systemProxyAt = Date.now();
+  let refreshingSystemProxy = false;
   const vias = new Map<string, { via: ReturnType<typeof outboundProxy>; at: number }>();
-  const viaOf = (upstream: string) => {
+  const refreshSystemProxy = () => {
+    if (refreshingSystemProxy || Date.now() - systemProxyAt < 60_000) return;
+    refreshingSystemProxy = true;
+    void readSystemProxyAsync(3000).then((next) => {
+      if (next !== systemProxy) vias.clear();
+      systemProxy = next;
+      systemProxyAt = Date.now();
+    }).finally(() => { refreshingSystemProxy = false; });
+  };
+  const viaSnapshot = (upstream: string) => {
+    const now = Date.now();
     const known = vias.get(upstream);
-    if (known && Date.now() - known.at < 60_000) return known.via;
-    const via = outboundProxy(process.env, readSystemProxy, upstream);
-    vias.set(upstream, { via, at: Date.now() });
+    if (known && now - known.at < 60_000) return known.via;
+    if (vias.size >= 64) {
+      for (const [host, entry] of vias) if (now - entry.at >= 60_000) vias.delete(host);
+      if (vias.size >= 64) vias.delete(vias.keys().next().value!);
+    }
+    const via = outboundProxy(process.env, () => systemProxy, upstream);
+    vias.set(upstream, { via, at: now });
     return via;
   };
-  const via = viaOf(UPSTREAM_HOST);
+  const viaOf = (upstream: string) => {
+    refreshSystemProxy();
+    return viaSnapshot(upstream);
+  };
+  const via = viaSnapshot(UPSTREAM_HOST);
   const startedAt = new Date().toISOString();
   // v0.12: an error nothing else caught is logged and the engine carries on: each request is on its own, and exiting
   // ended every request in flight, of every task and session, without a trace (2026-11-22: 238 engines in a month
@@ -310,7 +333,7 @@ async function main(): Promise<void> {
       const clientRoot = req.headers["x-cam-data-dir-id"];
       if (req.headers["x-cam-client"] && (clientRoot === undefined || clientRoot === rootId)) lastClient = Date.now();
       res.writeHead(200, { "content-type": "application/json" });
-      const now = viaOf(UPSTREAM_HOST);
+      const now = viaSnapshot(UPSTREAM_HOST);
       res.end(JSON.stringify({ ok: true, service: ENGINE_SERVICE, pid: process.pid, startedAt, port, build, version, dataDirId: rootId, routingVersion: 1, routingPort: providerPort, upstream: UPSTREAM_HOST, upstreams: [UPSTREAM_HOST, CLAUDE_HOST, OPENAI_API_HOST], via: now ? `${now.host}:${now.port}` : "direct" }));
       return;
     }
@@ -567,8 +590,13 @@ async function main(): Promise<void> {
       const original = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, requestBytes);
       chunks.length = 0;
       const encoding = req.headers["content-encoding"] as string | undefined;
-      const { decoded, parsed } = req.method === "POST" || rewrite || claudeRewrite || coreRewrite ? parseBody(original, encoding) : { decoded: null, parsed: null };
-      measure(decoded, parsed?.json ?? null);
+      const needsMeasure = req.method === "POST" && (
+        (platform === "codex" && (/\/responses$/.test(path) || /\/images\/(generations|edits)$/.test(path))) ||
+        (platform === "claude" && path === "/v1/messages")
+      );
+      const needsParse = rewrite || claudeRewrite || coreRewrite || needsMeasure;
+      const { decoded, parsed } = needsParse ? parseBody(original, encoding) : { decoded: null, parsed: null };
+      if (needsParse) measure(decoded, parsed?.json ?? null);
       if (!rewrite && !claudeRewrite && !coreRewrite) {
         send([{ body: hasBody ? original : null, report: null, edited: false }]);
         return;

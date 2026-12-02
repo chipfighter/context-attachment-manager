@@ -5,7 +5,7 @@
 // pages.
 // Output: sockets, buffers; <data dir>/proxy/<date>.jsonl.
 
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import net from "node:net";
@@ -42,6 +42,24 @@ export function readSystemProxy(): string | null {
     if (process.platform === "darwin") return macProxy(execFileSync("scutil", ["--proxy"], { encoding: "utf8" }));
   } catch { /* no setting readable: connect directly */ }
   return null;
+}
+
+export function readSystemProxyAsync(timeoutMs = 3000): Promise<string | null> {
+  if (process.platform !== "win32" && process.platform !== "darwin") return Promise.resolve(null);
+  const [file, args] = process.platform === "win32"
+    ? ["reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"]]
+    : ["scutil", ["--proxy"]];
+  return new Promise((resolve) => {
+    execFile(file, args, { encoding: "utf8", windowsHide: true, timeout: timeoutMs }, (error, stdout) => {
+      if (error) { resolve(null); return; }
+      if (process.platform === "win32") {
+        if (!/ProxyEnable\s+REG_DWORD\s+0x1/.test(stdout)) { resolve(null); return; }
+        resolve(/ProxyServer\s+REG_SZ\s+(\S+)/.exec(stdout)?.[1] ?? null);
+        return;
+      }
+      resolve(macProxy(stdout));
+    });
+  });
 }
 
 // v0.1: `scutil --proxy` lists the macOS system proxies as "Key : value" lines. Only HTTP(S) proxies are usable here
