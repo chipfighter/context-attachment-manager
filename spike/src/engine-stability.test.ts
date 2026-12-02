@@ -7,7 +7,7 @@ import net from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { buildOf, ENGINE_SERVICE, ensureEngine, probeEngine, watchForClients } from "../../plugin/src/engine.ts";
+import { buildOf, dataDirId, ENGINE_SERVICE, ensureEngine, probeEngine, watchForClients } from "../../plugin/src/engine.ts";
 import { connectUpstream, log } from "../../plugin/src/core/engine/transport.ts";
 import { recordRequest } from "../../plugin/src/core/request-stats.ts";
 
@@ -26,7 +26,7 @@ test("the probe tells a missing engine, a busy one, a starting one and another p
   const startingPort = await listening(starting);
   const other = http.createServer((_req, res) => { res.writeHead(404, { "content-type": "application/json" }); res.end("{\"error\":\"not here\"}"); });
   const otherPort = await listening(other);
-  const engine = http.createServer((_req, res) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: true, service: "codex-attachment-manager", pid: 4242 })); });
+  const engine = http.createServer((_req, res) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: true, service: "codex-attachment-manager", pid: 4242, dataDirId: dataDirId() })); });
   const enginePort = await listening(engine);
   t.after(async () => {
     for (const socket of held) socket.destroy();
@@ -84,9 +84,27 @@ async function startupFixture(t: TestContext) {
   return { port, dir, lock: join(root, "state", "engine-start.lock"), startedPid, version };
 }
 
+test("a custom data directory cannot reuse an engine of another or unknown directory", async (t) => {
+  const { port, dir, startedPid, version } = await startupFixture(t);
+  let advertisedId: string | undefined;
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    ok: true, service: ENGINE_SERVICE, pid: 4242, port, build: buildOf(dir), version, dataDirId: advertisedId,
+  }));
+
+  for (const wrongId of ["0123456789abcdef01234567", undefined]) {
+    advertisedId = wrongId;
+    assert.equal((await probeEngine(port)).kind, "conflict");
+    const result = await ensureEngine({ port, dir, force: true });
+    assert.equal(result.state, "failed");
+    assert.equal(result.bindFailure?.code, "CAM_DATA_DIR_MISMATCH");
+    assert.equal(result.health, null);
+  }
+  assert.equal(existsSync(startedPid), false);
+});
+
 test("an engine that appears before we take the start lock is reused", async (t) => {
   const { port, dir, lock, startedPid, version } = await startupFixture(t);
-  const health = { ok: true, service: ENGINE_SERVICE, pid: 4242, port, build: buildOf(dir), version };
+  const health = { ok: true, service: ENGINE_SERVICE, pid: 4242, port, build: buildOf(dir), version, dataDirId: dataDirId() };
   let probes = 0;
   t.mock.method(globalThis, "fetch", async () => {
     if (++probes === 1) throw new Error("no engine yet");
@@ -105,7 +123,7 @@ for (const waitForPeer of [false, true]) {
   const observation = waitForPeer ? "while waiting for the start lock" : "after taking the start lock";
   test(`a forced install replaces a different build it discovers ${observation}`, async (t) => {
     const { port, dir, lock, startedPid, version } = await startupFixture(t);
-    const old = { ok: true, service: ENGINE_SERVICE, pid: 123_456_789, port, build: "old-build", version };
+    const old = { ok: true, service: ENGINE_SERVICE, pid: 123_456_789, port, build: "old-build", version, dataDirId: dataDirId() };
     const build = buildOf(dir);
     let probes = 0;
     let retired = false;
@@ -118,7 +136,7 @@ for (const waitForPeer of [false, true]) {
       if (new URL(input).pathname === "/__cam/retire") {
         assert.ok(existsSync(lock), "replacement is decided under the start lock");
         retired = true;
-        return Response.json({ retiring: true });
+        return Response.json({ retiring: true, pid: old.pid });
       }
       if (++probes === 1) throw new Error("no engine yet");
       if (!retired) {
@@ -144,7 +162,7 @@ for (const waitForPeer of [false, true]) {
 
 test("an expired start lock still belongs to its live owner", async (t) => {
   const { port, dir, lock, startedPid, version } = await startupFixture(t);
-  const health = { ok: true, service: ENGINE_SERVICE, pid: 4242, port, build: buildOf(dir), version };
+  const health = { ok: true, service: ENGINE_SERVICE, pid: 4242, port, build: buildOf(dir), version, dataDirId: dataDirId() };
   const owner = String(process.pid);
   mkdirSync(dirname(lock));
   writeFileSync(lock, owner);
@@ -162,6 +180,25 @@ test("an expired start lock still belongs to its live owner", async (t) => {
   assert.deepEqual(result.health, health);
   assert.equal(existsSync(startedPid), false);
   assert.equal(readFileSync(lock, "utf8"), owner, "waiting did not clear the peer's lock");
+});
+
+test("an unacknowledged retirement leaves the same live engine alone", async (t) => {
+  const { port, dir, lock, startedPid, version } = await startupFixture(t);
+  const old = { ok: true, service: ENGINE_SERVICE, pid: 123_456_789, port, build: "old-build", version, dataDirId: dataDirId() };
+  const kill = t.mock.method(process, "kill", () => false);
+  t.mock.method(globalThis, "fetch", async (input: string) => {
+    if (new URL(input).pathname === "/__cam/retire") throw new Error("retirement acknowledgement lost");
+    return Response.json(old);
+  });
+
+  const [settled] = await Promise.allSettled([ensureEngine({ port, dir, force: true, waitMs: 100 })]);
+  assert.equal(kill.mock.callCount(), 0);
+  assert.equal(settled.status, "fulfilled");
+  const result = settled.value;
+  assert.equal(result.state, "busy");
+  assert.equal(result.health, null);
+  assert.equal(existsSync(startedPid), false);
+  assert.equal(existsSync(lock), false);
 });
 
 test("a slow process poll cannot overlap or exit an engine after the watch stops", async (t) => {
@@ -182,6 +219,36 @@ test("a slow process poll cannot overlap or exit an engine after the watch stops
   finish(0);
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.deepEqual({ checks, exits }, { checks: 1, exits: 0 });
+});
+
+test("an in-flight request defers idle exit and polling resumes when it finishes", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let finishScan!: (count: number) => void;
+  const firstScan = new Promise<number>((resolve) => { finishScan = resolve; });
+  let active = false;
+  let scans = 0;
+  let exits = 0;
+  const stop = watchForClients(() => { exits++; }, {
+    intervalMs: 5,
+    misses: 1,
+    count: () => ++scans === 1 ? firstScan : Promise.resolve(0),
+    isActive: () => active,
+  });
+  t.after(stop);
+  t.mock.timers.tick(5);
+  active = true;
+  finishScan(0);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(exits, 0);
+
+  t.mock.timers.tick(5);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(exits, 0);
+
+  active = false;
+  t.mock.timers.tick(5);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(exits, 1);
 });
 
 test("a connection the outbound proxy never answers fails after the timeout, and the socket is closed", async (t) => {

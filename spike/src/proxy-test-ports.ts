@@ -1,7 +1,7 @@
 // Probe both engine listeners in separate ranges below the default ephemeral ports used by loopback clients.
 import http from "node:http";
 
-const firstPorts = { h2: 12_000, http: 12_200, provider: 12_400 };
+const firstPorts = { h2: 12_000, http: 12_200, provider: 12_400, perf: 12_600 };
 
 const listen = (server: http.Server, port: number) => new Promise<boolean>(resolve => {
   server.once("error", () => resolve(false));

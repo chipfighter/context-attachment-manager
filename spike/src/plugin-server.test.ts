@@ -6,10 +6,12 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { callTool, fromModel, PANEL_MIME, PANEL_URI, readResource, threadOf, TOOLS } from "../../plugin/src/plugin-server.ts";
+import { callTool, fromModel, PANEL_MIME, PANEL_URI, readResource, threadOf, TOOLS } from "../../plugin/src/mcp-codex.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { line, red, sampleSessions, startThread, THREAD, turn, upload } from "./testfixtures.ts";
 
@@ -176,4 +178,43 @@ test("a panel on a new chat is offered the thread the user just started, and fol
   } finally {
     delete process.env.CAM_DATA_DIR;
   }
+});
+
+test("a core-only stdio session skips Codex/Claude setup, exposes only cam_view_image, and answers early messages", async (t) => {
+  const dataRoot = mkdtempSync(join(tmpdir(), "cam-core-mcp-"));
+  t.after(() => rmSync(dataRoot, { recursive: true, force: true }));
+  const child = spawn(process.execPath, [join(here, "..", "..", "plugin", "src", "plugin-server.ts")], {
+    env: { ...process.env, CAM_HOST: "gemini-cli", CAM_NO_ENGINE: "1", CAM_DATA_DIR: dataRoot },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  const replies: Record<number, any> = {};
+  let buffer = "";
+  let stderr = "";
+  child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString("utf8"); });
+  child.stdout.on("data", (chunk: Buffer) => {
+    buffer += chunk.toString("utf8");
+    for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
+      const message = JSON.parse(buffer.slice(0, end));
+      replies[message.id] = message;
+      buffer = buffer.slice(end + 1);
+    }
+  });
+  const send = (message: object) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  send({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test" } } });
+  send({ id: 2, method: "tools/list" });
+  send({ id: 3, method: "resources/list" });
+  send({ id: 4, method: "resources/read", params: { uri: PANEL_URI } });
+  send({ id: 5, method: "tools/call", params: { name: "cam_view_image", arguments: { ids: ["IMG-001"] } } });
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`no replies; stderr=${stderr}`)), 10_000);
+    const check = setInterval(() => { if (replies[5]) { clearInterval(check); clearTimeout(timer); resolve(); } }, 20);
+  });
+  child.stdin.end();
+  assert.deepEqual(replies[2].result.tools.map((tool: any) => tool.name), ["cam_view_image"]);
+  assert.deepEqual(replies[3].result.resources, []);
+  assert.equal(replies[4].error.code, -32002);
+  assert.equal(replies[5].result.isError, true);
+  assert.equal(existsSync(join(dataRoot, "selection")), false, "Codex selection dir not touched");
+  assert.equal(existsSync(join(dataRoot, "claude")), false, "Claude selection dir not touched");
+  assert.equal(stderr.includes("ExperimentalWarning: SQLite"), false, "SQLite never loaded for core-only host");
 });

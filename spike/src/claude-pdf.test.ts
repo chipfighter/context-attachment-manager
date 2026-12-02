@@ -13,7 +13,8 @@ import { rewriteClaudeBody } from "../../plugin/src/adapters/claude/engine.ts";
 import { pdfFacts } from "../../plugin/src/core/pdf.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { pdfMarker } from "../../plugin/src/core/words.ts";
-import { callClaudeTool, claudeToolsFor, platformToolsFor } from "../../plugin/src/plugin-server.ts";
+import { callClaudeTool, claudeToolsFor } from "../../plugin/src/mcp-claude.ts";
+import { platformToolsFor } from "../../plugin/src/mcp-core.ts";
 import { text, transcript } from "./claude-fixtures.ts";
 import { labelsIn, pdfFile } from "./pdf-fixtures.ts";
 
