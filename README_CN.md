@@ -105,17 +105,18 @@ Agent 自带的压缩、API 侧清理旧工具结果（例如 Anthropic 的 cont
 
 ## 支持的平台
 
-Codex 和 Claude Code 已实测，Codex 和 Claude 桌面版还有面板。下面其他平台也支持，接入是照各平台的代码和文档写的，但我们还没有实际测过。如果你在用其中某个，欢迎[告诉我们用起来怎么样](https://github.com/chipfighter/context-attachment-manager/issues)，能用和不能用都有帮助。
+Codex 和 Claude Code 已实测，Codex 和 Claude 桌面版还带面板。WorkBuddy、Gemini CLI、DeepSeek Harness 和 Hermes Agent 的自动选图接入也已实测跑通。下面其余平台是照各平台的代码和文档写的，尚未实测；如果你在用其中某个，欢迎[告诉我们用起来怎么样](https://github.com/chipfighter/context-attachment-manager/issues)，能用和不能用都有帮助。
 
 | 平台 | 简介 | 接入情况 |
 |---|---|---|
 | [Codex](https://github.com/openai/codex) | OpenAI 的编程智能体，桌面版和命令行 | 自动选图＋面板，已实测 |
 | [Claude Code](https://github.com/anthropics/claude-code) | Anthropic 的编程智能体，桌面版和命令行 | 自动选图＋面板（桌面版），已实测 |
-| [WorkBuddy](https://www.workbuddy.cn) | 腾讯的桌面 AI 工作助手，内置 CodeBuddy | 自动选图，未实测 |
+| [WorkBuddy](https://www.workbuddy.cn) | 腾讯的桌面 AI 工作助手，内置 CodeBuddy | 自动选图，已实测 |
+| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Google 开源的终端智能体 | 自动选图，已实测 |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | DeepSeek 的智能体框架，一切皆插件 | 自动选图（dsh 插件），已实测 |
+| [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Nous Research 开源的终端、桌面与网关智能体 | 自动选图（Hermes 插件），已实测 |
 | [OpenCode](https://github.com/anomalyco/opencode) | 开源的终端编程智能体，能接任意模型服务 | 自动选图，未实测 |
-| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Google 开源的终端智能体 | 自动选图，未实测 |
 | [pi](https://github.com/earendil-works/pi) | 极简、可扩展的终端编程智能体 | 自动选图（pi 扩展），未实测 |
-| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | DeepSeek 的智能体框架，一切皆插件 | 自动选图（dsh 插件），未实测 |
 | [Qwen Code](https://github.com/QwenLM/qwen-code) | 通义千问开源的终端智能体 | 自动选图，未实测 |
 | [Cline](https://github.com/cline/cline) | 开源的编程智能体，VS Code、JetBrains 和终端都能用 | 自动选图，未实测 |
 | [Kilo Code](https://github.com/Kilo-Org/kilocode) | 开源的编程智能体，VS Code、JetBrains 和终端都能用 | 自动选图，未实测 |
@@ -156,7 +157,7 @@ Claude Code 里能。Claude Code 读进来的 PDF，每发一条消息都会把�
 
 ### 支持哪些平台？收费吗？
 
-Codex 和 Claude Code 已实测。WorkBuddy、OpenCode、Gemini CLI、pi、DeepSeek Harness、Qwen Code、Cline、Kilo Code、goose、Cherry Studio 也支持，接入是照各平台的代码和文档写的，还没有实际测过。项目开源，使用 MIT 许可证，不收费。
+Codex、Claude Code、WorkBuddy、Gemini CLI、DeepSeek Harness 和 Hermes Agent 已实测。OpenCode、pi、Qwen Code、Cline、Kilo Code、goose、Cherry Studio 也支持，接入是照各平台的代码和文档写的，还没有实际测过。项目开源，使用 MIT 许可证，不收费。
 
 ### 怎么安装？要用终端吗？
 

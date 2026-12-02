@@ -35,6 +35,7 @@ test("cam connect gives the installed MCP the provider route's engine port and a
   assert.match(config.env.CODEBUDDY_BASE_URL, /^http:\/\/127\.0\.0\.1:18201\/__cam\/routes\/[a-f0-9]{32}$/);
   const mcp = json(join(home, ".workbuddy", ".mcp.json")).mcpServers["context-attachment-manager"];
   assert.deepEqual(mcp.env, { CAM_HOST: "workbuddy", CAM_ENGINE_PORT: "18200", CAM_DATA_DIR: join(home, "cam-data") });
+  assert.equal(mcp.alwaysLoad, true, "WorkBuddy must load cam_view_image eagerly instead of deferring behind ToolSearch");
 });
 
 test("pi uses the installed engine settings and binds MCP and provider headers to the same session after a switch", (t) => {
@@ -79,6 +80,11 @@ test("which platform a shell command runs in, from the variables each one sets",
   assert.equal(detectPlatform({ OPENCODE: "1" }).platform, "opencode");
   assert.equal(detectPlatform({ PI_SESSION_ID: "s", PI_PROVIDER: "anthropic" }).platform, "pi");
   assert.equal(detectPlatform({ DSH_SHELL: "1" }).platform, "dsh");
+  assert.equal(detectPlatform({ HERMES_SESSION_ID: "20261203_000001_abcd" }).platform, "hermes");
+  assert.equal(detectPlatform({ HERMES_SESSION_KEY: "gw-session-1" }).platform, "hermes");
+  assert.equal(detectPlatform({ HERMES_INTERACTIVE: "1" }).platform, "hermes");
+  assert.deepEqual(detectPlatform({ HERMES_HOME: "/home/user/.hermes" }), { platform: null, matches: [] }, "global HERMES_HOME alone must not false-match");
+  assert.equal(detectPlatform({ HERMES_SESSION_ID: "s", CODEX_THREAD_ID: "t" }).platform, null, "nested agent shell: ask");
   assert.equal(detectPlatform({ CLAUDECODE: "1" }).platform, "claude");
   assert.equal(detectPlatform({ CODEX_THREAD_ID: "t" }).platform, "codex");
   assert.equal(detectPlatform({ CODEBUDDY: "1", WORKBUDDY_EXTRA_PATHS: "x" }).platform, "workbuddy");

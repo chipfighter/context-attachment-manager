@@ -256,6 +256,7 @@ async function main(): Promise<void> {
       : found.platform === "codex" ? "Follow the Codex section of INSTALL.md."
       : found.platform === "claude" ? "Follow the Claude Desktop section of INSTALL.md."
       : found.platform === "dsh" ? `dsh plugin --profile ${process.env.DSH_PROFILE || "<your profile>"} add "${join(import.meta.dirname, "adapters", "dsh")}"`
+      : found.platform === "hermes" ? `Copy "${join(import.meta.dirname, "adapters", "hermes")}" to "${join(process.env.HERMES_HOME || join(homedir(), ".hermes"), "plugins", "context-attachment-manager")}", then run: hermes plugins enable context-attachment-manager`
       : `node "${join(import.meta.dirname, "cam.ts")}" connect ${found.platform} --apply`;
     console.log(JSON.stringify({ command, platform: found.platform, matches: found.matches, next }, null, 2));
     return;

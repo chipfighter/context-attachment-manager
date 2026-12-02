@@ -1,6 +1,6 @@
 # Install
 
-The easy way: paste this to your agent (Codex, Claude Desktop's Code tab, WorkBuddy, OpenCode, Gemini CLI, pi, DeepSeek Harness, Qwen Code, Cline, Kilo Code or goose; for Cherry Studio, see [Other agents](#other-agents)) and let it do the steps below for you.
+The easy way: paste this to your agent (Codex, Claude Desktop's Code tab, WorkBuddy, OpenCode, Gemini CLI, pi, DeepSeek Harness, Hermes Agent, Qwen Code, Cline, Kilo Code or goose; for Cherry Studio, see [Other agents](#other-agents)) and let it do the steps below for you.
 
 ```text
 Install the Context Attachment Manager plugin for me, following https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
@@ -21,10 +21,11 @@ Install for the agent the user is talking to you in, and only that one. Which ag
    | `GEMINI_CLI=1` | Gemini CLI | [Other agents](#other-agents) |
    | `PI_SESSION_ID` | pi | [Other agents](#other-agents) |
    | `DSH_SHELL=1` | DeepSeek Harness | [Other agents](#other-agents) |
-| `QWEN_CODE=1` | Qwen Code | [Other agents](#other-agents) |
-| `CLINE_ACTIVE=true` | Cline | [Other agents](#other-agents) |
-| `KILO=1` | Kilo Code | [Other agents](#other-agents) |
-| `GOOSE_TERMINAL=1` | goose | [Other agents](#other-agents) |
+   | `HERMES_SESSION_ID` / `HERMES_SESSION_KEY` / `HERMES_INTERACTIVE=1` | Hermes Agent | [Other agents](#other-agents) |
+   | `QWEN_CODE=1` | Qwen Code | [Other agents](#other-agents) |
+   | `CLINE_ACTIVE=true` | Cline | [Other agents](#other-agents) |
+   | `KILO=1` | Kilo Code | [Other agents](#other-agents) |
+   | `GOOSE_TERMINAL=1` | goose | [Other agents](#other-agents) |
 
    If none matches, or more than one, ask the user which agent this is. For the other agents, `cam detect` (below) checks the same variables and prints the exact command to run next.
 2. **Follow that section only**, and run the commands yourself. Do not edit the agent's settings by hand: the commands back them up and record what they wrote, so they can be undone.
@@ -79,9 +80,9 @@ Then start a new session in the Code tab. There is nothing to set up: the plugin
 
 ## Other agents
 
-WorkBuddy, OpenCode, Gemini CLI, pi, DeepSeek Harness, Qwen Code, Cline, Kilo Code, goose and Cherry Studio get auto-select without a panel: earlier turns' images go out as short placeholders, and the model pulls back the one it needs by its id. These adapters are new and were not tested on the agents themselves yet; please [open an issue](https://github.com/chipfighter/context-attachment-manager/issues) if one does not work for you.
+WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent, OpenCode, pi, Qwen Code, Cline, Kilo Code, goose and Cherry Studio get auto-select without a panel: earlier turns' images go out as short placeholders, and the model pulls back the one it needs by its id. WorkBuddy, Gemini CLI (API-key auth), DeepSeek Harness and Hermes Agent have been tested live; the rest were written from code and docs and are not tested live yet. Please [open an issue](https://github.com/chipfighter/context-attachment-manager/issues) if one does not work for you.
 
-They need [Node.js 24 or later](https://nodejs.org) (`node --version`) and the plugin's code in a folder where it can stay (the agent runs it from there):
+Most of them need [Node.js 24 or later](https://nodejs.org) (`node --version`) and the plugin's code in a folder where it can stay (the agent runs it from there). Hermes Agent uses its own Python runtime and needs no Node.js proxy:
 
 ```bash
 git clone --depth 1 https://github.com/chipfighter/context-attachment-manager.git "$HOME/context-attachment-manager"
@@ -95,7 +96,7 @@ node "$HOME/context-attachment-manager/plugin/src/cam.ts" detect
 
 Run the command it prints under `next`, then restart the agent. What that command does for each agent:
 
-- **WorkBuddy**: `cam connect workbuddy --apply` sets `CODEBUDDY_BASE_URL` under `env` in `~/.workbuddy/settings.json` and adds the plugin's MCP server to `~/.workbuddy/.mcp.json`. A relay address set there before stays the destination.
+- **WorkBuddy**: `cam connect workbuddy --apply` sets `CODEBUDDY_BASE_URL` under `env` in `~/.workbuddy/settings.json` and adds the plugin's MCP server (with `"alwaysLoad": true` so `cam_view_image` is exposed from turn 1 rather than deferred behind ToolSearch) to `~/.workbuddy/.mcp.json`. A relay address set there before stays the destination.
 - **OpenCode**: `cam connect opencode --apply` sets `options.baseURL` of the provider your `model` uses (or `--provider <id>`) in `~/.config/opencode/opencode.json`, and adds the MCP server under `mcp`. A config file with comments is not changed; the command says so, and `cam connect opencode` without `--apply` prints the steps instead.
 - **Gemini CLI**: `cam connect gemini-cli --apply` sets `GOOGLE_GEMINI_BASE_URL` (API key sign-in) or `CODE_ASSIST_ENDPOINT` (Google sign-in) in `~/.gemini/.env`, and adds the MCP server to `~/.gemini/settings.json`. A `.env` in your project folder that sets the same variable wins over it. Vertex AI is not supported.
 - **pi**: `cam connect pi --apply` sets `baseUrl` of the provider pi uses now (or `--provider <name>`) in `~/.pi/agent/models.json`, and lists the plugin's pi extension under `extensions` in `~/.pi/agent/settings.json`. The extension adds the MCP server.
@@ -105,6 +106,7 @@ Run the command it prints under `next`, then restart the agent. What that comman
 - **goose**: `cam connect goose` prints what to put in goose's `config.yaml` (the provider's `<PROVIDER>_HOST` and an extension); this command does not write YAML.
 - **Cherry Studio**: it runs no commands of its own, so run `cam connect cherry-studio --base-url <API host>` yourself, with the API host your provider shows in Cherry Studio's settings, and put the printed address in that field; add the printed MCP server under Settings > MCP Servers.
 - **DeepSeek Harness**: `dsh plugin --profile <profile> add "<folder>/plugin/src/adapters/dsh"` installs the plugin as a dsh bundle. It turns dsh's own image offload off and does what it did, and also offloads earlier turns' images when a new turn starts. The model reads an offloaded image back from the path its placeholder names.
+- **Hermes Agent**: copy (or symlink) `<folder>/plugin/src/adapters/hermes` to `~/.hermes/plugins/context-attachment-manager` (or `$HERMES_HOME/plugins/context-attachment-manager` if `HERMES_HOME` is set), then run `hermes plugins enable context-attachment-manager`. It runs inside Hermes's own Python process across all supported providers (OpenAI Chat, OpenAI Responses / Codex, Anthropic Messages) with zero extra subprocess memory.
 
 Each `cam connect --apply` records the settings it changed and what they held before (in the data folder, see [Your data](#your-data)); it never copies the files, which may hold API keys. It keeps the address the agent used before as the destination: requests go there through the engine. Run it again after an update; it keeps what it found the first time.
 
@@ -179,7 +181,7 @@ Undo the settings first, then restart the agent and delete the folder:
 node "$HOME/context-attachment-manager/plugin/src/cam.ts" disconnect <agent>
 ```
 
-`<agent>` is `workbuddy`, `opencode`, `gemini-cli`, `pi`, `qwen-code`, `cline` or `kilo-code`; for goose and Cherry Studio, put back the address you had by hand. It puts back what was there before, except settings you changed since. For DeepSeek Harness: `dsh plugin --profile <profile> remove dsh-context-attachment-manager`.
+`<agent>` is `workbuddy`, `opencode`, `gemini-cli`, `pi`, `qwen-code`, `cline` or `kilo-code`; for goose and Cherry Studio, put back the address you had by hand. It puts back what was there before, except settings you changed since. For DeepSeek Harness: `dsh plugin --profile <profile> remove dsh-context-attachment-manager`. For Hermes Agent: `hermes plugins disable context-attachment-manager` and remove `~/.hermes/plugins/context-attachment-manager` (or `$HERMES_HOME/plugins/context-attachment-manager`).
 
 Remove the plugin only after this: an agent still pointed at the engine cannot connect once nothing starts it.
 
