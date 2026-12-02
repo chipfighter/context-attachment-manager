@@ -4,7 +4,7 @@
 // Input: temporary folders and environments. Output: test results.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -20,7 +20,7 @@ import { qwenCode } from "../../plugin/src/adapters/qwen-code/platform.ts";
 import { applyEdits, undoEdits } from "../../plugin/src/core/config-edit.ts";
 import { detectPlatform } from "../../plugin/src/platforms.ts";
 
-const temp = () => mkdtempSync(join(tmpdir(), "cam-connect-"));
+const temp = () => realpathSync(mkdtempSync(join(tmpdir(), "cam-connect-")));
 const json = (file: string) => JSON.parse(readFileSync(file, "utf8"));
 const info = { url: "http://127.0.0.1:17892/__cam/routes/" + "a".repeat(32), mcp: { command: "node", args: ["/x/plugin-server.ts"], env: { CAM_HOST: "test" } } };
 
