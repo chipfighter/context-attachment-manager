@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>Codex や Claude Code で、画像の多い長い会話を重くしない。</b><br>以前の画像は ID 付きの一行のプレースホルダーになります。もう一度必要になると、モデルが ID で元画像を取り出します。会話を圧縮したあとも同じです。</p>
+<p align="center"><b>AI エージェントで、画像の多い長い会話を重くしない。</b><br>Codex、Claude Code、WorkBuddy、Gemini CLI、DeepSeek Harness、Hermes Agent などに対応。以前の画像は ID 付きの一行のプレースホルダーになり、もう一度必要になるとモデルが ID で元画像を取り出します。会話を圧縮したあとも同じです。</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="リリース"></a>
@@ -105,17 +105,18 @@ For the original, call cam_view_image with "IMG-004".
 
 ## 対応エージェント
 
-Codex と Claude Code は動作確認済みで、Codex と Claude Desktop にはパネルもあります。ほかのエージェントにも対応しています。接続層は各エージェントのコードとドキュメントをもとに書きましたが、まだ実際には試していません。お使いの方は、動いたかどうか[ぜひ教えてください](https://github.com/chipfighter/context-attachment-manager/issues)。
+Codex と Claude Code は動作確認済みで、Codex と Claude Desktop にはパネルもあります。WorkBuddy、Gemini CLI、DeepSeek Harness、Hermes Agent も自動選択の動作を実機で確認済みです。残りのエージェントは各エージェントのコードとドキュメントをもとに接続層を書きましたが、まだ実機では試していません。お使いの方は、動いたかどうか[ぜひ教えてください](https://github.com/chipfighter/context-attachment-manager/issues)。
 
 | エージェント | 概要 | 対応状況 |
 |---|---|---|
 | [Codex](https://github.com/openai/codex) | OpenAI のコーディングエージェント（デスクトップ版・CLI） | 自動選択＋パネル、動作確認済み |
 | [Claude Code](https://github.com/anthropics/claude-code) | Anthropic のコーディングエージェント（デスクトップ版・CLI） | 自動選択＋パネル（デスクトップ版）、動作確認済み |
-| [WorkBuddy](https://www.workbuddy.cn) | Tencent のデスクトップ AI アシスタント（CodeBuddy 内蔵） | 自動選択、未検証 |
+| [WorkBuddy](https://www.workbuddy.cn) | Tencent のデスクトップ AI アシスタント（CodeBuddy 内蔵） | 自動選択、動作確認済み |
+| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Google のオープンソースのターミナル型エージェント | 自動選択、動作確認済み |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | すべてがプラグインの DeepSeek のエージェント基盤 | 自動選択（dsh プラグイン）、動作確認済み |
+| [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Nous Research のターミナル・デスクトップ・ゲートウェイ向けオープンソースエージェント | 自動選択（Hermes プラグイン）、動作確認済み |
 | [OpenCode](https://github.com/anomalyco/opencode) | どのモデルサービスにもつながるオープンソースのターミナル型エージェント | 自動選択、未検証 |
-| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Google のオープンソースのターミナル型エージェント | 自動選択、未検証 |
 | [pi](https://github.com/earendil-works/pi) | ミニマルで拡張できるターミナル型コーディングエージェント | 自動選択（pi 拡張）、未検証 |
-| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | すべてがプラグインの DeepSeek のエージェント基盤 | 自動選択（dsh プラグイン）、未検証 |
 | [Qwen Code](https://github.com/QwenLM/qwen-code) | Qwen のオープンソースのターミナル型エージェント | 自動選択、未検証 |
 | [Cline](https://github.com/cline/cline) | VS Code・JetBrains・ターミナルで使えるオープンソースのコーディングエージェント | 自動選択、未検証 |
 | [Kilo Code](https://github.com/Kilo-Org/kilocode) | VS Code・JetBrains・ターミナルで使えるオープンソースのコーディングエージェント | 自動選択、未検証 |
@@ -126,7 +127,7 @@ Codex と Claude Code は動作確認済みで、Codex と Claude Desktop には
 
 ## よくある質問
 
-### Codex や Claude Code で、画像の多い会話が重くなるのはなぜですか？
+### AI エージェントで、画像の多い会話が重くなるのはなぜですか？
 
 エージェントはメッセージを送るたびに以前の画像をすべて送り直すため、画像が増えると会話は重くなり、送信できなくなることもあります。Codex では、9 枚のキーフレームがある会話が 42.4 MB になり、再起動や圧縮のあとに送信できませんでした。Context Attachment Manager を入れると、同じリクエストは 0.12 MB でした。
 
@@ -156,7 +157,7 @@ Claude Code では使えます。Claude Code が読み込んだ PDF は、メッ
 
 ### どのエージェントで使えますか？ 無料ですか？
 
-Codex と Claude Code は検証済みです。WorkBuddy、OpenCode、Gemini CLI、pi、DeepSeek Harness、Qwen Code、Cline、Kilo Code、goose、Cherry Studio はアダプターで対応していますが、まだ検証していません。MIT ライセンスのオープンソースで、無料です。
+Codex、Claude Code、WorkBuddy、Gemini CLI、DeepSeek Harness、Hermes Agent は実機で検証済みです。OpenCode、pi、Qwen Code、Cline、Kilo Code、goose、Cherry Studio はアダプターで対応していますが、まだ実機では検証していません。MIT ライセンスのオープンソースで、無料です。
 
 ### どうやってインストールしますか？ ターミナルは必要ですか？
 

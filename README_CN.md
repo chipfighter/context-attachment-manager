@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>让 Codex、Claude Code 里图多的长对话，不再越聊越慢。</b><br>之前的图换成带编号的一行占位；模型要看哪张，按编号取回原图，对话压缩之后也一样。</p>
+<p align="center"><b>让 AI 智能体里图多的长对话，不再越聊越慢。</b><br>支持 Codex、Claude Code、WorkBuddy、Gemini CLI、DeepSeek Harness、Hermes Agent 等平台。之前的图换成带编号的一行占位；模型要看哪张，按编号取回原图，对话压缩之后也一样。</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="版本"></a>
@@ -127,7 +127,7 @@ Codex 和 Claude Code 已实测，Codex 和 Claude 桌面版还带面板。WorkB
 
 ## 常见问题
 
-### 为什么 Codex、Claude Code 的对话图一多就变慢？
+### 为什么 AI 智能体的对话图一多就变慢？
 
 Agent 每发一条消息，通常会把之前所有的图再发一遍，图一多，对话就越来越慢，最后可能发不出去。在 Codex 里，一段有九张关键帧的对话涨到 42.4 MB，重启或压缩之后发不出去；装上 Context Attachment Manager，同样的请求是 0.12 MB。
 
