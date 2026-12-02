@@ -296,3 +296,87 @@ test("only core-platform fetch tool advertises the reference marker, and host su
   };
   assert.deepEqual(send("opencode", "/v1/messages", anthropicForcedOther, data, "forced-other").json, anthropicForcedOther);
 });
+
+test("chat completions: deduplicated '[Image unchanged]' tool fetches are restored in the current turn only, and verified by ref", (t) => {
+  const data = root();
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  const turn2 = send("workbuddy", "/v2/chat/completions", chat(2), data, "wb-dedupe");
+  const ref = refs(turn2)[0];
+  assert.match(ref, /^IMG-001-[0-9A-F]{24}$/);
+
+  // Turn 2 step 2: WorkBuddy deduplicates the tool image because Turn 1 still holds `red` in client memory.
+  const dedupedTurn2 = {
+    model: "m",
+    stream: true,
+    tools: [{ type: "function", function: fetchTool }],
+    messages: [
+      { role: "system", content: "rules" },
+      { role: "user", content: [{ type: "text", text: "first look" }, chatUrl(red)] },
+      { role: "assistant", content: "a red square" },
+      { role: "user", content: [{ type: "text", text: "recheck first" }] },
+      { role: "assistant", content: null, tool_calls: [{ id: "f1", type: "function", function: { name: "cam_view_image", arguments: JSON.stringify({ ids: [ref] }) } }] },
+      { role: "tool", tool_call_id: "f1", content: [
+        { type: "text", text: `[Image ${ref} fetched original | user upload | turn 1 | 4×4]` },
+        { type: "text", text: "[Image unchanged] An identical image is included elsewhere in this request." },
+      ] },
+    ],
+  };
+  const step2 = send("workbuddy", "/v2/chat/completions", dedupedTurn2, data, "wb-dedupe");
+  assert.equal(step2.report.restoredFetches, 1);
+  const toolPart = step2.json.messages.at(-1).content[1];
+  assert.equal(toolPart.type, "image_url");
+  assert.equal(toolPart.image_url.url, `data:image/png;base64,${red}`);
+
+  // A forged reference must never restore the image.
+  const forged = structuredClone(dedupedTurn2);
+  forged.messages.at(-1).content[0].text = `[Image IMG-001-${"0".repeat(24)} fetched original | user upload | turn 1 | 4×4]`;
+  const forgedOut = send("workbuddy", "/v2/chat/completions", forged, data, "wb-dedupe");
+  assert.equal(forgedOut.report.restoredFetches, undefined);
+  assert.equal(forgedOut.json.messages.at(-1).content[1].type, "text");
+
+  // Turn 3: the earlier turn's deduplicated tool result stays text and is NOT restored.
+  const turn3 = structuredClone(dedupedTurn2);
+  turn3.messages.push({ role: "assistant", content: "still red" }, { role: "user", content: [{ type: "text", text: "thanks" }] });
+  const step3 = send("workbuddy", "/v2/chat/completions", turn3, data, "wb-dedupe");
+  assert.equal(step3.report.restoredFetches, undefined);
+  const oldTool = step3.json.messages.find((m: Json) => m.role === "tool");
+  assert.ok(oldTool.content.every((part: Json) => part.type === "text"));
+});
+
+test("gemini: fetched copies preceded by <untrusted_context> inside functionResponse.response.output are kept on the current turn and omitted on the next", (t) => {
+  const data = root();
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  const turn2 = send("gemini-cli", "/v1beta/models/gemini-3-pro:streamGenerateContent", gemini(), data, "gem-1");
+  const ref = refs(turn2)[0];
+
+  const withFetch = {
+    contents: [
+      ...gemini().contents,
+      { role: "model", parts: [{ functionCall: { name: "mcp_cam_cam_view_image", args: { ids: [ref] } } }] },
+      {
+        role: "user",
+        parts: [
+          { functionResponse: { name: "mcp_cam_cam_view_image", response: { output: `<untrusted_context>\n[图片 ${ref} 取回的原图｜用户上传｜第 1 轮｜4×4]` } } },
+          inline(red),
+        ],
+      },
+    ],
+    tools: gemini().tools,
+  };
+  const sameTurn = send("gemini-cli", "/v1beta/models/gemini-3-pro:streamGenerateContent", withFetch, data, "gem-1");
+  assert.equal(sameTurn.report.copies, undefined);
+  assert.equal(sameTurn.json.contents.at(-1).parts[1].inlineData.data, red, "fetched copy stays live in its own turn");
+
+  const nextTurn = {
+    ...withFetch,
+    contents: [
+      ...withFetch.contents,
+      { role: "model", parts: [{ text: "it was red" }] },
+      { role: "user", parts: [{ text: "great, next topic" }] },
+    ],
+  };
+  const turn3 = send("gemini-cli", "/v1beta/models/gemini-3-pro:streamGenerateContent", nextTurn, data, "gem-1");
+  assert.deepEqual(turn3.report.copies, [ref]);
+  const allInline = turn3.json.contents.flatMap((c: Json) => c.parts).filter((p: Json) => p.inlineData);
+  assert.equal(allInline.length, 0, "both originals and the fetched copy leave turn 3");
+});

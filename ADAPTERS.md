@@ -10,7 +10,10 @@ The panel (pick images, pin, search) is only in Codex and Claude Desktop. Every 
 
 ## Agents you can connect now
 
-WorkBuddy, OpenCode, Gemini CLI, pi, DeepSeek Harness, Qwen Code, Cline, Kilo Code, goose and Cherry Studio. These adapters were written from each agent's code and docs and are **not tested live yet**. If you use one of them, please [open an issue](https://github.com/chipfighter/context-attachment-manager/issues) and tell us how it went, whether it worked or not.
+- **Tested live:** WorkBuddy, Gemini CLI (API-key auth; Google Code Assist wrapping is covered by unit tests), DeepSeek Harness, Hermes Agent.
+- **Written from code and docs (not tested live yet):** OpenCode, pi, Qwen Code, Cline, Kilo Code, goose, Cherry Studio.
+
+If you use one of the untested agents, please [open an issue](https://github.com/chipfighter/context-attachment-manager/issues) and tell us how it went, whether it worked or not.
 
 How to install, step by step (also for an AI doing it for you): [INSTALL.md, Other agents](INSTALL.md#other-agents). In short, from a clone of this repository:
 
@@ -20,6 +23,8 @@ How to install, step by step (also for an AI doing it for you): [INSTALL.md, Oth
 - `cam connect <agent>` without `--apply` only prints the steps.
 
 DeepSeek Harness needs no route: `plugin/src/adapters/dsh` is a dsh bundle, installed with `dsh plugin --profile <profile> add <folder>`. It turns dsh's own image offload (`@deepseek-ai/dsh-compaction-image-offload`) off and does what it did, offloading the oldest images when a route refuses a request as over its image budget, and also offloads every earlier turn's images when a new turn starts. dsh shows an offloaded image as text with a read-only path, and the model reads it back from there.
+
+Hermes Agent also needs no proxy route or extra Node process: `plugin/src/adapters/hermes` is a pure-stdlib Python plugin copied (or symlinked) to `$HERMES_HOME/plugins/context-attachment-manager` (default `~/.hermes/plugins/context-attachment-manager`) and enabled with `hermes plugins enable context-attachment-manager`. Its `llm_request` middleware handles OpenAI Chat, OpenAI Responses (Codex), and Anthropic Messages (skipping rewrites before signed Anthropic thinking blocks), caches originals per session so concurrent sessions never mix images, and registers `cam_view_image` returning Hermes's native multimodal envelope for the current turn only.
 
 ## Adding your agent
 
@@ -53,7 +58,7 @@ What the engine needs from an agent:
 - **Settings files `cam connect --apply` can write** (`setup`): where the base URL and the MCP servers go. Plain JSON or `NAME=value` lines; without `setup`, the steps are only printed.
 - **An MCP server**, so the model has `cam_view_image`: `node plugin/src/plugin-server.ts` with `CAM_HOST=<name>`. It also keeps the engine running while the agent runs.
 
-An agent that runs plugins inside its own process, like DeepSeek Harness, can do auto-select there instead of going through the engine. Keep its rule the same: when a new turn starts, earlier turns' images leave the request, and the model has a way to get one back.
+An agent that runs plugins inside its own process, like DeepSeek Harness or Hermes Agent, can do auto-select there instead of going through the engine. Keep its rule the same: when a new turn starts, earlier turns' images leave the request, and the model has a way to get one back.
 
 ## The panel
 

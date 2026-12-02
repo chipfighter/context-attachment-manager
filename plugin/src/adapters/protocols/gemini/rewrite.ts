@@ -40,7 +40,9 @@ export function geminiImages(contents: Json[], allowRef = false): { images: Gemi
     content.parts.forEach((part: Json, at: number) => {
       const inline = part?.inlineData;
       if (!inline || typeof inline.data !== "string" || !/^image\//.test(String(inline.mimeType ?? ""))) return;
-      const before = at > 0 ? textOf(content.parts[at - 1]) : "";
+      const prev = at > 0 ? content.parts[at - 1] : null;
+      const rawBefore = prev ? (textOf(prev) || (typeof prev?.functionResponse?.response?.output === "string" ? prev.functionResponse.response.output : "")) : "";
+      const before = rawBefore.replace(/^\s*<untrusted_context>\s*/, "");
       images.push({ ...imageDigest(part, inline.data, inline.mimeType), key: `c${msg}:p${at}`, kind: prompt ? "upload" : "tool", name: null, label: null, replaceable: true, msg, part: at, turn: Math.max(turns, 1), fetchedOf: before ? fetchedIdIn(before, allowRef) : null, data: inline.data });
     });
   });
