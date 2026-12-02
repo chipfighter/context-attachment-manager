@@ -152,9 +152,9 @@ export function sessionOfRequest(platform: string, named: string | null, first: 
   return createHash("sha256").update(`${platform}\nfirst prompt\n${first}`).digest("hex").slice(0, 32);
 }
 
-export type PlatformRewrite = { body: Buffer; report: Json; session: string | null };
+export type PlatformRewrite = { body: Buffer; raw?: Buffer; report: Json; session: string | null };
 
-export function rewritePlatformRequest(platform: string, path: string, original: Buffer, encoding: string | undefined, named: string | null, root: string, lang: Lang, pre?: ParsedBody): PlatformRewrite {
+export function rewritePlatformRequest(platform: string, path: string, original: Buffer, encoding: string | undefined, named: string | null, root: string, lang: Lang, pre?: ParsedBody, deferEncode = false): PlatformRewrite {
   const asIs = (report: Json, session: string | null = null): PlatformRewrite => ({ body: original, report, session });
   const format = formatOf(path);
   if (!format) return asIs({ skipped: "not a model request" });
@@ -190,6 +190,7 @@ export function rewritePlatformRequest(platform: string, path: string, original:
   const summary: Json = { format, auto: true, images: report.images, replaced: report.replaced.map(({ key: _key, ...rest }) => rest), sentImageHashes: report.sentContentIds.map((id) => id.slice(0, 16)), ...(report.copies.length ? { copies: report.copies } : {}) };
   if (!report.replaced.length && !report.copies.length) return asIs(summary, session);
   const next = Buffer.from(JSON.stringify(out.body), "utf8");
+  if (deferEncode) return { body: next, raw: next, report: { ...summary, decodedBefore: decoded.length, decodedAfter: next.length, encodedBefore: original.length }, session };
   const body = encodeBody(next, encoding);
   return { body, report: { ...summary, decodedBefore: decoded.length, decodedAfter: next.length, encodedBefore: original.length, encodedAfter: body.length }, session };
 }

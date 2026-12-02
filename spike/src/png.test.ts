@@ -40,3 +40,18 @@ test("RGB and RGBA encodings of the same picture share a pixel hash", () => {
   assert.equal(decodePng(rgb).pixelSha256, expectedHash);
   assert.equal(decodePng(rgba).pixelSha256, expectedHash);
 });
+
+test("decodePng bounds zlib inflation to the expected image scanlines", () => {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(1, 0);
+  header.writeUInt32BE(1, 4);
+  header[8] = 8;
+  header[9] = 2; // 1x1 RGB expects exactly 4 inflated bytes (1 filter byte + 3 RGB bytes)
+  const bomb = Buffer.concat([
+    Buffer.from("89504e470d0a1a0a", "hex"),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(Buffer.alloc(64 * 1024))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+  assert.throws(() => decodePng(bomb), /maxOutputLength|length|large/i);
+});
