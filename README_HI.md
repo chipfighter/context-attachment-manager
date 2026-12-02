@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>Codex और Claude Code में ढेरों तस्वीरों वाली लंबी चैट भी तेज़ रहती है।</b><br>पिछले चरणों की तस्वीरों की जगह ID वाली एक छोटी पंक्ति रहती है। मॉडल को किसी तस्वीर की फिर से ज़रूरत हो, तो वह उसी ID से मूल तस्वीर पा सकता है, चैट का इतिहास संक्षिप्त होने के बाद भी।</p>
+<p align="center"><b>AI एजेंटों में ढेरों तस्वीरों वाली लंबी चैट भी तेज़ रहती है।</b><br>Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent और अन्य के साथ काम करता है। पिछले चरणों की तस्वीरों की जगह ID वाली एक छोटी पंक्ति रहती है; मॉडल को किसी तस्वीर की फिर से ज़रूरत हो, तो वह उसी ID से मूल तस्वीर पा सकता है, चैट का इतिहास संक्षिप्त होने के बाद भी।</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="GitHub Releases"></a>
@@ -90,9 +90,9 @@ Codex में टास्क के साइड पैनल से **Contex
 
 ## समर्थित एजेंट
 
-Codex और Claude Code का परीक्षण हुआ है। पैनल Codex और Claude के डेस्कटॉप ऐप में मिलता है। बाकी एजेंट अडैप्टर के ज़रिए तस्वीरों के ऑटो-सेलेक्शन का समर्थन करते हैं। उनका सीधे इस्तेमाल करके परीक्षण अभी नहीं हुआ है।
+Codex और Claude Code का परीक्षण हुआ है और पैनल Codex व Claude के डेस्कटॉप ऐप में मिलता है। WorkBuddy, Gemini CLI, DeepSeek Harness और Hermes Agent पर भी ऑटो-सेलेक्शन का सीधे परीक्षण हो चुका है। बाकी एजेंट अडैप्टर के ज़रिए ऑटो-सेलेक्शन का समर्थन करते हैं, जिनका सीधे परीक्षण अभी नहीं हुआ है।
 
-[Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [OpenCode](https://github.com/anomalyco/opencode) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [pi](https://github.com/earendil-works/pi) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
+[Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
 
 सेटअप के लिए [INSTALL.md](INSTALL.md#other-agents) देखें। इनमें से कोई अडैप्टर आज़माएँ, तो [अपना अनुभव बताएँ](https://github.com/chipfighter/context-attachment-manager/issues)। दूसरा एजेंट जोड़ने के लिए [ADAPTERS.md](ADAPTERS.md) देखें।
 

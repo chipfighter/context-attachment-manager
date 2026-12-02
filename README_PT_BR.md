@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>Conversas longas e cheias de imagens no Codex e no Claude Code, sem ficarem lentas.</b><br>As imagens anteriores viram uma referência de uma linha com um ID. Quando o modelo precisa de uma delas de novo, recupera a original pelo ID, mesmo depois de a conversa ser compactada.</p>
+<p align="center"><b>Conversas longas e cheias de imagens em agentes de IA, sem ficarem lentas.</b><br>Funciona com Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent e mais. As imagens anteriores viram uma referência de uma linha com um ID; quando o modelo precisa de uma delas de novo, recupera a original pelo ID, mesmo depois de a conversa ser compactada.</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="Versão"></a>
@@ -105,17 +105,18 @@ A compactação do próprio agente, e a remoção de resultados antigos de ferra
 
 ## Agentes compatíveis
 
-Testamos o Codex e o Claude Code. O painel está disponível no Codex e no Claude Desktop. Os demais agentes da tabela são compatíveis por meio de adaptadores desenvolvidos com base no código e na documentação de cada um. Ainda não testamos esses adaptadores nos próprios agentes. Se você usa algum deles, [conte como foi](https://github.com/chipfighter/context-attachment-manager/issues), tanto se deu certo quanto se encontrou algum problema.
+Testamos o Codex e o Claude Code; o painel está disponível no Codex e no Claude Desktop. WorkBuddy, Gemini CLI, DeepSeek Harness e Hermes Agent também foram testados na prática com seleção automática. Os demais agentes da tabela são compatíveis por meio de adaptadores desenvolvidos com base no código e na documentação de cada um, ainda não testados nos próprios agentes. Se você usa algum deles, [conte como foi](https://github.com/chipfighter/context-attachment-manager/issues), tanto se deu certo quanto se encontrou algum problema.
 
 | Agente | O que é | Compatibilidade |
 |---|---|---|
 | [Codex](https://github.com/openai/codex) | Agente de programação da OpenAI para desktop e terminal | Seleção automática e painel, testados |
 | [Claude Code](https://github.com/anthropics/claude-code) | Agente de programação da Anthropic para desktop e terminal | Seleção automática e painel (desktop), testados |
-| [WorkBuddy](https://www.workbuddy.cn) | Assistente de trabalho com IA da Tencent para desktop, com CodeBuddy integrado | Seleção automática, ainda não testada |
+| [WorkBuddy](https://www.workbuddy.cn) | Assistente de trabalho com IA da Tencent para desktop, com CodeBuddy integrado | Seleção automática, testada |
+| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Agente de código aberto do Google para terminal | Seleção automática, testada |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | Ambiente de agentes da DeepSeek em que tudo funciona por plugins | Seleção automática (plugin do dsh), testada |
+| [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Agente de código aberto da Nous Research para terminal, desktop e gateways | Seleção automática (plugin do Hermes), testada |
 | [OpenCode](https://github.com/anomalyco/opencode) | Agente de programação de código aberto para terminal, compatível com qualquer provedor de modelos | Seleção automática, ainda não testada |
-| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Agente de código aberto do Google para terminal | Seleção automática, ainda não testada |
 | [pi](https://github.com/earendil-works/pi) | Agente de programação minimalista e extensível para terminal | Seleção automática (extensão do pi), ainda não testada |
-| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | Ambiente de agentes da DeepSeek em que tudo funciona por plugins | Seleção automática (plugin do dsh), ainda não testada |
 | [Qwen Code](https://github.com/QwenLM/qwen-code) | Agente de código aberto do Qwen para terminal | Seleção automática, ainda não testada |
 | [Cline](https://github.com/cline/cline) | Agente de programação de código aberto para VS Code, JetBrains e terminal | Seleção automática, ainda não testada |
 | [Kilo Code](https://github.com/Kilo-Org/kilocode) | Agente de programação de código aberto para VS Code, JetBrains e terminal | Seleção automática, ainda não testada |
@@ -126,7 +127,7 @@ Para configurar esses agentes, consulte [INSTALL.md](INSTALL.md#other-agents). P
 
 ## Perguntas frequentes
 
-### Por que o Codex e o Claude Code ficam lentos em uma conversa longa com muitas imagens?
+### Por que agentes de IA ficam lentos em uma conversa longa com muitas imagens?
 
 O agente reenvia todas as imagens anteriores a cada mensagem. Com muitas imagens, uma conversa longa fica mais lenta e o envio pode até falhar. No Codex, uma conversa com nove quadros-chave chegou a 42,4 MB, e o envio falhou depois de reiniciar o agente ou compactar a conversa. Com o Context Attachment Manager, as mesmas solicitações ficaram com 0,12 MB.
 
@@ -156,7 +157,7 @@ Não. O plugin roda no seu computador. As imagens originais e o histórico da co
 
 ### Com quais agentes ele funciona? É gratuito?
 
-O Codex e o Claude Code foram testados. WorkBuddy, OpenCode, Gemini CLI, pi, DeepSeek Harness, Qwen Code, Cline, Kilo Code, goose e Cherry Studio são compatíveis por meio de adaptadores que ainda não testamos. O plugin é gratuito e de código aberto, sob a licença MIT.
+Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness e Hermes Agent foram testados na prática. OpenCode, pi, Qwen Code, Cline, Kilo Code, goose e Cherry Studio são compatíveis por meio de adaptadores que ainda não testamos. O plugin é gratuito e de código aberto, sob a licença MIT.
 
 ### Como instalar? Preciso usar o terminal?
 

@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>Jaga agar percakapan panjang dengan banyak gambar tetap lancar di Codex dan Claude Code.</b><br>Gambar dari giliran sebelumnya diganti dengan penanda satu baris yang berisi ID. Saat model memerlukannya lagi, gambar asli diambil berdasarkan ID, bahkan setelah riwayat percakapan diringkas.</p>
+<p align="center"><b>Jaga agar percakapan panjang dengan banyak gambar tetap lancar di agen AI.</b><br>Mendukung Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent, dan lainnya. Gambar dari giliran sebelumnya diganti dengan penanda satu baris yang berisi ID; saat model memerlukannya lagi, gambar asli diambil berdasarkan ID, bahkan setelah riwayat percakapan diringkas.</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="GitHub Releases"></a>
@@ -90,9 +90,9 @@ Setelah giliran yang memuat gambar, sisa giliran itu diproses ulang satu kali da
 
 ## Agen yang didukung
 
-Codex dan Claude Code telah diuji. Panel tersedia di aplikasi desktop Codex dan Claude. Agen lainnya mendukung pemilihan otomatis melalui adaptor yang belum diuji dalam penggunaan langsung.
+Codex dan Claude Code telah diuji, dan panel tersedia di aplikasi desktop Codex dan Claude. WorkBuddy, Gemini CLI, DeepSeek Harness, dan Hermes Agent juga telah diuji langsung dengan pemilihan otomatis. Agen lainnya mendukung pemilihan otomatis melalui adaptor yang belum diuji dalam penggunaan langsung.
 
-[Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [OpenCode](https://github.com/anomalyco/opencode) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [pi](https://github.com/earendil-works/pi) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
+[Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
 
 Lihat [INSTALL.md](INSTALL.md#other-agents) untuk menyiapkannya. Bila Anda mencoba adaptor ini, [ceritakan hasilnya](https://github.com/chipfighter/context-attachment-manager/issues). Untuk menambahkan agen lain, lihat [ADAPTERS.md](ADAPTERS.md).
 

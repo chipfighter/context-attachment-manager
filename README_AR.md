@@ -6,7 +6,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>حافظ على سرعة المحادثات الطويلة المليئة بالصور في Codex وClaude Code.</b><br>تُستبدل كل صورة من الجولات السابقة بسطر قصير يحمل معرّفًا. عندما يحتاج النموذج إلى رؤيتها مجددًا، يسترجع الصورة الأصلية بهذا المعرّف، حتى بعد اختصار سجل المحادثة.</p>
+<p align="center"><b>حافظ على سرعة المحادثات الطويلة المليئة بالصور في وكلاء الذكاء الاصطناعي.</b><br>يعمل مع Codex وClaude Code وWorkBuddy وGemini CLI وDeepSeek Harness وHermes Agent وغيرها. تُستبدل كل صورة من الجولات السابقة بسطر قصير يحمل معرّفًا، وعندما يحتاج النموذج إلى رؤيتها مجددًا يسترجع الصورة الأصلية بهذا المعرّف، حتى بعد اختصار سجل المحادثة.</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="GitHub Releases"></a>
@@ -92,9 +92,9 @@ For the original, call cam_view_image with "IMG-004".
 
 ## الوكلاء المدعومون
 
-اختبرنا Codex وClaude Code. اللوحة متاحة في تطبيقَي Codex وClaude لسطح المكتب. تدعم بقية الوكلاء الاختيار التلقائي عبر موصّلات لم نختبرها بعد في تشغيل فعلي.
+اختبرنا Codex وClaude Code، وتتوفر اللوحة في تطبيقَي Codex وClaude لسطح المكتب. كما اختبرنا الاختيار التلقائي فعليًا في WorkBuddy وGemini CLI وDeepSeek Harness وHermes Agent. تدعم بقية الوكلاء الاختيار التلقائي عبر موصّلات لم نختبرها بعد في تشغيل فعلي.
 
-[Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [OpenCode](https://github.com/anomalyco/opencode) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [pi](https://github.com/earendil-works/pi) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
+[Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
 
 راجع [INSTALL.md](INSTALL.md#other-agents) للإعداد. إذا جرّبت أحد هذه الموصّلات، [أخبرنا بالنتيجة](https://github.com/chipfighter/context-attachment-manager/issues). لإضافة وكيل آخر، راجع [ADAPTERS.md](ADAPTERS.md).
 

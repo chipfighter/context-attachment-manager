@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>Conversaciones largas y llenas de imágenes en Codex y Claude Code, sin que se vuelvan lentas.</b><br>Las imágenes anteriores pasan a ser una referencia de una línea con un identificador. Cuando el modelo vuelve a necesitar una, recupera la original por su identificador, incluso después de compactar la conversación.</p>
+<p align="center"><b>Conversaciones largas y llenas de imágenes en agentes de IA, sin que se vuelvan lentas.</b><br>Compatible con Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent y más. Las imágenes anteriores pasan a ser una referencia de una línea con un identificador; cuando el modelo vuelve a necesitar una, recupera la original por su identificador, incluso después de compactar la conversación.</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="Versión"></a>
@@ -105,17 +105,18 @@ La compactación del propio agente, y el borrado de resultados antiguos de herra
 
 ## Agentes compatibles
 
-Hemos probado Codex y Claude Code. El panel está disponible en Codex y Claude Desktop. Los demás agentes de la tabla son compatibles mediante adaptadores desarrollados a partir de su código y documentación. Todavía no hemos probado esos adaptadores en los propios agentes. Si usas alguno, [cuéntanos qué tal te fue](https://github.com/chipfighter/context-attachment-manager/issues), tanto si funcionó como si tuviste algún problema.
+Hemos probado Codex y Claude Code; el panel está disponible en Codex y Claude Desktop. También hemos probado en uso real la selección automática en WorkBuddy, Gemini CLI, DeepSeek Harness y Hermes Agent. Los demás agentes de la tabla son compatibles mediante adaptadores desarrollados a partir de su código y documentación que todavía no hemos probado en los propios agentes. Si usas alguno, [cuéntanos qué tal te fue](https://github.com/chipfighter/context-attachment-manager/issues), tanto si funcionó como si tuviste algún problema.
 
 | Agente | Qué es | Compatibilidad |
 |---|---|---|
 | [Codex](https://github.com/openai/codex) | Agente de programación de OpenAI para escritorio y terminal | Selección automática y panel, probado |
 | [Claude Code](https://github.com/anthropics/claude-code) | Agente de programación de Anthropic para escritorio y terminal | Selección automática y panel (escritorio), probado |
-| [WorkBuddy](https://www.workbuddy.cn) | Asistente de trabajo con IA de Tencent para escritorio, con CodeBuddy integrado | Selección automática, pendiente de pruebas |
+| [WorkBuddy](https://www.workbuddy.cn) | Asistente de trabajo con IA de Tencent para escritorio, con CodeBuddy integrado | Selección automática, probado |
+| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Agente de código abierto de Google para terminal | Selección automática, probado |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | Entorno de agentes de DeepSeek en el que todo funciona mediante complementos | Selección automática (complemento de dsh), probado |
+| [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Agente de código abierto de Nous Research para terminal, escritorio y pasarelas | Selección automática (complemento de Hermes), probado |
 | [OpenCode](https://github.com/anomalyco/opencode) | Agente de programación de código abierto para terminal, compatible con cualquier proveedor de modelos | Selección automática, pendiente de pruebas |
-| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Agente de código abierto de Google para terminal | Selección automática, pendiente de pruebas |
 | [pi](https://github.com/earendil-works/pi) | Agente de programación minimalista y ampliable para terminal | Selección automática (extensión de pi), pendiente de pruebas |
-| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | Entorno de agentes de DeepSeek en el que todo funciona mediante complementos | Selección automática (complemento de dsh), pendiente de pruebas |
 | [Qwen Code](https://github.com/QwenLM/qwen-code) | Agente de código abierto de Qwen para terminal | Selección automática, pendiente de pruebas |
 | [Cline](https://github.com/cline/cline) | Agente de programación de código abierto para VS Code, JetBrains y terminal | Selección automática, pendiente de pruebas |
 | [Kilo Code](https://github.com/Kilo-Org/kilocode) | Agente de programación de código abierto para VS Code, JetBrains y terminal | Selección automática, pendiente de pruebas |
@@ -126,7 +127,7 @@ Para configurar estos agentes, consulta [INSTALL.md](INSTALL.md#other-agents). P
 
 ## Preguntas frecuentes
 
-### ¿Por qué Codex y Claude Code se vuelven lentos en una conversación larga con muchas imágenes?
+### ¿Por qué los agentes de IA se vuelven lentos en una conversación larga con muchas imágenes?
 
 El agente vuelve a enviar todas las imágenes anteriores con cada mensaje. Por eso, una conversación larga con muchas imágenes se vuelve más lenta y puede llegar a fallar al enviar un mensaje. En Codex, una conversación con nueve fotogramas clave llegó a 42,4 MB y ya no se podía enviar después de reiniciar el agente o compactar la conversación. Con Context Attachment Manager, las mismas solicitudes ocupaban 0,12 MB.
 
@@ -156,7 +157,7 @@ No. El complemento se ejecuta en tu equipo. Tus imágenes originales y el histor
 
 ### ¿Con qué agentes funciona? ¿Es gratis?
 
-Codex y Claude Code están probados. WorkBuddy, OpenCode, Gemini CLI, pi, DeepSeek Harness, Qwen Code, Cline, Kilo Code, goose y Cherry Studio son compatibles mediante adaptadores que aún no hemos probado. Es gratuito y de código abierto, con licencia MIT.
+Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness y Hermes Agent están probados en uso real. OpenCode, pi, Qwen Code, Cline, Kilo Code, goose y Cherry Studio son compatibles mediante adaptadores que aún no hemos probado. Es gratuito y de código abierto, con licencia MIT.
 
 ### ¿Cómo se instala? ¿Hace falta usar la terminal?
 

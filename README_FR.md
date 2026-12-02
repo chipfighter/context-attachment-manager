@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>De longues conversations pleines d’images dans Codex et Claude Code, sans ralentissement.</b><br>Les images précédentes deviennent un texte d’une ligne avec un identifiant. Quand le modèle a de nouveau besoin d’une image, il récupère l’original grâce à son identifiant, même après la compression de la conversation.</p>
+<p align="center"><b>De longues conversations pleines d’images dans vos agents IA, sans ralentissement.</b><br>Fonctionne avec Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent et bien d’autres. Les images précédentes deviennent un texte d’une ligne avec un identifiant ; quand le modèle en a de nouveau besoin, il récupère l’original grâce à son identifiant, même après la compression de la conversation.</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="Version"></a>
@@ -105,17 +105,18 @@ La compression de l’agent lui-même, et l’effacement d’anciens résultats 
 
 ## Agents compatibles
 
-Codex et Claude Code ont été testés. Le panneau est également disponible dans Codex et Claude Desktop. Les autres agents du tableau sont pris en charge par des adaptateurs écrits à partir de leur code et de leur documentation. Leur fonctionnement reste à vérifier en conditions réelles. Si vous utilisez l’un de ces agents, [dites-nous comment cela s’est passé](https://github.com/chipfighter/context-attachment-manager/issues). Tous les retours sont les bienvenus.
+Codex et Claude Code ont été testés, et le panneau est disponible dans Codex et Claude Desktop. WorkBuddy, Gemini CLI, DeepSeek Harness et Hermes Agent ont également été testés en conditions réelles avec la sélection automatique. Les autres agents du tableau sont pris en charge par des adaptateurs écrits à partir de leur code et de leur documentation, dont le fonctionnement reste à vérifier en conditions réelles. Si vous utilisez l’un de ces agents, [dites-nous comment cela s’est passé](https://github.com/chipfighter/context-attachment-manager/issues). Tous les retours sont les bienvenus.
 
 | Agent | Description | Prise en charge |
 |---|---|---|
 | [Codex](https://github.com/openai/codex) | Agent de programmation d’OpenAI pour ordinateur et ligne de commande | Sélection automatique et panneau, testés |
 | [Claude Code](https://github.com/anthropics/claude-code) | Agent de programmation d’Anthropic pour ordinateur et ligne de commande | Sélection automatique et panneau (version de bureau), testés |
-| [WorkBuddy](https://www.workbuddy.cn) | Assistant IA de bureau de Tencent avec CodeBuddy intégré | Sélection automatique, à tester |
+| [WorkBuddy](https://www.workbuddy.cn) | Assistant IA de bureau de Tencent avec CodeBuddy intégré | Sélection automatique, testée |
+| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Agent open source de Google pour le terminal | Sélection automatique, testée |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | Environnement d’agents de DeepSeek où tout fonctionne sous forme de plugins | Sélection automatique (plugin dsh), testée |
+| [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Agent open source de Nous Research pour terminal, bureau et passerelles | Sélection automatique (plugin Hermes), testée |
 | [OpenCode](https://github.com/anomalyco/opencode) | Agent de programmation open source pour le terminal, compatible avec tout fournisseur de modèles | Sélection automatique, à tester |
-| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Agent open source de Google pour le terminal | Sélection automatique, à tester |
 | [pi](https://github.com/earendil-works/pi) | Agent de programmation minimaliste et extensible pour le terminal | Sélection automatique (extension pi), à tester |
-| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | Environnement d’agents de DeepSeek où tout fonctionne sous forme de plugins | Sélection automatique (plugin dsh), à tester |
 | [Qwen Code](https://github.com/QwenLM/qwen-code) | Agent open source de Qwen pour le terminal | Sélection automatique, à tester |
 | [Cline](https://github.com/cline/cline) | Agent de programmation open source pour VS Code, JetBrains et le terminal | Sélection automatique, à tester |
 | [Kilo Code](https://github.com/Kilo-Org/kilocode) | Agent de programmation open source pour VS Code, JetBrains et le terminal | Sélection automatique, à tester |
@@ -126,7 +127,7 @@ Les étapes de configuration figurent dans [INSTALL.md](INSTALL.md#other-agents)
 
 ## Questions fréquentes
 
-### Pourquoi Codex et Claude Code ralentissent-ils dans une longue conversation avec beaucoup d’images ?
+### Pourquoi les agents IA ralentissent-ils dans une longue conversation avec beaucoup d’images ?
 
 L’agent renvoie toutes les images précédentes à chaque message. Une longue conversation avec beaucoup d’images finit par ralentir, et les messages peuvent ne plus partir. Dans Codex, une conversation contenant neuf images clés a atteint 42,4 Mo, et l’envoi échouait après un redémarrage ou une compression de la conversation. Avec Context Attachment Manager, les mêmes requêtes ne pesaient que 0,12 Mo.
 
@@ -156,7 +157,7 @@ Non. Le plugin s’exécute sur votre ordinateur. Vos images d’origine et l’
 
 ### Avec quels agents fonctionne-t-il ? Est-il gratuit ?
 
-Codex et Claude Code sont testés. WorkBuddy, OpenCode, Gemini CLI, pi, DeepSeek Harness, Qwen Code, Cline, Kilo Code, goose et Cherry Studio sont pris en charge par des adaptateurs que nous n’avons pas encore testés. Le plugin est gratuit et open source, sous licence MIT.
+Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness et Hermes Agent sont testés en conditions réelles. OpenCode, pi, Qwen Code, Cline, Kilo Code, goose et Cherry Studio sont pris en charge par des adaptateurs que nous n’avons pas encore testés. Le plugin est gratuit et open source, sous licence MIT.
 
 ### Comment l’installer ? Faut-il utiliser le terminal ?
 

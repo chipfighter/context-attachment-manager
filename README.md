@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>Keep long, image-heavy chats in Codex and Claude Code fast.</b><br>Earlier images become one-line placeholders with an ID. When the model needs one again, it fetches the original by its ID, also after the chat is compacted.</p>
+<p align="center"><b>Keep long, image-heavy chats in AI agents fast.</b><br>Works with Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent, and more. Earlier images become one-line placeholders with an ID; when the model needs one again, it fetches the original by its ID, also after the chat is compacted.</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="Release"></a>
@@ -127,7 +127,7 @@ Setup for these agents: [INSTALL.md](INSTALL.md#other-agents). To connect anothe
 
 ## FAQ
 
-### Why do Codex and Claude Code get slow in a long chat with many images?
+### Why do AI agents get slow in a long chat with many images?
 
 The agent sends every earlier image again with each message, so a long chat with many images gets slow and can stop going through. In Codex, a chat with nine keyframes grew to 42.4 MB and could not be sent after a restart or a compaction; with Context Attachment Manager the same requests were 0.12 MB.
 

@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>ให้แชตยาวที่มีรูปจำนวนมากใน Codex และ Claude Code ยังทำงานได้รวดเร็ว</b><br>รูปจากรอบก่อนหน้าจะถูกแทนด้วยข้อความสั้นหนึ่งบรรทัดที่มีรหัส เมื่อโมเดลต้องการดูรูปเดิมอีกครั้ง จะเรียกรูปต้นฉบับด้วยรหัสนั้นได้ แม้หลังย่อประวัติแชต</p>
+<p align="center"><b>ให้แชตยาวที่มีรูปจำนวนมากในเอเจนต์ AI ยังทำงานได้รวดเร็ว</b><br>รองรับ Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent และอีกหลายแพลตฟอร์ม รูปจากรอบก่อนหน้าจะถูกแทนด้วยข้อความสั้นหนึ่งบรรทัดที่มีรหัส เมื่อโมเดลต้องการดูรูปเดิมอีกครั้ง จะเรียกรูปต้นฉบับด้วยรหัสนั้นได้ แม้หลังย่อประวัติแชต</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="GitHub Releases"></a>
@@ -90,9 +90,9 @@ For the original, call cam_view_image with "IMG-004".
 
 ## เอเจนต์ที่รองรับ
 
-ทดสอบแล้วกับ Codex และ Claude Code แผงรูปภาพใช้ได้ในแอปเดสก์ท็อป Codex และ Claude ส่วนเอเจนต์อื่นรองรับการเลือกรูปอัตโนมัติผ่านตัวเชื่อมต่อที่ยังไม่ได้ทดสอบใช้งานจริง
+ทดสอบแล้วกับ Codex และ Claude Code โดยแผงรูปภาพใช้ได้ในแอปเดสก์ท็อป Codex และ Claude ส่วน WorkBuddy, Gemini CLI, DeepSeek Harness และ Hermes Agent ทดสอบการใช้งานจริงแล้วสำหรับโหมดเลือกรูปอัตโนมัติ เอเจนต์ที่เหลือรองรับการเลือกรูปอัตโนมัติผ่านตัวเชื่อมต่อที่ยังไม่ได้ทดสอบใช้งานจริง
 
-[Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [OpenCode](https://github.com/anomalyco/opencode) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [pi](https://github.com/earendil-works/pi) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
+[Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
 
 ดูวิธีตั้งค่าใน [INSTALL.md](INSTALL.md#other-agents) ถ้าลองใช้ตัวเชื่อมต่อเหล่านี้ [บอกผลให้เราทราบ](https://github.com/chipfighter/context-attachment-manager/issues) หากต้องการเชื่อมต่อเอเจนต์อื่น ดู [ADAPTERS.md](ADAPTERS.md)
 

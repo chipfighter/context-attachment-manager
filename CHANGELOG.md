@@ -2,6 +2,45 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.14.0] - 2026-12-03
+
+Four more agents—WorkBuddy, Gemini CLI, DeepSeek Harness and Hermes Agent—are now live-tested, Hermes Agent gets a native in-process plugin, and the shared local engine isolates concurrent multi-agent sessions while using less memory.
+
+### New
+
+- **Hermes Agent plugin.** A native Python plugin (`plugin/src/adapters/hermes`) runs inside Hermes Agent's own process with no extra Node.js proxy or third-party dependencies. Earlier turns' images become short ID placeholders across OpenAI Chat, OpenAI Responses (Codex) and Anthropic Messages providers, and the model fetches originals back on demand with `cam_view_image`. `cam detect` now recognizes Hermes Agent shell sessions and prints the install steps.
+- **WorkBuddy, Gemini CLI and DeepSeek Harness tested live.** Six agents are now live-tested end to end: Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness and Hermes Agent.
+- **Automatic cleanup of old cached images.** Cached image files saved for proxy-based agents without a panel are now swept once they are no longer referenced by any active session index.
+
+### Fixed
+
+- **No cross-session image mix-ups.** When several sessions or different agents share one local engine at the same time, image lookups are now bound to the session that recorded the image. Two concurrent sessions that both have an `IMG-001` can never fetch each other's images, and the old fallback that returned another session's latest image has been removed.
+- **WorkBuddy tool discovery and image fetching.** `cam connect workbuddy --apply` now marks the plugin's MCP server with `alwaysLoad: true` so `cam_view_image` is available from the first turn instead of hidden behind ToolSearch. When WorkBuddy collapses a fetched image into an `[Image unchanged]` placeholder in the same turn, the engine restores the original image for that turn so the model can see what it asked for.
+- **Gemini CLI fetched images.** Fixed detection of fetched copies returned inside Gemini CLI's `<untrusted_context>` `functionResponse.response.output` wrapper, so a fetched image folds back into a one-line note on the following turn instead of being sent again.
+- **Lower memory and smoother multi-agent sharing.** Each MCP server process now loads only the adapter for the agent running it (Codex, Claude Code or core) instead of loading every host module. The shared engine skips parsing pass-through requests that carry no images, runs compression and decompression asynchronously with safety limits, avoids retiring while active requests or connected agent sessions are running, and rejects mismatched data-directory port collisions.
+
+### After updating
+
+- **Codex and Claude Code**: if you have version 0.13 or later from GitHub, the plugin updates itself within about a day. Restart Codex or open a new Claude Code session to use the update. From an earlier version, [update by hand once](https://github.com/chipfighter/context-attachment-manager/blob/v0.14.0/INSTALL.md#update).
+- **WorkBuddy, Gemini CLI and other connected agents**: pull the updated repository, rerun `cam connect <agent> --apply` (for WorkBuddy this enables `alwaysLoad: true` in `.mcp.json`), and restart the agent.
+- **Hermes Agent**: copy or symlink `plugin/src/adapters/hermes` to `~/.hermes/plugins/context-attachment-manager` and run `hermes plugins enable context-attachment-manager`. See [INSTALL.md](https://github.com/chipfighter/context-attachment-manager/blob/v0.14.0/INSTALL.md#other-agents).
+
+### How we tested
+
+- **Live agent runs on Windows.** In isolated temporary homes with local model upstreams, we ran multi-turn end-to-end tests against **WorkBuddy** (`@genie/agent-cli 2.165.0`), **Gemini CLI** (`0.72.0`, API-key auth), **DeepSeek Harness** (`0.2.3-alpha.3`) and **Hermes Agent** (`0.18.2`). Each verified earlier-turn offloading, on-demand `cam_view_image` retrieval and next-turn folding; Hermes Agent and the shared local engine were also verified with concurrent Session A and Session B both fetching `IMG-001` with zero cross-session leaks.
+- **Unit tests and CI.** All 433 unit tests passed locally on Windows, including new tests for cross-session isolation, WorkBuddy `[Image unchanged]` restoration, Gemini CLI `<untrusted_context>` fetched-copy handling, lazy MCP host loading, async bounded proxy compression, orphan blob cleanup and the Hermes Python plugin. Claude Code paths were verified via local loopback unit tests rather than a live Claude account. Release checks cover unit tests, plugin startup, installation, upgrades and removal on Windows, macOS and Linux.
+
+<details>
+<summary>Technical details</summary>
+
+- **Session-bound fetches & engine lifecycle** (`core/request-index.ts`, `core/images.ts`, `engine.ts`, `proxy.ts`, `adapters/pi/`): core-managed image placeholders now carry session-bound 24-hex refs (`IMG-001-<24HEX>`), and the old `latest.json` cross-session fallback is removed. Health and retire checks verify `dataDirId` so separate profiles cannot retire each other's engine; idle checks honor in-flight work and connected agents; write-authority guards prevent a retiring engine from overwriting shared state.
+- **Lazy MCP host loading** (`plugin-server.ts`, `mcp-core.ts`, `mcp-codex.ts`, `mcp-claude.ts`): split host-specific MCP handlers so core-only agents and single-host runs dynamically load only their own host module.
+- **Proxy fast paths & memory** (`proxy.ts`, `core/engine/transport.ts`, `core/engine/upstream.ts`, `core/png.ts`, `adapters/claude/engine.ts`): pass-through POST bodies skip full JSON parsing, system proxy discovery refreshes asynchronously, gzip/deflate/brotli and PNG inflate use async bounded streams, and Claude fallback image encoding is deferred lazily. `core/disk-cache.ts` sweeps unreferenced platform image blobs under write authority.
+- **WorkBuddy & Gemini CLI fixes** (`adapters/workbuddy/platform.ts`, `adapters/protocols/any.ts`, `adapters/protocols/gemini/rewrite.ts`): WorkBuddy MCP config sets `alwaysLoad: true`; `restoreDedupedChatFetches()` verifies session-bound refs against the session's `RequestIndex` to restore current-turn `[Image unchanged]` tool results without leaking forged or prior-turn refs. Gemini's `geminiImages()` inspects `functionResponse.response.output` and strips leading `<untrusted_context>` tags before matching fetched IDs.
+- **Hermes Agent plugin** (`adapters/hermes/__init__.py`, `adapters/hermes/offload.py`, `adapters/hermes/plugin.yaml`, `platforms.ts`, `cam.ts`): stdlib-only Python plugin registering `llm_request` middleware (OpenAI Chat, OpenAI Responses / `codex_responses`, Anthropic Messages with signed-thinking block guard) and the multimodal `cam_view_image` tool with atomic per-session disk cache under `$HERMES_HOME/cache/cam/<sha256[:32]>/`. `detectPlatform()` checks session-scoped Hermes variables (`HERMES_SESSION_ID`, `HERMES_SESSION_KEY`, `HERMES_INTERACTIVE=1`) rather than global `HERMES_HOME`.
+
+</details>
+
 ## [0.13.3] - 2026-11-28
 
 On Windows, the local proxy starts in the background without opening a black `node.exe` window.

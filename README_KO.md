@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>Codex와 Claude Code에서 이미지가 많은 긴 대화도 느려지지 않게.</b><br>이전 이미지는 번호가 붙은 한 줄짜리 텍스트로 바뀝니다. 모델이 다시 봐야 할 때는 번호로 원본을 불러오고, 대화가 압축된 뒤에도 마찬가지입니다.</p>
+<p align="center"><b>AI 에이전트에서 이미지가 많은 긴 대화도 느려지지 않게.</b><br>Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent 등을 지원합니다. 이전 이미지는 번호가 붙은 한 줄짜리 텍스트로 바뀌며, 모델이 다시 봐야 할 때는 번호로 원본을 불러옵니다. 대화가 압축된 뒤에도 마찬가지입니다.</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="릴리스"></a>
@@ -105,17 +105,18 @@ For the original, call cam_view_image with "IMG-004".
 
 ## 지원 에이전트
 
-Codex와 Claude Code는 실제로 테스트했습니다. 패널은 Codex와 Claude Desktop에서 사용할 수 있습니다. 나머지 에이전트도 각 플랫폼의 코드와 문서를 바탕으로 만든 어댑터를 통해 지원하며, 실제 환경에서는 아직 테스트하지 않았습니다. 아래 에이전트 중 하나를 사용 중이라면 잘 작동했는지 여부와 관계없이 [사용 결과를 알려 주세요](https://github.com/chipfighter/context-attachment-manager/issues).
+Codex와 Claude Code는 실제로 테스트했고, Codex와 Claude Desktop에서는 패널도 사용할 수 있습니다. WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent도 실제 환경에서 자동 선택 동작을 테스트했습니다. 나머지 에이전트는 각 플랫폼의 코드와 문서를 바탕으로 만든 어댑터를 통해 지원하며, 실제 환경에서는 아직 테스트하지 않았습니다. 아래 에이전트 중 하나를 사용 중이라면 잘 작동했는지 여부와 관계없이 [사용 결과를 알려 주세요](https://github.com/chipfighter/context-attachment-manager/issues).
 
 | 에이전트 | 소개 | 지원 범위 |
 |---|---|---|
 | [Codex](https://github.com/openai/codex) | OpenAI의 데스크톱 및 명령줄 코딩 에이전트 | 자동 선택 및 패널, 테스트 완료 |
 | [Claude Code](https://github.com/anthropics/claude-code) | Anthropic의 데스크톱 및 명령줄 코딩 에이전트 | 자동 선택 및 패널(데스크톱), 테스트 완료 |
-| [WorkBuddy](https://www.workbuddy.cn) | CodeBuddy를 내장한 Tencent의 데스크톱 AI 업무 도우미 | 자동 선택, 아직 테스트하지 않음 |
+| [WorkBuddy](https://www.workbuddy.cn) | CodeBuddy를 내장한 Tencent의 데스크톱 AI 업무 도우미 | 자동 선택, 테스트 완료 |
+| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Google의 오픈소스 터미널 에이전트 | 자동 선택, 테스트 완료 |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | 모든 구성 요소가 플러그인인 DeepSeek의 에이전트 프레임워크 | 자동 선택(dsh 플러그인), 테스트 완료 |
+| [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Nous Research의 터미널·데스크톱·게이트웨이용 오픈소스 에이전트 | 자동 선택(Hermes 플러그인), 테스트 완료 |
 | [OpenCode](https://github.com/anomalyco/opencode) | 다양한 모델 제공업체를 연결할 수 있는 오픈소스 터미널 코딩 에이전트 | 자동 선택, 아직 테스트하지 않음 |
-| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Google의 오픈소스 터미널 에이전트 | 자동 선택, 아직 테스트하지 않음 |
 | [pi](https://github.com/earendil-works/pi) | 간결하고 확장 가능한 터미널 코딩 에이전트 | 자동 선택(pi 확장), 아직 테스트하지 않음 |
-| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | 모든 구성 요소가 플러그인인 DeepSeek의 에이전트 프레임워크 | 자동 선택(dsh 플러그인), 아직 테스트하지 않음 |
 | [Qwen Code](https://github.com/QwenLM/qwen-code) | Qwen의 오픈소스 터미널 에이전트 | 자동 선택, 아직 테스트하지 않음 |
 | [Cline](https://github.com/cline/cline) | VS Code, JetBrains, 터미널에서 사용할 수 있는 오픈소스 코딩 에이전트 | 자동 선택, 아직 테스트하지 않음 |
 | [Kilo Code](https://github.com/Kilo-Org/kilocode) | VS Code, JetBrains, 터미널에서 사용할 수 있는 오픈소스 코딩 에이전트 | 자동 선택, 아직 테스트하지 않음 |
@@ -126,7 +127,7 @@ Codex와 Claude Code는 실제로 테스트했습니다. 패널은 Codex와 Clau
 
 ## 자주 묻는 질문
 
-### Codex나 Claude Code에서 이미지가 많은 대화는 왜 느려지나요?
+### AI 에이전트에서 이미지가 많은 대화는 왜 느려지나요?
 
 에이전트는 메시지를 보낼 때마다 앞서 보낸 이미지를 모두 다시 전송합니다. 이미지가 쌓이면 대화가 느려지고, 결국 메시지를 보내지 못할 수도 있습니다. Codex에서 키프레임 9개가 포함된 대화의 요청 크기가 42.4 MB까지 커졌고, Codex를 다시 시작하거나 대화를 압축한 뒤에는 요청을 전송할 수 없었습니다. Context Attachment Manager를 사용했을 때 같은 요청의 크기는 0.12 MB였습니다.
 
@@ -156,7 +157,7 @@ Claude Code에서는 됩니다. Claude Code가 읽은 PDF는 메시지를 보낼
 
 ### 어떤 에이전트에서 쓸 수 있나요? 무료인가요?
 
-Codex와 Claude Code는 테스트를 마쳤습니다. WorkBuddy, OpenCode, Gemini CLI, pi, DeepSeek Harness, Qwen Code, Cline, Kilo Code, goose, Cherry Studio는 어댑터로 지원하지만 아직 테스트하지 않았습니다. MIT 라이선스의 오픈소스이며 무료입니다.
+Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent는 실제 환경에서 테스트를 마쳤습니다. OpenCode, pi, Qwen Code, Cline, Kilo Code, goose, Cherry Studio는 어댑터로 지원하지만 아직 테스트하지 않았습니다. MIT 라이선스의 오픈소스이며 무료입니다.
 
 ### 어떻게 설치하나요? 터미널이 필요한가요?
 
