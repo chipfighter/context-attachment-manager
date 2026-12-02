@@ -45,7 +45,7 @@ import { migrateDataOnce } from "./core/migrate-data.ts";
 import { claudeRequestStatsDirOf, claudeSelectionDirOf, dataDir, pixelCacheDirOf, selectionDirOf } from "./core/paths.ts";
 import { recordRequest } from "./core/request-stats.ts";
 import { readRoute, registerRoute, routeBaseUrl, routingPort, validateBaseUrl, type Platform } from "./core/routes.ts";
-import { buildOf, DEFAULT_PORT, ENGINE_SERVICE, probeEngine, startFailureFile, versionOf, watchForClients, type EngineBindFailure } from "./engine.ts";
+import { buildOf, dataDirId, DEFAULT_PORT, ENGINE_SERVICE, probeEngine, startFailureFile, versionOf, watchForClients, type EngineBindFailure } from "./engine.ts";
 import { currentLang } from "./adapters/codex/language.ts";
 import { say } from "./core/messages.ts";
 import { headerOf } from "./core/platform.ts";
@@ -148,11 +148,28 @@ async function main(): Promise<void> {
   const portIndex = process.argv.indexOf("--port");
   const port = Number(portIndex >= 0 ? process.argv[portIndex + 1] : DEFAULT_PORT);
   const providerPort = routingPort(port);
+  const root = dataDir();
+  const rootId = dataDirId(root);
+  const waitIndex = process.argv.indexOf("--wait-pid");
+  const waitPid = Number(waitIndex >= 0 ? process.argv[waitIndex + 1] : 0);
+  let previousWriter = Number.isSafeInteger(waitPid) && waitPid > 0 && waitPid !== process.pid ? waitPid : null;
+  const previousWriterAlive = () => {
+    if (previousWriter === null) return false;
+    try { process.kill(previousWriter, 0); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") previousWriter = null;
+    }
+    return previousWriter !== null;
+  };
   let ready = false;
   // One engine per machine: a second start leaves the running one alone. v0.12: also one that is busy and answers
   // late (engine.ts, probeEngine), instead of trying to bind its port for a few seconds and failing.
-  let running = await probeEngine(port);
-  if (running.kind === "busy") running = await probeEngine(port, 5000);
+  let running = await probeEngine(port, 800, undefined, root);
+  if (running.kind === "busy") running = await probeEngine(port, 5000, undefined, root);
+  if (running.kind === "conflict") {
+    console.error(JSON.stringify({ port, code: "CAM_DATA_DIR_MISMATCH" }));
+    process.exitCode = 1;
+    return;
+  }
   if (running.kind === "engine" || running.kind === "busy") {
     console.log(JSON.stringify({ alreadyRunning: true, pid: running.kind === "engine" ? running.health.pid : null, port }));
     return;
@@ -246,6 +263,8 @@ async function main(): Promise<void> {
   const servers: http.Server[] = [];
   const sockets = new Set<Live>();
   let inFlight = 0;
+  let upgrading = 0;
+  const hasWork = () => inFlight > 0 || upgrading > 0 || sockets.size > 0;
   let retiredAt: number | null = null;
   const retire = (by: string) => {
     if (retiredAt !== null) return;
@@ -259,7 +278,7 @@ async function main(): Promise<void> {
         connection.client.destroy();
       }
       for (const server of servers) server.closeIdleConnections();
-      const done = inFlight === 0 && sockets.size === 0;
+      const done = !hasWork();
       if (!done && Date.now() - retiredAt! < 10 * 60_000) return;
       log({ at: new Date().toISOString(), event: "engine-exit", pid: process.pid, reason: done ? "replaced by a newer engine" : "replaced by a newer engine; connections still open after 10 minutes were dropped" });
       process.exit(0);
@@ -288,10 +307,11 @@ async function main(): Promise<void> {
   const onRequest = (req: http.IncomingMessage, res: http.ServerResponse) => {
     if (req.url === "/__cam/health") {
       if (!ready) { res.writeHead(503).end(); return; }
-      if (req.headers["x-cam-client"]) lastClient = Date.now();
+      const clientRoot = req.headers["x-cam-data-dir-id"];
+      if (req.headers["x-cam-client"] && (clientRoot === undefined || clientRoot === rootId)) lastClient = Date.now();
       res.writeHead(200, { "content-type": "application/json" });
       const now = viaOf(UPSTREAM_HOST);
-      res.end(JSON.stringify({ ok: true, service: ENGINE_SERVICE, pid: process.pid, startedAt, port, build, version, routingVersion: 1, routingPort: providerPort, upstream: UPSTREAM_HOST, upstreams: [UPSTREAM_HOST, CLAUDE_HOST, OPENAI_API_HOST], via: now ? `${now.host}:${now.port}` : "direct" }));
+      res.end(JSON.stringify({ ok: true, service: ENGINE_SERVICE, pid: process.pid, startedAt, port, build, version, dataDirId: rootId, routingVersion: 1, routingPort: providerPort, upstream: UPSTREAM_HOST, upstreams: [UPSTREAM_HOST, CLAUDE_HOST, OPENAI_API_HOST], via: now ? `${now.host}:${now.port}` : "direct" }));
       return;
     }
     if (req.url === "/__cam/routes") {
@@ -315,6 +335,14 @@ async function main(): Promise<void> {
       return;
     }
     if (req.url === "/__cam/retire" && req.method === "POST") {
+      const expectedPid = req.headers["x-cam-expected-pid"];
+      const expectedRoot = req.headers["x-cam-data-dir-id"];
+      if ((expectedPid !== undefined && expectedPid !== String(process.pid)) || (expectedRoot !== undefined && expectedRoot !== rootId)) {
+        req.resume();
+        res.writeHead(409, { "content-type": "application/json" });
+        res.end(JSON.stringify({ retiring: false }));
+        return;
+      }
       res.writeHead(200, { "content-type": "application/json", connection: "close" });
       res.end(JSON.stringify({ retiring: true, pid: process.pid }));
       retire(String(req.headers["x-cam-build"] ?? ""));
@@ -359,6 +387,7 @@ async function main(): Promise<void> {
       return;
     }
     const path = route.clientPath ?? (req.url ?? "/").split("?")[0];
+    if (req.method === "POST" && (formatOf(path) !== null || /\/(responses\/compact|images\/(generations|edits))$/.test(path))) lastClient = Date.now();
     const upstream = route.host;
     const platform = route.platform ?? (upstream === CLAUDE_HOST ? "claude" : "codex");
     const identity = requestIdentity(req.headers);
@@ -549,7 +578,10 @@ async function main(): Promise<void> {
       const rewriteNow = (): { body: Buffer; report: Json; attempts?: ClaudeAttempt[]; prefix?: SentPrefix } => {
         const given = pre;
         pre = undefined;
-        try { return coreRewrite ? rewritePlatformRequest(core!.name, path, original, encoding, coreSession, dataDir(), currentLang(), given) : claudeRewrite ? rewriteClaudeBody(original, encoding, claudeSession!, undefined, undefined, undefined, thinking, sentPrefixes.get(claudeSession!) ?? [], currentLang(), missedImages.get(claudeSession!), given) : rewriteBody(original, encoding, identity.threadId!, sessionsDir, selectionDir, identity.turnId, identity.forkedFrom, given); }
+        // An open request can finish uploading after retire() has handed the listeners over. Only the
+        // current engine may publish an index. Older engines might still write until they exit.
+        if (coreRewrite && (retiredAt !== null || previousWriterAlive())) return { body: original, report: { skipped: "core index writer is retiring" } };
+        try { return coreRewrite ? rewritePlatformRequest(core!.name, path, original, encoding, coreSession, root, currentLang(), given) : claudeRewrite ? rewriteClaudeBody(original, encoding, claudeSession!, undefined, undefined, undefined, thinking, sentPrefixes.get(claudeSession!) ?? [], currentLang(), missedImages.get(claudeSession!), given) : rewriteBody(original, encoding, identity.threadId!, sessionsDir, selectionDir, identity.turnId, identity.forkedFrom, given); }
         catch (error) { return { body: original, report: { skipped: `rewrite failed: ${String(error)}` } }; }
       };
       let out = rewriteNow();
@@ -584,6 +616,7 @@ async function main(): Promise<void> {
       client.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       return;
     }
+    if (formatOf(path) !== null) lastClient = Date.now();
     if (/\/responses$/.test(path) && (forceHttp || needsRewrite(identity.threadId, selectionDir, sessionsDir, identity.forkedFrom))) {
       client.end("HTTP/1.1 426 Upgrade Required\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       log({ at: new Date(started).toISOString(), id, transport: "websocket", path, declined: 426, reason: forceHttp ? "--force-http" : "thread needs its requests rewritten", ...identity });
@@ -592,7 +625,9 @@ async function main(): Promise<void> {
     let up = head.length;
     let down = 0;
     let upstreamStatus: string | null = null;
+    upgrading++;
     connectUpstream(viaOf(route.host), route.host, undefined, route.port, route.protocol !== "http:").then((socket) => {
+      upgrading--;
       // The client went away while the upstream connected: its close has passed, nothing would close this one.
       if (client.destroyed) { socket.destroy(); return; }
       const connection: Live = { client, socket, last: Date.now(), closedForSelection: false, activeWhileUnchecked: false, path, identity };
@@ -640,6 +675,7 @@ async function main(): Promise<void> {
       socket.on("error", close);
       client.on("error", close);
     }, (error) => {
+      upgrading--;
       client.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
       log({ at: new Date(started).toISOString(), id, transport: "websocket", path, error: String(error), ...requestIdentity(req.headers) });
     });
@@ -749,7 +785,7 @@ async function main(): Promise<void> {
       checkPlugin(true);
       log({ at: new Date().toISOString(), event: "engine-exit", pid: process.pid, reason: "no Codex or Claude Code process left, and no plugin service checked in" });
       process.exit(0);
-    }, { lastClient: () => lastClient });
+    }, { lastClient: () => lastClient, isActive: hasWork });
   }
 }
 

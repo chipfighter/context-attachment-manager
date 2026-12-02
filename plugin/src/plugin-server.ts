@@ -55,7 +55,8 @@ import { connectDirectly, useEngine, usesEngine } from "./adapters/codex/setup.t
 import { hasRollout, loadThreadIndex, readThreadHistory, sessionMetaOf, sideChatOrigin } from "./adapters/codex/thread-index.ts";
 import { setPixelCache } from "./core/pixels.ts";
 import { threadTitle } from "./adapters/codex/thread-names.ts";
-import { latestSession, openRequestIndex, seenImage } from "./core/request-index.ts";
+import { CORE_FETCH_ID } from "./core/images.ts";
+import { CORE_FETCH_REF_MARKER, hasRequestIndex, namedRequestSession, openRequestIndex, referencedImage, seenImage, type RequestIndex } from "./core/request-index.ts";
 import { corePlatformOf } from "./platforms.ts";
 
 type Json = Record<string, any>;
@@ -132,9 +133,13 @@ export const TOOLS = toolsFor("zh");
 // v0.11: or a platform using the core alone (platforms.ts), named by its MCP configuration (CAM_HOST=workbuddy, …):
 // only the model's fetch tool too.
 export const HOST: string = corePlatformOf(process.env.CAM_HOST) ? process.env.CAM_HOST! : process.env.CAM_HOST === "claude" ? "claude" : "codex";
-export const platformToolsFor = (lang: Lang) => toolsFor(lang).filter((tool) => tool.name === "cam_view_image");
+const fetchToolFor = (lang: Lang) => toolsFor(lang).filter((tool) => tool.name === "cam_view_image");
+export const platformToolsFor = (lang: Lang) => fetchToolFor(lang).map((tool) => ({
+  ...tool,
+  description: `${tool.description} ${lang === "zh" ? "复制占位文字里的完整取图编号，包括末尾字符。" : "Copy the complete image reference from the placeholder, including its suffix."} ${CORE_FETCH_REF_MARKER}`,
+}));
 // v0.13 (docs/design.md §14): under Claude Code it also gets pages of an omitted PDF back.
-export const claudeToolsFor = (lang: Lang) => platformToolsFor(lang).map((tool) => ({
+export const claudeToolsFor = (lang: Lang) => fetchToolFor(lang).map((tool) => ({
   ...tool,
   description: claudeFetchWords(lang).description,
   inputSchema: { type: "object", properties: { ids: { type: "array", items: { type: "string" }, description: claudeFetchWords(lang).ids }, pages: { type: "string", description: claudeFetchWords(lang).pages } }, required: ["ids"] },
@@ -329,30 +334,32 @@ export function callClaudeTool(name: string, args: Json, options: ClaudePanelOpt
   throw new Error(`unknown tool ${name}`);
 }
 
-// v0.11: the model's fetch tool on a platform using the core alone. The images are the ones the engine kept from the
-// session's requests (core/request-index.ts); the session is the one whose conversation went out last, the request the
-// model's call came from. Automatic selection is always on there.
-export function callPlatformTool(platform: string, name: string, args: Json, root = dataDir()): Json {
+// The engine's references resolve without sharing session state across clients. Bare ids require trusted binding.
+export function callPlatformTool(platform: string, name: string, args: Json, root = dataDir(), meta?: Json, env: NodeJS.ProcessEnv = process.env): Json {
   const lang = langOf(args.lang) ?? currentLang();
   if (name !== "cam_view_image") throw new Error(`unknown tool ${name}`);
   const words = fetchWords(lang);
   const ids: string[] = Array.isArray(args.ids) ? args.ids.map(String) : typeof args.id === "string" ? [args.id] : [];
-  const session = latestSession(platform, root);
-  if (!session) throw new Error(say(lang, "call.noThread"));
-  const index = openRequestIndex(platform, session, root);
+  const openCodeSession = platform === "opencode" ? meta?.["ai.opencode/sessionID"] : null;
+  const hostClaim = typeof openCodeSession === "string" && openCodeSession ? namedRequestSession(platform, openCodeSession) : null;
+  // OpenCode's identity only binds bare ids once it has also reached the provider request.
+  const bound = env.CAM_SESSION_ID ? namedRequestSession(platform, env.CAM_SESSION_ID)
+    : hostClaim && hasRequestIndex(platform, hostClaim, root) ? hostClaim : null;
+  let index: RequestIndex | undefined;
   const content: Json[] = [];
-  const found: string[] = [];
+  let found = 0;
   for (const asked of ids) {
-    const id = asked.trim().toUpperCase();
-    const image = seenImage(index, id, root);
+    const [full, id, ref] = CORE_FETCH_ID.exec(asked.trim().toUpperCase()) ?? [];
+    const image = ref ? referencedImage(platform, id, ref, root, bound, hostClaim)
+      : id && bound ? seenImage(index ??= openRequestIndex(platform, bound, root), id, root) : null;
     if (!image) { content.push({ type: "text", text: words.missing(asked) }); continue; }
-    if (!image.data) { content.push({ type: "text", text: words.unavailable(id) }); continue; }
+    if (!image.data) { content.push({ type: "text", text: words.unavailable(full) }); continue; }
     const { seen } = image;
-    content.push({ type: "text", text: fetchedLabel({ id: seen.id, name: null, label: null, kind: seen.kind, turn: seen.turn, width: seen.width, height: seen.height }, lang) }, { type: "image", data: image.data, mimeType: seen.mime ?? "image/png" });
-    found.push(id);
+    content.push({ type: "text", text: fetchedLabel({ id: full, name: null, label: null, kind: seen.kind, turn: seen.turn, width: seen.width, height: seen.height }, lang) }, { type: "image", data: image.data, mimeType: seen.mime ?? "image/png" });
+    found++;
   }
-  log({ event: "fetch", host: platform, session, ids, found });
-  return { content, isError: ids.length > 0 && !found.length };
+  log({ event: "fetch", host: platform, session: bound, asked: ids.length, found });
+  return { content, isError: ids.length > 0 && !found };
 }
 
 function main(): void {
@@ -421,7 +428,7 @@ function main(): void {
     } else if (method === "tools/call") {
       const started = performance.now();
       try {
-        const result = HOST === "claude" ? callClaudeTool(params.name, params.arguments ?? {}) : HOST === "codex" ? callTool(params.name, params.arguments ?? {}, params._meta) : callPlatformTool(HOST, params.name, params.arguments ?? {});
+        const result = HOST === "claude" ? callClaudeTool(params.name, params.arguments ?? {}) : HOST === "codex" ? callTool(params.name, params.arguments ?? {}, params._meta) : callPlatformTool(HOST, params.name, params.arguments ?? {}, dataDir(), params._meta);
         const ms = Math.round(performance.now() - started);
         // The open panel reads its state every few seconds and loads each image once; only changes, and slow calls
         // (v0.1-11), are worth a line.

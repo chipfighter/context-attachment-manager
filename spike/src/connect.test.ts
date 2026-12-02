@@ -3,13 +3,15 @@
 // each platform's entry reads from its settings.
 // Input: temporary folders and environments. Output: test results.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test from "node:test";
 import { geminiCli } from "../../plugin/src/adapters/gemini-cli/platform.ts";
 import { opencode } from "../../plugin/src/adapters/opencode/platform.ts";
 import { pi } from "../../plugin/src/adapters/pi/platform.ts";
+import piExtension from "../../plugin/src/adapters/pi/extension.ts";
 import { workbuddy } from "../../plugin/src/adapters/workbuddy/platform.ts";
 import { cline } from "../../plugin/src/adapters/cline/platform.ts";
 import { goose } from "../../plugin/src/adapters/goose/platform.ts";
@@ -21,6 +23,56 @@ import { detectPlatform } from "../../plugin/src/platforms.ts";
 const temp = () => mkdtempSync(join(tmpdir(), "cam-connect-"));
 const json = (file: string) => JSON.parse(readFileSync(file, "utf8"));
 const info = { url: "http://127.0.0.1:17892/__cam/routes/" + "a".repeat(32), mcp: { command: "node", args: ["/x/plugin-server.ts"], env: { CAM_HOST: "test" } } };
+
+test("cam connect gives the installed MCP the provider route's engine port and absolute data folder", (t) => {
+  const home = temp();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const cam = resolve(import.meta.dirname, "../../plugin/src/cam.ts");
+  const env = { ...process.env, HOME: home, USERPROFILE: home, LOCALAPPDATA: home, WORKBUDDY_CONFIG_DIR: join(home, ".workbuddy"), CAM_DATA_DIR: "cam-data", CAM_ENGINE_PORT: "18100" };
+  execFileSync(process.execPath, [cam, "connect", "workbuddy", "--apply", "--port", "18200"], { cwd: home, env });
+
+  const config = json(join(home, ".workbuddy", "settings.json"));
+  assert.match(config.env.CODEBUDDY_BASE_URL, /^http:\/\/127\.0\.0\.1:18201\/__cam\/routes\/[a-f0-9]{32}$/);
+  const mcp = json(join(home, ".workbuddy", ".mcp.json")).mcpServers["context-attachment-manager"];
+  assert.deepEqual(mcp.env, { CAM_HOST: "workbuddy", CAM_ENGINE_PORT: "18200", CAM_DATA_DIR: join(home, "cam-data") });
+});
+
+test("pi uses the installed engine settings and binds MCP and provider headers to the same session after a switch", (t) => {
+  const home = temp();
+  const dir = join(home, "pi config");
+  const data = join(home, "cam data");
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  t.after(() => {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
+    rmSync(home, { recursive: true, force: true });
+  });
+  const mcp = { ...info.mcp, env: { CAM_HOST: "pi", CAM_ENGINE_PORT: "18200", CAM_DATA_DIR: data } };
+  const setup = pi.setup!({ home, env: process.env, provider: "anthropic" });
+  applyEdits("pi", setup.edits({ url: info.url, mcp }), data);
+  assert.equal(json(join(dir, "models.json")).providers.anthropic.baseUrl, info.url);
+  assert.equal(json(join(dir, "settings.json")).extensions.length, 1);
+
+  type Host = Parameters<typeof piExtension>[0];
+  const handlers = new Map<string, Function>();
+  const servers = new Map<string, Parameters<Host["registerMcpServer"]>[1]>();
+  piExtension({ on: (event, handler) => { handlers.set(event, handler); }, registerMcpServer: (name, config) => { servers.set(name, config); } });
+  assert.equal(servers.size, 0, "loading the extension by itself has no conversation to bind");
+  for (const [reason, id] of [["startup", "session-one"], ["resume", "session-two"]]) {
+    const ctx = { sessionManager: { getSessionId: () => id } };
+    handlers.get("session_start")!({ reason }, ctx);
+    const headers: Record<string, string> = {};
+    handlers.get("before_provider_headers")!({ headers }, ctx);
+    assert.equal(headers["x-cam-session"], id);
+    const registered = servers.get("context_attachment_manager")!;
+    assert.deepEqual(registered.env, { ...mcp.env, CAM_SESSION_ID: id });
+    assert.equal(registered.exposure, "direct");
+  }
+
+  undoEdits("pi", data);
+  assert.deepEqual(json(join(dir, "settings.json")), { extensions: [] });
+});
 
 test("which platform a shell command runs in, from the variables each one sets", () => {
   assert.deepEqual(detectPlatform({ GEMINI_CLI: "1" }), { platform: "gemini-cli", matches: ["gemini-cli"] });

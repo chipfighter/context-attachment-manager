@@ -3,17 +3,17 @@
 // sent in its own turn only), the session a request belongs to, the model's fetch tool, the registry and routes.
 // Input: synthetic requests in a temporary data folder. Output: test results.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { formatOf, rewritePlatformRequest, sessionOfRequest } from "../../plugin/src/adapters/protocols/any.ts";
 import { workbuddy } from "../../plugin/src/adapters/workbuddy/platform.ts";
 import { pruneDiskCaches } from "../../plugin/src/core/disk-cache.ts";
-import { latestSession } from "../../plugin/src/core/request-index.ts";
 import { readRoute, registerRoute } from "../../plugin/src/core/routes.ts";
+import { CORE_FETCH_REF_MARKER } from "../../plugin/src/core/request-index.ts";
 import { corePlatformOf, isPlatform } from "../../plugin/src/platforms.ts";
-import { callPlatformTool } from "../../plugin/src/plugin-server.ts";
+import { callPlatformTool, claudeToolsFor, platformToolsFor, toolsFor } from "../../plugin/src/plugin-server.ts";
 import { forwardHeaders } from "../../plugin/src/proxy.ts";
 import { png } from "./testkit.ts";
 
@@ -45,7 +45,10 @@ const chatTurns = (n: number): Json[] => {
   ];
   return [{ role: "system", content: "rules" }, ...turns.slice(0, n).flat()];
 };
-const chat = (n: number) => ({ model: "m", stream: true, tools: [{ type: "function", function: { name: "cam_view_image" } }], messages: chatTurns(n) });
+const fetchTool = { name: "cam_view_image", description: `Fetch images. ${CORE_FETCH_REF_MARKER}` };
+const chat = (n: number) => ({ model: "m", stream: true, tools: [{ type: "function", function: fetchTool }], messages: chatTurns(n) });
+const refs = (out: ReturnType<typeof send>) => out.report.replaced.map((entry: Json) => String(entry.id));
+const labels = (out: ReturnType<typeof send>) => refs(out).map((id: string) => id.split("-").slice(0, 2).join("-"));
 
 test("the format is told by the path", () => {
   assert.equal(formatOf("/v2/chat/completions"), "openai-chat");
@@ -62,14 +65,16 @@ test("chat completions: earlier turns' images become placeholders; this turn's s
   assert.deepEqual(one.report.replaced, [], "nothing earlier yet");
   assert.equal(JSON.stringify(one.json), JSON.stringify(chat(1)), "the request goes out as it came");
   const two = send("workbuddy", "/v2/chat/completions", chat(2), data);
-  assert.deepEqual(two.report.replaced.map((entry: Json) => entry.id), ["IMG-001"]);
+  assert.deepEqual(labels(two), ["IMG-001"]);
+  assert.match(refs(two)[0], /^IMG-001-[0-9A-F]{24}$/);
   const turn1 = two.json.messages[1].content;
   assert.ok(turn1.every((part: Json) => part.type === "text"), "the red image is gone");
   assert.ok(turn1.some((part: Json) => /IMG-001/.test(part.text) && /omitted/.test(part.text)), "its placeholder names it");
   assert.ok(turn1.some((part: Json) => /cam_view_image/.test(part.text)), "the note says how to fetch it");
   assert.equal(two.json.messages[3].content[1].type, "image_url", "this turn's image is sent");
   const four = send("workbuddy", "/v2/chat/completions", chat(4), data);
-  assert.deepEqual(four.report.replaced.map((entry: Json) => entry.id), ["IMG-001", "IMG-002"], "the same ids as before");
+  assert.deepEqual(labels(four), ["IMG-001", "IMG-002"], "the same ids as before");
+  assert.equal(refs(four)[0], refs(two)[0]);
   assert.deepEqual(four.report.copies, ["IMG-001"], "the copy fetched in turn 3 is a short note now");
   const tool = four.json.messages.find((message: Json) => message.role === "tool");
   assert.ok(tool.content.every((part: Json) => part.type === "text"), "no image left in the tool result");
@@ -82,32 +87,74 @@ test("chat completions: a copy the model fetched is sent in its own turn", () =>
   const three = send("workbuddy", "/v2/chat/completions", chat(3), data);
   const tool = three.json.messages.find((message: Json) => message.role === "tool");
   assert.equal(tool.content[1].type, "image_url", "the fetched copy goes out");
-  assert.deepEqual(three.report.replaced.map((entry: Json) => entry.id), ["IMG-001", "IMG-002"]);
+  assert.deepEqual(labels(three), ["IMG-001", "IMG-002"]);
 });
 
-test("the fetch tool returns the image by id from the session sent last", () => {
+test("the fetch tool uses the reference from its own request even after another session replaces latest.json", (t) => {
   const data = root();
-  send("workbuddy", "/v2/chat/completions", chat(2), data);
-  assert.ok(latestSession("workbuddy", data));
-  const result = callPlatformTool("workbuddy", "cam_view_image", { ids: ["IMG-001", "img-002", "IMG-009"], lang: "en" }, data);
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  const a = send("workbuddy", "/v2/chat/completions", chat(3), data, "a");
+  const other = chat(2);
+  other.messages[1].content[1] = chatUrl(green);
+  const b = send("workbuddy", "/v2/chat/completions", other, data, "b");
+  assert.equal(labels(b)[0], "IMG-001");
+  assert.notEqual(refs(a)[0], refs(b)[0]);
+  writeFileSync(join(data, "platforms", "workbuddy", "latest.json"), JSON.stringify({ key: b.session }));
+  const [first, second] = refs(a);
+  const result = callPlatformTool("workbuddy", "cam_view_image", { ids: [first, second.toLowerCase(), "IMG-009"], lang: "en" }, data, undefined, {});
   assert.equal(result.isError, false);
   const images = result.content.filter((part: Json) => part.type === "image");
   assert.deepEqual(images.map((part: Json) => part.data), [red, blue]);
-  assert.ok(/^\[Image IMG-001 fetched original/.test(result.content[0].text), "each after the line naming it, so the next request knows it as a copy");
+  assert.ok(result.content[0].text.startsWith(`[Image ${first} fetched original`), "the copy label carries the same reference");
   assert.ok(result.content.some((part: Json) => part.type === "text" && /IMG-009/.test(part.text)), "an unknown id is said so");
-  assert.throws(() => callPlatformTool("opencode", "cam_view_image", { ids: ["IMG-001"] }, data), "another platform has no session there");
+  assert.equal(callPlatformTool("workbuddy", "cam_view_image", { ids: [refs(b)[0]] }, data).content[1].data, green);
+  assert.equal(callPlatformTool("opencode", "cam_view_image", { ids: [first] }, data).isError, true);
+  const again = send("workbuddy", "/v2/chat/completions", chat(3), data, "a");
+  assert.deepEqual(again.json, a.json, "the same request keeps its prefix byte-for-byte");
+});
+
+test("identical first prompts can share ordinals safely through the exact per-image reference", (t) => {
+  const data = root();
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  const first = send("opencode", "/v1/chat/completions", chat(2), data, null);
+  const other = chat(2);
+  other.messages[1].content[1] = chatUrl(green);
+  const second = send("opencode", "/v1/chat/completions", other, data, null);
+  assert.equal(first.session, second.session);
+  assert.notEqual(refs(first)[0], refs(second)[0]);
+  const meta = { "ai.opencode/sessionID": "native-without-request-hook" };
+  const fetch = (id: string) => callPlatformTool("opencode", "cam_view_image", { ids: [id] }, data, meta, {});
+  assert.equal(fetch(refs(first)[0]).content[1].data, red);
+  assert.equal(fetch(refs(second)[0]).content[1].data, green);
+  assert.equal(fetch("IMG-001").isError, true);
+});
+
+test("bare IDs need trusted binding, and bound callers cannot use another namespace's reference", (t) => {
+  const data = root();
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  const a = send("opencode", "/v1/chat/completions", chat(2), data, "a");
+  const b = send("opencode", "/v1/chat/completions", chat(2), data, "b");
+  const fetch = (id: string, meta?: Json, env: NodeJS.ProcessEnv = {}) => callPlatformTool("opencode", "cam_view_image", { ids: [id], sessionId: "b" }, data, meta, env);
+  assert.equal(fetch("IMG-001").isError, true);
+  assert.equal(fetch("IMG-001", undefined, { CAM_SESSION_ID: "a" }).content[1].data, red);
+  assert.equal(fetch(refs(b)[0], undefined, { CAM_SESSION_ID: "a" }).isError, true);
+  assert.equal(fetch(refs(a)[0], { "ai.opencode/sessionID": "a" }).content[1].data, red);
+  assert.equal(fetch("IMG-001", { "ai.opencode/sessionID": "a" }).content[1].data, red);
+  assert.equal(fetch(refs(b)[0], { "ai.opencode/sessionID": "a" }).isError, true);
+  assert.equal(fetch(refs(b)[0], { "ai.opencode/sessionID": "never-seen" }).isError, true);
+  assert.equal(fetch(refs(a)[0].replace("IMG-001-", "IMG-002-")).isError, true);
 });
 
 test("disk cleanup preserves the only fetchable image and its id", async (t) => {
   const data = root();
   t.after(() => rmSync(data, { recursive: true, force: true }));
-  send("workbuddy", "/v2/chat/completions", chat(2), data);
-  const fetchFirst = () => callPlatformTool("workbuddy", "cam_view_image", { ids: ["IMG-001"], lang: "en" }, data);
+  const first = refs(send("workbuddy", "/v2/chat/completions", chat(2), data))[0];
+  const fetchFirst = () => callPlatformTool("workbuddy", "cam_view_image", { ids: [first], lang: "en" }, data);
   assert.equal(fetchFirst().content[1].data, red);
   await pruneDiskCaches(data, 0);
   assert.equal(fetchFirst().content[1].data, red);
   const again = send("workbuddy", "/v2/chat/completions", chat(2), data);
-  assert.equal(again.report.replaced[0].id, "IMG-001");
+  assert.equal(again.report.replaced[0].id, first);
   assert.equal(fetchFirst().content[1].data, red);
 });
 
@@ -124,24 +171,28 @@ test("the engine leaves original images in a request when disk caching fails", (
 });
 
 test("the engine keeps original images if the fetch tool cannot resolve their session or ids", (t) => {
-  for (const failure of ["sessions", "latest.json"]) {
+  for (const failure of ["sessions", "refs"]) {
     const data = root();
     t.after(() => rmSync(data, { recursive: true, force: true }));
     const platform = join(data, "platforms", "workbuddy");
     mkdirSync(platform, { recursive: true });
     const blocker = join(platform, failure);
-    if (failure === "sessions") writeFileSync(blocker, "");
-    else mkdirSync(blocker);
+    writeFileSync(blocker, "");
     assert.deepEqual(send("workbuddy", "/v2/chat/completions", chat(2), data).json, chat(2));
   }
 });
 
-test("a request without tools (a side request) does not move the session a fetch is about", () => {
+test("without a compatible enabled fetch tool the request passes through and nothing is indexed", (t) => {
   const data = root();
-  send("workbuddy", "/v2/chat/completions", chat(2), data, "conv-1");
-  const before = latestSession("workbuddy", data);
-  send("workbuddy", "/v2/chat/completions", { model: "m", messages: chatTurns(1) }, data, "conv-2");
-  assert.equal(latestSession("workbuddy", data), before);
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  for (const body of [
+    { ...chat(2), tools: [] },
+    { ...chat(2), tools: [{ type: "function", function: { name: "other", description: CORE_FETCH_REF_MARKER } }] },
+    { ...chat(2), tools: [{ type: "function", function: { name: "cam_view_image", description: "View original images." } }] },
+    { ...chat(2), tool_choice: "none" },
+    { ...chat(2), tool_choice: { type: "function", function: { name: "other" } } },
+  ]) assert.deepEqual(send("workbuddy", "/v2/chat/completions", body, data).json, body);
+  assert.equal(existsSync(join(data, "platforms")), false);
 });
 
 test("sessions: named by the platform's header, else by the first prompt", () => {
@@ -168,14 +219,14 @@ const gemini = () => ({
     { role: "model", parts: [{ text: "and a blue one" }] },
     { role: "user", parts: [{ text: "which was first?" }] },
   ],
-  tools: [{ functionDeclarations: [{ name: "read" }] }],
+  tools: [{ functionDeclarations: [{ name: "read" }, fetchTool] }],
 });
 
 test("gemini: the images of turn 1, a tool's one included, become placeholders in turn 2; Code Assist's wrapping too", () => {
   for (const wrap of [(body: Json) => body, (body: Json) => ({ model: "m", project: "p", request: body })]) {
     const data = root();
     const out = send("gemini-cli", "/v1beta/models/gemini-3-pro:streamGenerateContent", wrap(gemini()), data);
-    assert.deepEqual(out.report.replaced.map((entry: Json) => entry.id), ["IMG-001", "IMG-002"]);
+    assert.deepEqual(labels(out), ["IMG-001", "IMG-002"]);
     const contents = out.json.contents ?? out.json.request.contents;
     assert.equal(contents.flatMap((content: Json) => content.parts).filter((part: Json) => part.inlineData).length, 0);
     assert.ok(contents[2].parts[0].functionResponse, "the function response stays first");
@@ -185,22 +236,22 @@ test("gemini: the images of turn 1, a tool's one included, become placeholders i
 test("anthropic messages and responses: the same rule on a platform without a panel", () => {
   const data = root();
   const image = (b64: string) => ({ type: "image", source: { type: "base64", media_type: "image/png", data: b64 } });
-  const messages = { model: "m", tools: [{ name: "t" }], messages: [
+  const messages = { model: "m", tools: [fetchTool], messages: [
     { role: "user", content: [{ type: "text", text: "look" }, image(red)] },
     { role: "assistant", content: [{ type: "text", text: "red" }] },
     { role: "user", content: [{ type: "text", text: "and now" }, image(blue)] },
   ] };
   const m = send("opencode", "/v1/messages", messages, data, "s1");
-  assert.deepEqual(m.report.replaced.map((entry: Json) => entry.id), ["IMG-001"]);
+  assert.deepEqual(labels(m), ["IMG-001"]);
   assert.equal(m.json.messages.filter((message: Json) => message.role !== "system").at(-1).content[1].type, "image");
   const url = (b64: string) => `data:image/png;base64,${b64}`;
-  const responses = { model: "m", tools: [{ type: "function", name: "t" }], input: [
+  const responses = { model: "m", tools: [{ type: "function", ...fetchTool }], input: [
     { type: "message", role: "user", content: [{ type: "input_text", text: "look" }, { type: "input_image", image_url: url(red) }] },
     { type: "message", role: "assistant", content: [{ type: "output_text", text: "red" }] },
     { type: "message", role: "user", content: [{ type: "input_text", text: "and now" }, { type: "input_image", image_url: url(blue) }] },
   ] };
   const r = send("pi", "/v1/responses", responses, data, "s2");
-  assert.deepEqual(r.report.replaced.map((entry: Json) => entry.id), ["IMG-001"]);
+  assert.deepEqual(labels(r), ["IMG-001"]);
 });
 
 test("registry, routes and headers for a platform without a panel", () => {
@@ -217,4 +268,29 @@ test("registry, routes and headers for a platform without a panel", () => {
   assert.equal(headers["x-api-key"], "k");
   assert.equal(headers["x-cam-session"], undefined, "the engine's own header stops here");
   assert.equal(headers["x-conversation-id"], "c");
+});
+
+test("only core-platform fetch tool advertises the reference marker, and host suffixes or protocol tool choices behave safely", (t) => {
+  for (const lang of ["zh", "en"] as const) {
+    assert.ok(platformToolsFor(lang)[0].description.includes(CORE_FETCH_REF_MARKER));
+    assert.equal(toolsFor(lang).find((tool) => tool.name === "cam_view_image")!.description.includes(CORE_FETCH_REF_MARKER), false);
+    assert.equal(claudeToolsFor(lang)[0].description.includes(CORE_FETCH_REF_MARKER), false);
+  }
+  const data = root();
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  const suffixed = { ...chat(2), tools: [{ type: "function", function: { name: "mcp__cam__cam_view_image", description: `Fetch images. ${CORE_FETCH_REF_MARKER}\n(MCP server)` } }] };
+  assert.deepEqual(labels(send("workbuddy", "/v2/chat/completions", suffixed, data, "suffixed")), ["IMG-001"]);
+  const geminiBlocked = { ...gemini(), toolConfig: { functionCallingConfig: { mode: "NONE" } } };
+  assert.deepEqual(send("gemini-cli", "/v1beta/models/gemini-3-pro:streamGenerateContent", geminiBlocked, data).json, geminiBlocked);
+  const anthropicForcedOther = {
+    model: "m",
+    tools: [fetchTool, { name: "other" }],
+    tool_choice: { type: "tool", name: "other" },
+    messages: [
+      { role: "user", content: [{ type: "text", text: "look" }, { type: "image", source: { type: "base64", media_type: "image/png", data: red } }] },
+      { role: "assistant", content: [{ type: "text", text: "red" }] },
+      { role: "user", content: [{ type: "text", text: "and now" }] },
+    ],
+  };
+  assert.deepEqual(send("opencode", "/v1/messages", anthropicForcedOther, data, "forced-other").json, anthropicForcedOther);
 });
