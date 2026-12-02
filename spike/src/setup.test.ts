@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { callTool, resetSetupBaseline } from "../../plugin/src/plugin-server.ts";
+import { callTool, resetSetupBaseline } from "../../plugin/src/mcp-codex.ts";
 import { connectDirectly, pluginGone, useEngine, usesEngine } from "../../plugin/src/adapters/codex/setup.ts";
 import * as setup from "../../plugin/src/adapters/codex/setup.ts";
 import { sampleSessions, THREAD } from "./testfixtures.ts";

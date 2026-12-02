@@ -13,7 +13,9 @@ import { pruneDiskCaches } from "../../plugin/src/core/disk-cache.ts";
 import { readRoute, registerRoute } from "../../plugin/src/core/routes.ts";
 import { CORE_FETCH_REF_MARKER } from "../../plugin/src/core/request-index.ts";
 import { corePlatformOf, isPlatform } from "../../plugin/src/platforms.ts";
-import { callPlatformTool, claudeToolsFor, platformToolsFor, toolsFor } from "../../plugin/src/plugin-server.ts";
+import { claudeToolsFor } from "../../plugin/src/mcp-claude.ts";
+import { toolsFor } from "../../plugin/src/mcp-codex.ts";
+import { callPlatformTool, platformToolsFor } from "../../plugin/src/plugin-server.ts";
 import { forwardHeaders } from "../../plugin/src/proxy.ts";
 import { png } from "./testkit.ts";
 

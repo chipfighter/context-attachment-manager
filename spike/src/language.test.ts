@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { codexUiLocale, currentLang, rememberLang } from "../../plugin/src/adapters/codex/language.ts";
 import { langOf, storedLang, systemLang } from "../../plugin/src/core/language.ts";
 import { MESSAGES, say } from "../../plugin/src/core/messages.ts";
-import { callTool, toolsFor } from "../../plugin/src/plugin-server.ts";
+import { callTool, toolsFor } from "../../plugin/src/mcp-codex.ts";
 import { OMISSION_NOTE, omissionNote, type Described } from "../../plugin/src/core/words.ts";
 import { rewriteItems } from "../../plugin/src/adapters/protocols/openai-responses/rewrite.ts";
 import { sampleSessions } from "./testfixtures.ts";

@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { claudeSelectionDirOf } from "../../plugin/src/core/paths.ts";
-import { callClaudeTool, claudeToolsFor } from "../../plugin/src/plugin-server.ts";
+import { callClaudeTool, claudeToolsFor } from "../../plugin/src/mcp-claude.ts";
 import { claudeNeedsRewrite, rewriteClaudeBody } from "../../plugin/src/adapters/claude/engine.ts";
 import { claudePanelApi, claudePanelPage } from "../../plugin/src/adapters/claude/panel-web.ts";
 import { ownRequest } from "../../plugin/src/core/engine/transport.ts";
