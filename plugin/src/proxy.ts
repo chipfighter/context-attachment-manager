@@ -34,7 +34,7 @@ import { codexHome } from "./adapters/codex/codexconfig.ts";
 import { CODEX_BASE, imageSizesOf, needsRewrite, OPENAI_API_HOST, requestIdentity, rewriteBody, UPSTREAM_HOST, type RequestIdentity } from "./adapters/codex/engine.ts";
 import { connectDirectly, keepRouted, pluginGone, usesEngine } from "./adapters/codex/setup.ts";
 import { setPixelCache } from "./core/pixels.ts";
-import { pruneDiskCaches } from "./core/disk-cache.ts";
+import { pruneDiskCaches, prunePlatformOrphans } from "./core/disk-cache.ts";
 import { REMEMBERED, type SentPrefix } from "./adapters/protocols/anthropic-messages/cache.ts";
 import { readThinkingRecord, recordSent, writeThinkingRecord, type ThinkingRecord } from "./adapters/protocols/anthropic-messages/thinking.ts";
 import { connectUpstream, decodeBodyAsync, encodeBodyAsync, HOP_BY_HOP, log, outboundProxy, ownRequest, parseBodyAsync, readSystemProxyAsync, redactImages, type ParsedBody } from "./core/engine/transport.ts";
@@ -844,9 +844,15 @@ async function main(): Promise<void> {
   const sweepDisk = async () => {
     if (!ready || sweepingDisk) return;
     sweepingDisk = true;
-    try { await pruneDiskCaches(dataDir()); }
-    catch { /* a cache maintenance failure does not interrupt the proxy */ }
-    finally { sweepingDisk = false; }
+    try {
+      try { await pruneDiskCaches(root); } catch { /* a cache maintenance failure does not interrupt the proxy */ }
+      try {
+        await prunePlatformOrphans(root, {
+          canWrite: () => retiredAt === null && !previousWriterAlive(),
+          writeGeneration: () => coreWriteGen,
+        });
+      } catch { /* orphan sweep failure does not interrupt the proxy */ }
+    } finally { sweepingDisk = false; }
   };
   void sweepDisk();
   setInterval(sweepDisk, 60_000).unref();
