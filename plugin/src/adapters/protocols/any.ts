@@ -9,11 +9,11 @@
 
 import { createHash } from "node:crypto";
 import { decodeBody, encodeBody, hasUnsafeInteger, type ParsedBody } from "../../core/engine/transport.ts";
-import { fetchedIdIn, type ImageDigest, type ImageKind } from "../../core/images.ts";
+import { CORE_FETCH_ID, fetchedIdIn, type ImageDigest, type ImageKind } from "../../core/images.ts";
 import type { Lang } from "../../core/lang.ts";
 import type { RewriteReport } from "../../core/plan.ts";
 import { pixelHashOfData } from "../../core/pixels.ts";
-import { CORE_FETCH_REF_MARKER, ensureImageReference, hasStoredImage, namedRequestSession, openRequestIndex, remember, saveRequestIndex, type RequestIndex } from "../../core/request-index.ts";
+import { CORE_FETCH_REF_MARKER, ensureImageReference, hasStoredImage, namedRequestSession, openRequestIndex, remember, saveRequestIndex, seenImage, type RequestIndex } from "../../core/request-index.ts";
 import type { Described } from "../../core/words.ts";
 import { imageBlocks, rewriteBlocks, type RequestImage } from "./anthropic-messages/rewrite.ts";
 import { geminiContents, geminiImages, rewriteGemini, withContents, type GeminiImage } from "./gemini/rewrite.ts";
@@ -144,6 +144,38 @@ function readRequest(format: FormatName, json: Json): Read | null {
 
 const textOfAnthropic = (content: unknown): string => (typeof content === "string" ? content : Array.isArray(content) ? content.filter((block: Json) => block?.type === "text").map((block: Json) => String(block.text)).join("\n") : "");
 
+// Some Chat Completions clients (e.g. WorkBuddy) deduplicate identical images inside a request before sending,
+// replacing a tool result's fetched copy with "[Image unchanged] ..." because the earlier user turn still holds
+// the original in client memory. When CAM omits that earlier original on the wire, restore the current turn's
+// fetched copy from this session's index so the model sees the image it asked for.
+function restoreDedupedChatFetches(messages: Json[], current: number, index: RequestIndex, root: string): { messages: Json[]; restored: number } {
+  const hasOwnText = (message: Json) => (typeof message?.content === "string"
+    ? message.content.trim() !== ""
+    : Array.isArray(message?.content) && message.content.some((part: Json) => part?.type === "text" && String(part.text ?? "").trim() !== ""));
+  let turns = 0;
+  let restored = 0;
+  const next = messages.map((message) => {
+    if (message?.role === "user" && hasOwnText(message)) turns++;
+    if (message?.role !== "tool" || Math.max(turns, 1) !== current || !Array.isArray(message.content)) return message;
+    let changed = false;
+    const parts = message.content.map((part: Json, at: number) => {
+      if (part?.type !== "text" || typeof part.text !== "string" || !part.text.startsWith("[Image unchanged]")) return part;
+      const prev = at > 0 ? message.content[at - 1] : null;
+      const fetched = prev?.type === "text" && typeof prev.text === "string" ? fetchedIdIn(prev.text, true) : null;
+      const parsed = fetched ? CORE_FETCH_ID.exec(fetched) : null;
+      if (!parsed) return part;
+      const [, bareId, ref] = parsed;
+      const stored = seenImage(index, bareId, root);
+      if (!stored?.data || (ref && stored.seen.ref !== ref)) return part;
+      changed = true;
+      restored++;
+      return { type: "image_url", image_url: { url: `data:${stored.seen.mime ?? "image/png"};base64,${stored.data}` } };
+    });
+    return changed ? { ...message, content: parts } : message;
+  });
+  return { messages: restored ? next : messages, restored };
+}
+
 // The session a request belongs to: the one its headers name, else its first prompt (the same first prompt on the same
 // platform counts as the same session; ids go by content anyway).
 export function sessionOfRequest(platform: string, named: string | null, first: string): string | null {
@@ -187,9 +219,18 @@ export function rewritePlatformRequest(platform: string, path: string, original:
   const leaveOut = new Set(read.images.filter((image) => image.replaceable && !image.fetchedOf && image.turn < current && ids.has(image.key)).map((image) => image.key));
   const out = read.rewrite((image) => ids.get(image.key), leaveOut, (image) => (image.data === null ? null : pixelHashOfData(image, image.data)), { lang, copies, auto: { currentTurn: current }, fetched: (image) => !!image.fetchedOf });
   const { report } = out;
-  const summary: Json = { format, auto: true, images: report.images, replaced: report.replaced.map(({ key: _key, ...rest }) => rest), sentImageHashes: report.sentContentIds.map((id) => id.slice(0, 16)), ...(report.copies.length ? { copies: report.copies } : {}) };
-  if (!report.replaced.length && !report.copies.length) return asIs(summary, session);
-  const next = Buffer.from(JSON.stringify(out.body), "utf8");
+  let finalBody = out.body;
+  let restored = 0;
+  if (format === "openai-chat" && report.replaced.length > 0 && Array.isArray(finalBody?.messages)) {
+    const fixed = restoreDedupedChatFetches(finalBody.messages, current, index, root);
+    if (fixed.restored > 0) {
+      finalBody = { ...finalBody, messages: fixed.messages };
+      restored = fixed.restored;
+    }
+  }
+  const summary: Json = { format, auto: true, images: report.images, replaced: report.replaced.map(({ key: _key, ...rest }) => rest), sentImageHashes: report.sentContentIds.map((id) => id.slice(0, 16)), ...(report.copies.length ? { copies: report.copies } : {}), ...(restored ? { restoredFetches: restored } : {}) };
+  if (!report.replaced.length && !report.copies.length && !restored) return asIs(summary, session);
+  const next = Buffer.from(JSON.stringify(finalBody), "utf8");
   if (deferEncode) return { body: next, raw: next, report: { ...summary, decodedBefore: decoded.length, decodedAfter: next.length, encodedBefore: original.length }, session };
   const body = encodeBody(next, encoding);
   return { body, report: { ...summary, decodedBefore: decoded.length, decodedAfter: next.length, encodedBefore: original.length, encodedAfter: body.length }, session };
