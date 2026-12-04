@@ -127,37 +127,37 @@ Setup for these agents: [INSTALL.md](INSTALL.md#other-agents). To connect anothe
 
 ## FAQ
 
-### Why do AI agents get slow in a long chat with many images?
+### Why do AI agents get slow or fail with "request too large" (413) in chats with many images?
 
-The agent sends every earlier image again with each message, so a long chat with many images gets slow and can stop going through. In Codex, a chat with nine keyframes grew to 42.4 MB and could not be sent after a restart or a compaction; with Context Attachment Manager the same requests were 0.12 MB.
+Agents resend every earlier image with each new message, so requests grow quickly, token costs pile up, and long chats can hit request-size limits (such as `413 Payload Too Large`) or stop going through. In Codex, a chat with nine keyframes grew to 42.4 MB and could not be sent after a restart or a compaction; with Context Attachment Manager the same requests were 0.12 MB.
 
-### Does Context Attachment Manager break the prompt cache?
+### How do I remove old images from context without breaking the prompt cache?
 
-Only a little. A placeholder is written once and then stays the same, and a fetched image is added at the end of the current turn, so earlier turns are still read from the cache. After a turn with images, the rest of that turn is processed again once. In our long-task comparison in Claude Code, 87% of the input was read from the cache with the plugin and 91% without it.
+Context Attachment Manager replaces each image from earlier turns with a fixed one-line ID placeholder once, and never changes that placeholder afterward. When the model fetches an original back with `cam_view_image`, it is added at the end of the current turn, so earlier turns are still read from the prompt cache. After a turn with images, only the rest of that turn is processed again once. In our long-task comparison in Claude Code, 87% of the input was read from the cache with the plugin versus 91% without it.
 
-### How is it different from compaction, or from shrinking the images?
+### How is it different from compaction, dropping history, or resizing images?
 
-Compaction and dropping early history remove the early part of the chat, and shrinking the images changes it. Either way nearly the whole chat is processed again, and the model is left with a summary or a smaller copy. With Context Attachment Manager, only the rest of the previous turn is processed again, and the model gets the original image back by its ID.
+Compaction and dropping early history remove the early part of the chat, and resizing or compressing images changes it. Either way nearly the whole conversation misses the prompt cache and is processed again, leaving the model with only a summary or a lower-resolution copy. With Context Attachment Manager, earlier turns stay cached, only the rest of the previous turn is processed again, and the model fetches the full-resolution original back by its ID.
 
 ### Does the model still know the earlier images after compaction?
 
 Yes. Every image has an ID such as `IMG-001`, and the model notes one line on each: its category, a name, and the characters in it. These stay in the placeholders after compaction, and the model fetches the original by its ID when it needs to look again.
 
-### Does it handle the many screenshots of computer use and browser use?
+### Does it handle the many screenshots from computer use and browser use?
 
-Yes. When tools return many screenshots in one turn, the older ones become placeholders in batches and the newest few go out as they are. The model can note a run of similar screenshots in one line and fetch any of them back by its ID.
+Yes. When computer-use or browser-use tools return dozens of screenshots in one turn, older ones become placeholders in batches while the newest few stay in full, preventing rapid context and token bloat. The model can note a run of similar screenshots in one line and fetch any exact screenshot back by its ID.
 
-### Does it handle PDFs?
+### Does it reduce PDF token usage and handle large PDFs?
 
-In Claude Code, yes. A PDF that Claude Code reads is sent again in full with every message. With **Auto-select** on, a PDF from an earlier turn goes out as a short placeholder with an ID such as `PDF-001`, and the model fetches only the pages it needs by ID and page number. Text PDFs and scans both work. Codex never sends PDF files themselves; pages turned into images there are managed like any other image.
+In Claude Code, yes. Normally, every PDF Claude Code reads is sent again in full with every following message, which quickly drives up token usage. With **Auto-select** on, a PDF from an earlier turn goes out as a short placeholder with an ID such as `PDF-001`, and the model fetches only the specific pages it needs by ID and page number. Text PDFs and scans both work. Codex never sends PDF files themselves; pages turned into images there are managed like any other image.
 
 ### Are my images deleted, or sent anywhere else?
 
 No. The plugin runs on your computer. Your original images and chat history stay as they are, and requests go to the service your agent already uses. Apart from those requests, it asks GitHub about once a day whether there is a new version; that request carries nothing about you, and you can turn automatic updates off in the panel.
 
-### Which agents does it work with, and is it free?
+### Which AI agents does it work with, and does one shared proxy serve multiple sessions?
 
-Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness and Hermes Agent are tested live. OpenCode, pi, Qwen Code, Cline, Kilo Code, goose and Cherry Studio are supported through adapters that we have not tested live yet. It is free and open source under the MIT license.
+Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness and Hermes Agent are tested live (OpenCode, pi, Qwen Code, Cline, Kilo Code, goose and Cherry Studio also have adapters that we have not tested live yet). Proxy-based agents share one local engine and MCP server (`cam_view_image`) across concurrent sessions with session-bound image IDs so sessions never mix up images; DeepSeek Harness and Hermes Agent run as native in-process plugins. It is free and open source under the MIT license.
 
 ### How do I install it? Do I need a terminal?
 
