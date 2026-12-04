@@ -127,37 +127,37 @@ Les étapes de configuration figurent dans [INSTALL.md](INSTALL.md#other-agents)
 
 ## Questions fréquentes
 
-### Pourquoi les agents IA ralentissent-ils dans une longue conversation avec beaucoup d’images ?
+### Pourquoi les agents IA ralentissent-ils ou renvoient-ils une erreur « request too large » (413) quand il y a beaucoup d’images ?
 
-L’agent renvoie toutes les images précédentes à chaque message. Une longue conversation avec beaucoup d’images finit par ralentir, et les messages peuvent ne plus partir. Dans Codex, une conversation contenant neuf images clés a atteint 42,4 Mo, et l’envoi échouait après un redémarrage ou une compression de la conversation. Avec Context Attachment Manager, les mêmes requêtes ne pesaient que 0,12 Mo.
+Les agents renvoient toutes les images précédentes à chaque nouveau message : la taille des requêtes et le coût en tokens augmentent vite, et les longues conversations peuvent heurter les limites de taille (comme `413 Payload Too Large`) ou ne plus partir. Dans Codex, une conversation contenant neuf images clés a atteint 42,4 Mo et l’envoi échouait après un redémarrage ou une compression. Avec Context Attachment Manager, les mêmes requêtes ne pesaient que 0,12 Mo.
 
-### Context Attachment Manager casse-t-il le cache de prompts ?
+### Comment retirer d’anciennes images du contexte sans casser le cache de prompts ?
 
-Très peu. Le texte de remplacement est écrit une seule fois et ne change plus ensuite, et l’image récupérée est ajoutée à la fin du tour en cours. Les tours précédents sont donc encore lus depuis le cache. Après un tour contenant des images, le reste de ce tour est traité à nouveau une fois. Dans notre comparatif sur les tâches longues dans Claude Code, 87 % de l’entrée a été lue depuis le cache avec le plugin, contre 91 % sans.
+Context Attachment Manager remplace une seule fois chaque image des tours précédents par une ligne fixe avec identifiant, qui ne change plus ensuite. Quand le modèle récupère l’original via `cam_view_image`, celui-ci est ajouté à la fin du tour en cours, si bien que les tours précédents restent lus depuis le cache de prompts. Après un tour contenant des images, seul le reste de ce tour est traité à nouveau une fois. Dans notre comparatif sur les tâches longues dans Claude Code, 87 % de l’entrée a été lue depuis le cache avec le plugin, contre 91 % sans.
 
-### Quelle différence avec la compression de la conversation ou la réduction des images ?
+### Quelle différence avec la compression, la troncature de l’historique ou le redimensionnement des images ?
 
-La compression et la suppression de l’historique ancien retirent le début de la conversation, et réduire les images le modifie. Dans les deux cas, presque toute la conversation est traitée à nouveau, et il ne reste au modèle qu’un résumé ou une copie réduite. Avec Context Attachment Manager, seul le reste du tour précédent est traité à nouveau, et le modèle récupère l’image d’origine à partir de son identifiant.
+La compression et la suppression de l’historique ancien retirent le début de la conversation, et redimensionner ou compresser les images le modifie. Dans les deux cas, presque toute la conversation perd le bénéfice du cache de prompts et doit être retraitée, en ne laissant au modèle qu’un résumé ou une copie réduite. Avec Context Attachment Manager, les tours précédents restent en cache, seul le reste du tour précédent est retraité, et le modèle récupère l’original en pleine résolution grâce à son identifiant.
 
 ### Après la compression, le modèle reconnaît-il encore les images précédentes ?
 
 Oui. Chaque image a un identifiant, par exemple `IMG-001`, et le modèle note une ligne pour chacune : sa catégorie, un nom et les personnages présents. Ces notes restent dans les textes de remplacement après la compression, et le modèle récupère l’original à partir de son identifiant quand il doit la revoir.
 
-### Gère-t-il les nombreuses captures d’écran de l’utilisation de l’ordinateur et du navigateur ?
+### Gère-t-il les nombreuses captures d’écran de computer use et browser use ?
 
-Oui. Quand des outils renvoient beaucoup de captures d’écran dans un même tour, les plus anciennes deviennent des textes de remplacement par lots et les plus récentes partent telles quelles. Le modèle peut noter en une seule ligne une série de captures semblables et récupérer n’importe laquelle grâce à son identifiant.
+Oui. Quand des outils d’utilisation de l’ordinateur ou du navigateur renvoient des dizaines de captures d’écran dans un même tour, les plus anciennes deviennent des textes de remplacement par lots tandis que les plus récentes restent complètes, évitant un gonflement rapide du contexte et des tokens. Le modèle peut noter en une seule ligne une série de captures semblables et récupérer exactement celle voulue grâce à son identifiant.
 
-### Gère-t-il les PDF ?
+### Réduit-il la consommation de tokens des PDF et gère-t-il les gros PDF ?
 
-Dans Claude Code, oui. Un PDF que Claude Code lit est renvoyé en entier avec chaque message. Avec **Auto-select** activé, un PDF d’un tour précédent part sous forme d’un court texte de remplacement avec un identifiant comme `PDF-001`, et le modèle ne récupère que les pages dont il a besoin, par identifiant et numéro de page. Cela fonctionne pour les PDF texte comme pour les numérisations. Codex n’envoie jamais les fichiers PDF eux-mêmes au modèle ; les pages qui y sont converties en images sont gérées comme les autres images.
+Dans Claude Code, oui. Normalement, tout PDF lu par Claude Code est renvoyé en entier à chaque message suivant, ce qui fait vite grimper la consommation de tokens. Avec **Auto-select** activé, un PDF d’un tour précédent part sous forme d’un court texte de remplacement avec un identifiant comme `PDF-001`, et le modèle ne récupère que les pages précises dont il a besoin, par identifiant et numéro de page. Cela fonctionne pour les PDF texte comme pour les numérisations. Codex n’envoie jamais les fichiers PDF eux-mêmes au modèle ; les pages qui y sont converties en images sont gérées comme les autres images.
 
 ### Mes images sont-elles supprimées ou envoyées ailleurs ?
 
 Non. Le plugin s’exécute sur votre ordinateur. Vos images d’origine et l’historique de vos conversations restent intacts, et les requêtes sont envoyées au service que votre agent utilise déjà. En dehors de ces requêtes, il demande à GitHub environ une fois par jour s’il existe une nouvelle version ; cette requête ne contient aucune information sur vous, et vous pouvez désactiver les mises à jour automatiques dans le panneau.
 
-### Avec quels agents fonctionne-t-il ? Est-il gratuit ?
+### Avec quels agents IA fonctionne-t-il, et un seul proxy partagé sert-il plusieurs sessions ?
 
-Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness et Hermes Agent sont testés en conditions réelles. OpenCode, pi, Qwen Code, Cline, Kilo Code, goose et Cherry Studio sont pris en charge par des adaptateurs que nous n’avons pas encore testés. Le plugin est gratuit et open source, sous licence MIT.
+Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness et Hermes Agent sont testés en conditions réelles (OpenCode, pi, Qwen Code, Cline, Kilo Code, goose et Cherry Studio disposent aussi d’adaptateurs non encore testés en conditions réelles). Les agents utilisant le proxy partagent un seul moteur local et serveur MCP (`cam_view_image`) entre sessions simultanées, avec des identifiants liés à chaque session pour ne jamais mélanger d’images ; DeepSeek Harness et Hermes Agent tournent comme plugins natifs dans leur propre processus. Le plugin est gratuit et open source, sous licence MIT.
 
 ### Comment l’installer ? Faut-il utiliser le terminal ?
 
