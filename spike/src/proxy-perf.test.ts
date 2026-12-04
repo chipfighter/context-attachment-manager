@@ -101,14 +101,23 @@ async function startTestEngine(t: TestContext, onUpstream: (req: http.IncomingMe
       onUpstream(req, raw, res);
     });
   });
-  await new Promise<void>((ok) => upstream.listen(0, "127.0.0.1", ok));
+  let stopEngine: (() => Promise<void>) | undefined;
+  t.after(async () => {
+    // The engine can still write into this directory until its process has closed.
+    try {
+      await stopEngine?.();
+    } finally {
+      const upstreamClosed = new Promise<void>((ok) => upstream.close(() => ok()));
+      upstream.closeAllConnections();
+      await upstreamClosed;
+      rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+    }
+  });
+  const listening = once(upstream, "listening");
+  upstream.listen(0, "127.0.0.1");
+  await listening;
   const upstreamPort = (upstream.address() as net.AddressInfo).port;
   const port = await engineTestPort("perf");
-  t.after(async () => {
-    upstream.closeAllConnections();
-    await new Promise<void>((ok) => upstream.close(() => ok()));
-    rmSync(root, { recursive: true, force: true });
-  });
   const logPath = join(root, "engine.log");
   const fd = openSync(logPath, "a");
   const child = (() => {
@@ -119,9 +128,12 @@ async function startTestEngine(t: TestContext, onUpstream: (req: http.IncomingMe
       });
     } finally { closeSync(fd); }
   })();
-  const exited = once(child, "exit");
-  exited.catch(() => {});
-  t.after(async () => { child.kill(); await bounded(exited); });
+  const closed = once(child, "close");
+  closed.catch(() => {});
+  stopEngine = async () => {
+    child.kill();
+    await bounded(closed);
+  };
   let health = null;
   const deadline = Date.now() + 8000;
   while (child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
