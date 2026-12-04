@@ -127,37 +127,37 @@ Para configurar estos agentes, consulta [INSTALL.md](INSTALL.md#other-agents). P
 
 ## Preguntas frecuentes
 
-### ¿Por qué los agentes de IA se vuelven lentos en una conversación larga con muchas imágenes?
+### ¿Por qué los agentes de IA se vuelven lentos o fallan con «request too large» (413) en chats con muchas imágenes?
 
-El agente vuelve a enviar todas las imágenes anteriores con cada mensaje. Por eso, una conversación larga con muchas imágenes se vuelve más lenta y puede llegar a fallar al enviar un mensaje. En Codex, una conversación con nueve fotogramas clave llegó a 42,4 MB y ya no se podía enviar después de reiniciar el agente o compactar la conversación. Con Context Attachment Manager, las mismas solicitudes ocupaban 0,12 MB.
+Los agentes vuelven a enviar todas las imágenes anteriores con cada mensaje nuevo, así que el tamaño de las solicitudes y el gasto de tokens crecen rápido y las conversaciones largas pueden topar con límites de tamaño (como `413 Payload Too Large`) o dejar de enviarse. En Codex, una conversación con nueve fotogramas clave llegó a 42,4 MB y ya no se podía enviar después de reiniciar el agente o compactar la conversación. Con Context Attachment Manager, las mismas solicitudes ocupaban 0,12 MB.
 
-### ¿Context Attachment Manager rompe la caché de prompts?
+### ¿Cómo quito imágenes antiguas del contexto sin romper la caché de prompts?
 
-Muy poco. La referencia se escribe una sola vez y después no cambia, y la imagen recuperada se añade al final del turno actual, así que los turnos anteriores se siguen leyendo de la caché. Después de un turno con imágenes, el resto de ese turno se vuelve a procesar una vez. En nuestra comparativa de una tarea larga en Claude Code, el 87 % de la entrada se leyó de la caché con el complemento y el 91 % sin él.
+Context Attachment Manager sustituye cada imagen de turnos anteriores por una referencia fija de una línea con ID una sola vez y nunca la vuelve a cambiar. Cuando el modelo recupera la original con `cam_view_image`, esta se añade al final del turno actual, así que los turnos anteriores se siguen leyendo de la caché de prompts. Después de un turno con imágenes, solo el resto de ese turno se vuelve a procesar una vez. En nuestra comparativa de una tarea larga en Claude Code, el 87 % de la entrada se leyó de la caché con el complemento frente al 91 % sin él.
 
-### ¿En qué se diferencia de la compactación o de reducir las imágenes?
+### ¿En qué se diferencia de la compactación, descartar el historial o redimensionar imágenes?
 
-La compactación y el descarte del historial antiguo eliminan el principio de la conversación, y reducir las imágenes lo modifica. En ambos casos se vuelve a procesar casi toda la conversación, y al modelo solo le queda un resumen o una copia reducida. Con Context Attachment Manager solo se vuelve a procesar el resto del turno anterior, y el modelo recupera la imagen original por su identificador.
+La compactación y el descarte del historial antiguo eliminan el principio de la conversación, y redimensionar o comprimir imágenes lo modifica. En ambos casos se pierde casi toda la caché de prompts y la conversación se vuelve a procesar, dejando al modelo solo un resumen o una copia de menor resolución. Con Context Attachment Manager los turnos anteriores siguen en caché, solo se vuelve a procesar el resto del turno anterior y el modelo recupera la imagen original en resolución completa por su ID.
 
 ### ¿El modelo sigue distinguiendo las imágenes anteriores después de compactar?
 
 Sí. Cada imagen tiene un identificador, como `IMG-001`, y el modelo anota una línea sobre cada una: su categoría, un nombre y los personajes que aparecen. Esas notas siguen en las referencias después de compactar, y el modelo recupera la original por su identificador cuando necesita volver a verla.
 
-### ¿Sirve para las muchas capturas de pantalla del uso del ordenador y del navegador?
+### ¿Sirve para las muchas capturas de pantalla de computer use y browser use?
 
-Sí. Cuando las herramientas devuelven muchas capturas en un mismo turno, las más antiguas pasan a ser referencias por tandas y las más recientes se envían tal cual. El modelo puede anotar en una sola línea una serie de capturas parecidas y recuperar cualquiera de ellas por su identificador.
+Sí. Cuando las herramientas de uso del ordenador o del navegador devuelven decenas de capturas en un mismo turno, las más antiguas pasan a ser referencias por tandas y las más recientes se envían tal cual, evitando que el contexto y los tokens se disparen. El modelo puede anotar en una sola línea una serie de capturas parecidas y recuperar cualquier captura exacta por su identificador.
 
-### ¿Sirve para los PDF?
+### ¿Reduce el consumo de tokens con PDF y maneja PDF grandes?
 
-En Claude Code, sí. Un PDF que Claude Code lee se vuelve a enviar entero con cada mensaje. Con **Auto-select** activado, un PDF de un turno anterior se envía como una referencia breve con un ID como `PDF-001`, y el modelo recupera solo las páginas que necesita por ID y número de página. Funciona con PDF de texto y con escaneos. Codex nunca envía los archivos PDF al modelo; las páginas que allí se convierten en imágenes se gestionan como cualquier otra imagen.
+En Claude Code, sí. Normalmente, cada PDF que Claude Code lee se vuelve a enviar entero con cada mensaje siguiente, lo que dispara rápidamente el consumo de tokens. Con **Auto-select** activado, un PDF de un turno anterior se envía como una referencia breve con un ID como `PDF-001`, y el modelo recupera solo las páginas concretas que necesita por ID y número de página. Funciona con PDF de texto y con escaneos. Codex nunca envía los archivos PDF al modelo; las páginas que allí se convierten en imágenes se gestionan como cualquier otra imagen.
 
 ### ¿Mis imágenes se borran o se envían a otro sitio?
 
 No. El complemento se ejecuta en tu equipo. Tus imágenes originales y el historial de la conversación se mantienen intactos, y las solicitudes van al servicio que ya usa tu agente. Aparte de esas solicitudes, consulta a GitHub más o menos una vez al día si hay una versión nueva; esa consulta no lleva ningún dato tuyo, y puedes desactivar las actualizaciones automáticas en el panel.
 
-### ¿Con qué agentes funciona? ¿Es gratis?
+### ¿Con qué agentes de IA funciona y un solo proxy compartido sirve para varias sesiones?
 
-Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness y Hermes Agent están probados en uso real. OpenCode, pi, Qwen Code, Cline, Kilo Code, goose y Cherry Studio son compatibles mediante adaptadores que aún no hemos probado. Es gratuito y de código abierto, con licencia MIT.
+Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness y Hermes Agent están probados en uso real (OpenCode, pi, Qwen Code, Cline, Kilo Code, goose y Cherry Studio también tienen adaptadores que aún no hemos probado). Los agentes con proxy comparten un único motor local y servidor MCP (`cam_view_image`) entre sesiones simultáneas, con ID de imagen vinculados a cada sesión para que nunca se mezclen imágenes; DeepSeek Harness y Hermes Agent funcionan como complementos nativos en el propio proceso. Es gratuito y de código abierto, con licencia MIT.
 
 ### ¿Cómo se instala? ¿Hace falta usar la terminal?
 

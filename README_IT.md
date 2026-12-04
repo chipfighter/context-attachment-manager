@@ -98,29 +98,29 @@ Per la configurazione consulta [INSTALL.md](INSTALL.md#other-agents). Se provi u
 
 ## Domande frequenti
 
-### Perché le chat lunghe con molte immagini diventano lente?
+### Perché le chat lunghe con molte immagini diventano lente o falliscono con "request too large" (413)?
 
-A ogni messaggio possono essere reinviate tutte le immagini precedenti. Le richieste diventano sempre più pesanti e possono bloccarsi.
+A ogni nuovo messaggio l’agente reinvia tutte le immagini precedenti: richieste e consumo di token crescono in fretta, fino a superare i limiti di dimensione (come `413 Payload Too Large`) o impedire l’invio.
 
-### Che differenza c’è rispetto a compattare la chat o ridurre le immagini?
+### Come rimuovere le vecchie immagini dal contesto senza rompere la prompt cache? Che differenza c’è rispetto a compattare o ridurre le immagini?
 
-La compattazione modifica la prima parte della chat. Il ridimensionamento modifica le immagini. Con il plugin, un segnaposto stabile permette di recuperare l’immagine originale.
+Compattare la chat o ridimensionare le immagini modifica la parte iniziale della conversazione, invalidando la prompt cache e costringendo a rielaborare quasi tutto. Il plugin sostituisce una sola volta ogni immagine precedente con un segnaposto fisso con ID; quando il modello recupera l’originale a piena risoluzione con `cam_view_image`, lo aggiunge alla fine del turno corrente lasciando in cache i turni precedenti (87% contro 91% nel test su attività lunga).
 
 ### Si possono ritrovare le immagini dopo la compattazione?
 
 Sì. Ogni immagine ha un ID, per esempio `IMG-001`, e una nota con categoria, nome e personaggi. Il modello può usare l’ID per recuperare l’originale.
 
-### Come gestisce molte schermate nello stesso turno?
+### Gestisce le molte schermate di computer use e browser use?
 
-Il plugin sostituisce le meno recenti con segnaposto, a gruppi, e invia per intero le ultime. Il modello può descrivere una serie simile in una riga e recuperare una schermata qualsiasi per ID.
+Sì. Quando gli strumenti di computer use o browser use restituiscono decine di schermate nello stesso turno, le meno recenti diventano segnaposto a gruppi mentre le ultime restano complete, evitando il rapido gonfiamento di contesto e token. Il modello può recuperare qualsiasi schermata esatta tramite ID.
 
-### Supporta i PDF?
+### Riduce il consumo di token dei PDF e gestisce PDF grandi?
 
-In Claude Code, con **Auto-select** attivo, un PDF letto in precedenza riceve un segnaposto come `PDF-001`. Il modello recupera le pagine necessarie per ID e numero. Funziona con PDF testuali e scansioni. In Codex, le pagine convertite in immagini sono trattate come le altre immagini.
+In Claude Code sì. Normalmente ogni PDF letto da Claude Code viene reinviato per intero a ogni messaggio successivo. Con **Auto-select** attivo, un PDF di un turno precedente riceve un segnaposto come `PDF-001` e il modello recupera solo le pagine necessarie per ID e numero (PDF testuali e scansioni). In Codex, le pagine convertite in immagini sono trattate come le altre immagini.
 
-### Dove finiscono le mie immagini?
+### Dove finiscono le mie immagini? Un solo proxy locale serve più sessioni?
 
-Gli originali e la cronologia restano sul dispositivo. Le richieste vanno al servizio che l’agente usa già. Il controllo aggiornamenti su GitHub non trasmette dati personali e si può disattivare dal pannello.
+Gli originali e la cronologia restano sul dispositivo e le richieste vanno al servizio già usato dall’agente. Gli agenti via proxy condividono un solo motore locale e server MCP (`cam_view_image`) con ID legati alla singola sessione, così le sessioni parallele non mescolano mai le immagini; DeepSeek Harness e Hermes Agent girano come plugin nativi nel proprio processo. Il controllo aggiornamenti su GitHub non invia dati personali e si disattiva dal pannello.
 
 ### Serve il terminale? Il plugin è gratuito?
 

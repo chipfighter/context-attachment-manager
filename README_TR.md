@@ -98,29 +98,29 @@ Kurulum için [INSTALL.md](INSTALL.md#other-agents) dosyasına bakın. Adaptörl
 
 ## Sık sorulan sorular
 
-### Bol görselli bir sohbet neden yavaşlar?
+### Bol görselli bir sohbet neden yavaşlar veya "request too large" (413) hatası verir?
 
-Her yeni mesaj daha önceki tüm görselleri yeniden gönderebilir. Görseller biriktikçe istek büyür ve sonunda gönderilemeyebilir.
+Ajanlar her yeni mesajla önceki tüm görselleri yeniden gönderir; bu yüzden istek boyutu ve token maliyeti hızla artar, sonunda boyut sınırlarına (`413 Payload Too Large` gibi) çarpabilir veya mesaj gönderilemeyebilir.
 
-### Sohbeti sıkıştırmaktan ya da görselleri küçültmekten farkı nedir?
+### Prompt önbelleğini bozmadan eski görselleri bağlamdan nasıl kaldırırım? Sohbeti sıkıştırmaktan ya da görselleri küçültmekten farkı nedir?
 
-Sıkıştırma sohbetin önceki kısmını değiştirir. Yeniden boyutlandırma görselin kendisini değiştirir. Eklenti sabit bir yer tutucu bırakır ve gerektiğinde orijinali getirir.
+Sıkıştırma veya yeniden boyutlandırma sohbetin önceki kısmını değiştirerek prompt önbelleğini bozar ve neredeyse tüm sohbetin yeniden işlenmesine yol açar. Eklenti ise önceki görseli bir kez sabit bir kimlik yer tutucusuyla değiştirir; model `cam_view_image` ile tam çözünürlüklü orijinali çağırdığında görsel geçerli turun sonuna eklenir ve önceki turlar önbellekten okunmaya devam eder (uzun görev testinde %87’ye karşı %91).
 
 ### Model sıkıştırmadan sonra eski görselleri bulabilir mi?
 
 Evet. Her görselin `IMG-001` gibi bir numarası ve kategori, ad ve karakterleri içeren kısa bir notu vardır. Model orijinali bu numarayla çağırabilir.
 
-### Bir turda çok sayıda ekran görüntüsü gelirse ne olur?
+### Computer use ve browser use araçlarından gelen çok sayıda ekran görüntüsünü yönetir mi?
 
-Eski görüntüler gruplar hâlinde yer tutucuya dönüşür, en yeni birkaç tanesi olduğu gibi gönderilir. Model benzer görüntüleri tek notla tarif edebilir ve istediğini numarasıyla getirebilir.
+Evet. Computer use veya browser use araçları bir turda onlarca ekran görüntüsü döndürdüğünde eskiler gruplar hâlinde yer tutucuya dönüşür, yalnızca en yeni birkaç tanesi tam gönderilir; böylece bağlam ve token şişmesi önlenir ve istenen görüntü numarasıyla geri çağrılabilir.
 
-### PDF desteği var mı?
+### PDF token tüketimini azaltır mı ve büyük PDF’lerle çalışır mı?
 
-Claude Code’da **Auto-select** açıkken önceki turda okunan PDF, `PDF-001` gibi kısa bir yer tutucuyla gösterilir. Model yalnızca ihtiyaç duyduğu sayfaları kimlik ve sayfa numarasıyla getirir. Metinli ve taranmış PDF’ler çalışır. Codex’te görüntüye dönüştürülen sayfalar normal görseller gibi işlenir.
+Claude Code’da evet. Normalde okunan PDF her sonraki mesajla birlikte tamamen yeniden gönderilir. **Auto-select** açıkken önceki turda okunan PDF `PDF-001` gibi kısa bir yer tutucuya dönüşür ve model yalnızca gereken sayfaları kimlik ve sayfa numarasıyla getirir (metinli ve taranmış PDF’ler). Codex’te görüntüye dönüştürülen sayfalar normal görseller gibi işlenir.
 
-### Görsellerim ve isteklerim nereye gider?
+### Görsellerim nereye gider ve birden fazla oturum tek yerel motoru paylaşabilir mi?
 
-Orijinaller ve sohbet geçmişi cihazınızda kalır. İstekler ajanınızın zaten kullandığı hizmete gider. GitHub güncelleme kontrolü sizinle ilgili veri göndermez ve panelden kapatılabilir.
+Orijinaller ve sohbet geçmişi cihazınızda kalır, istekler ajanınızın zaten kullandığı hizmete gider. Proxy tabanlı ajanlar oturuma bağlı görsel kimlikleriyle tek bir yerel motoru ve MCP sunucusunu (`cam_view_image`) paylaşır, böylece eşzamanlı oturumlar görselleri asla karıştırmaz; DeepSeek Harness ve Hermes Agent kendi süreçlerinde yerel eklenti olarak çalışır. GitHub güncelleme kontrolü kişisel veri göndermez ve panelden kapatılabilir.
 
 ### Terminal gerekli mi ve eklenti ücretsiz mi?
 

@@ -98,29 +98,29 @@ Lihat [INSTALL.md](INSTALL.md#other-agents) untuk menyiapkannya. Bila Anda menco
 
 ## Pertanyaan umum
 
-### Mengapa percakapan dengan banyak gambar jadi lambat?
+### Mengapa percakapan dengan banyak gambar jadi lambat atau gagal dengan "request too large" (413)?
 
-Setiap pesan baru dapat mengirim ulang semua gambar lama. Permintaan makin besar dan akhirnya bisa gagal dikirim.
+Agen mengirim ulang semua gambar lama di setiap pesan baru, sehingga ukuran permintaan dan biaya token membengkak cepat hingga bisa membentur batas ukuran (seperti `413 Payload Too Large`) atau gagal terkirim.
 
-### Apa bedanya dengan meringkas riwayat atau mengecilkan gambar?
+### Bagaimana cara menghapus gambar lama dari konteks tanpa merusak prompt cache, dan apa bedanya dengan meringkas riwayat atau mengecilkan gambar?
 
-Peringkasan mengubah bagian awal percakapan, sedangkan pengubahan ukuran mengubah gambarnya. Plugin meninggalkan penanda tetap yang dapat dipakai untuk mengambil gambar asli.
+Meringkas riwayat atau mengecilkan gambar mengubah bagian awal percakapan sehingga prompt cache rusak dan hampir seluruh percakapan diproses ulang. Plugin ini mengganti gambar lama sekali saja dengan penanda ID tetap; saat model mengambil gambar asli lewat `cam_view_image`, gambar ditempel di akhir giliran saat ini sehingga giliran sebelumnya tetap terbaca dari prompt cache (87% vs 91% di uji tugas panjang).
 
 ### Bisakah model menemukan gambar lama setelah riwayat diringkas?
 
 Ya. Setiap gambar memiliki ID seperti `IMG-001` beserta catatan berisi kategori, nama, dan karakter di dalamnya. Model bisa mengambil gambar asli berdasarkan ID.
 
-### Bagaimana jika ada banyak tangkapan layar dalam satu giliran?
+### Apakah mendukung banyak tangkapan layar dari computer use dan browser use?
 
-Tangkapan layar lama diganti penanda secara berkelompok, sementara beberapa yang terbaru tetap dikirim utuh. Model dapat meringkas tangkapan layar yang mirip dalam satu catatan dan mengambil yang diperlukan berdasarkan ID.
+Ya. Saat alat computer-use atau browser-use mengembalikan puluhan tangkapan layar dalam satu giliran, yang lama diganti penanda secara berkelompok dan beberapa yang terbaru tetap dikirim utuh agar konteks dan token tidak cepat membengkak. Model bisa mengambil kembali tangkapan layar mana pun berdasarkan ID.
 
-### Apakah PDF didukung?
+### Apakah ini mengurangi pemakaian token PDF dan menangani PDF besar?
 
-Di Claude Code, ketika **Auto-select** aktif, PDF yang dibaca sebelumnya diwakili penanda seperti `PDF-001`. Model mengambil halaman yang dibutuhkan berdasarkan ID dan nomor halaman. Ini berlaku untuk PDF teks maupun hasil pindai. Di Codex, halaman yang diubah menjadi gambar ditangani seperti gambar lain.
+Di Claude Code, ya. Normalnya seluruh PDF yang dibaca Claude Code dikirim ulang di setiap pesan berikutnya. Saat **Auto-select** aktif, PDF dari giliran sebelumnya diwakili penanda seperti `PDF-001` dan model hanya mengambil halaman yang diperlukan berdasarkan ID dan nomor halaman (PDF teks maupun pindaian). Di Codex, halaman yang diubah menjadi gambar ditangani seperti gambar lain.
 
-### Ke mana gambar dan permintaan saya dikirim?
+### Ke mana gambar dan permintaan saya dikirim, dan apakah banyak sesi berbagi satu mesin lokal?
 
-Gambar asli dan riwayat tetap di komputer. Permintaan diteruskan ke layanan yang sudah digunakan agen Anda. Pemeriksaan pembaruan ke GitHub tidak mengirim data tentang Anda dan dapat dinonaktifkan dari panel.
+Gambar asli dan riwayat tetap di komputer Anda dan permintaan diteruskan ke layanan yang sudah digunakan agen Anda. Agen berbasis proxy berbagi satu mesin lokal dan server MCP (`cam_view_image`) dengan ID gambar terikat per sesi sehingga sesi paralel tidak pernah tertukar gambar; DeepSeek Harness dan Hermes Agent berjalan sebagai plugin bawaan di dalam prosesnya sendiri. Pemeriksaan pembaruan GitHub tidak mengirim data pribadi dan bisa dimatikan di panel.
 
 ### Apakah perlu terminal dan apakah plugin gratis?
 

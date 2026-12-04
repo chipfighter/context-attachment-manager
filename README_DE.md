@@ -127,37 +127,37 @@ Die Einrichtung dieser Agenten ist in [INSTALL.md](INSTALL.md#other-agents) besc
 
 ## Häufige Fragen
 
-### Warum werden KI-Agenten in langen Chats mit vielen Bildern langsam?
+### Warum werden KI-Agenten in Chats mit vielen Bildern langsam oder schlagen mit „Request too large“ (413) fehl?
 
-Der Agent sendet mit jeder Nachricht alle früheren Bilder erneut. Dadurch werden lange Chats mit vielen Bildern immer langsamer, und irgendwann lassen sich Nachrichten unter Umständen nicht mehr senden. In Codex wuchs ein Chat mit neun Keyframes auf 42,4 MB an, und nach einem Neustart oder einer Komprimierung des Chats schlug das Senden fehl. Mit Context Attachment Manager waren dieselben Anfragen nur 0,12 MB groß.
+Agenten senden mit jeder neuen Nachricht alle früheren Bilder erneut. Dadurch wachsen Anfragen und Token-Kosten schnell an, und lange Chats können an Größenlimits (wie `413 Payload Too Large`) stoßen oder sich nicht mehr senden lassen. In Codex wuchs ein Chat mit neun Keyframes auf 42,4 MB an, und nach einem Neustart oder einer Komprimierung schlug das Senden fehl. Mit Context Attachment Manager waren dieselben Anfragen nur 0,12 MB groß.
 
-### Macht Context Attachment Manager den Prompt-Cache unbrauchbar?
+### Wie entferne ich alte Bilder aus dem Kontext, ohne den Prompt-Cache zu brechen?
 
-Kaum. Ein Platzhalter wird nur einmal geschrieben und bleibt danach gleich, und ein abgerufenes Bild wird am Ende der aktuellen Runde angehängt. Alle früheren Runden werden deshalb weiterhin aus dem Cache gelesen. Nach einer Runde mit Bildern wird der Rest dieser Runde einmal neu verarbeitet. In unserem Vergleich zu langen Aufgaben in Claude Code wurden mit dem Plugin 87 % der Eingabe aus dem Cache gelesen, ohne Plugin 91 %.
+Context Attachment Manager ersetzt jedes Bild aus früheren Runden einmalig durch einen festen einzeiligen Platzhalter mit ID und verändert ihn danach nicht mehr. Wenn das Modell ein Original mit `cam_view_image` abruft, wird es am Ende der aktuellen Runde angehängt, sodass alle früheren Runden weiterhin aus dem Prompt-Cache gelesen werden. Nach einer Runde mit Bildern wird nur der Rest dieser Runde einmal neu verarbeitet. In unserem Vergleich zu langen Aufgaben in Claude Code wurden mit dem Plugin 87 % der Eingabe aus dem Cache gelesen, ohne Plugin 91 %.
 
-### Worin unterscheidet es sich von der Komprimierung des Chats oder vom Verkleinern der Bilder?
+### Worin unterscheidet es sich von Komprimierung, Verlauf kürzen oder Bilder verkleinern?
 
-Die Komprimierung und das Verwerfen des frühen Verlaufs entfernen den Anfang des Chats, und das Verkleinern der Bilder verändert ihn. In beiden Fällen wird fast der gesamte Chat neu verarbeitet, und dem Modell bleibt nur eine Zusammenfassung oder eine verkleinerte Kopie. Mit Context Attachment Manager wird nur der Rest der vorherigen Runde neu verarbeitet, und das Modell ruft das Originalbild über die ID ab.
+Komprimierung und das Verwerfen des frühen Verlaufs entfernen den Anfang des Chats, und das Verkleinern oder Komprimieren von Bildern verändert ihn. In beiden Fällen geht fast der gesamte Prompt-Cache verloren und der Chat wird neu verarbeitet, während dem Modell nur eine Zusammenfassung oder eine Kopie mit geringerer Auflösung bleibt. Mit Context Attachment Manager bleiben frühere Runden im Cache, nur der Rest der vorherigen Runde wird neu verarbeitet, und das Modell ruft das Original in voller Auflösung über die ID ab.
 
 ### Erkennt das Modell frühere Bilder auch nach der Komprimierung noch?
 
 Ja. Jedes Bild hat eine ID wie `IMG-001`, und das Modell notiert zu jedem eine Zeile: Kategorie, Name und die Figuren darin. Diese Notizen bleiben nach der Komprimierung in den Platzhaltern erhalten, und das Modell ruft das Original über die ID ab, wenn es das Bild erneut ansehen muss.
 
-### Kommt es mit den vielen Screenshots bei der Computer- und Browsersteuerung zurecht?
+### Kommt es mit den vielen Screenshots aus Computer Use und Browser Use zurecht?
 
-Ja. Wenn Tools in einer Runde viele Screenshots zurückgeben, werden die älteren schubweise zu Platzhaltern, und die neuesten gehen unverändert mit. Das Modell kann eine Reihe ähnlicher Screenshots in einer Zeile notieren und jeden davon über seine ID wieder abrufen.
+Ja. Wenn Computer-Use- oder Browser-Use-Tools in einer Runde Dutzende Screenshots zurückgeben, werden die älteren schubweise zu Platzhaltern und nur die neuesten bleiben vollständig erhalten — das verhindert schnelles Aufblähen von Kontext und Token-Verbrauch. Das Modell kann eine Reihe ähnlicher Screenshots in einer Zeile notieren und jeden einzelnen Screenshot per ID abrufen.
 
-### Kommt es mit PDFs zurecht?
+### Senkt es den PDF-Token-Verbrauch und kommt es mit großen PDFs zurecht?
 
-In Claude Code ja. Ein PDF, das Claude Code liest, wird mit jeder Nachricht als ganze Datei erneut gesendet. Ist **Auto-select** an, wird ein PDF aus einer früheren Runde zu einem kurzen Platzhalter mit einer ID wie `PDF-001`, und das Modell holt sich nur die Seiten zurück, die es braucht, per ID und Seitenzahl. Das geht mit Text-PDFs und mit Scans. Codex sendet PDF-Dateien selbst nie an das Modell; dort in Bilder umgewandelte Seiten werden wie andere Bilder verwaltet.
+In Claude Code ja. Normalerweise wird jedes PDF, das Claude Code liest, mit jeder weiteren Nachricht als ganze Datei erneut gesendet, was den Token-Verbrauch schnell in die Höhe treibt. Ist **Auto-select** an, wird ein PDF aus einer früheren Runde zu einem kurzen Platzhalter mit einer ID wie `PDF-001`, und das Modell holt sich nur die benötigten Seiten per ID und Seitenzahl. Das geht mit Text-PDFs und mit Scans. Codex sendet PDF-Dateien selbst nie an das Modell; dort in Bilder umgewandelte Seiten werden wie andere Bilder verwaltet.
 
 ### Werden meine Bilder gelöscht oder woandershin gesendet?
 
 Nein. Das Plugin läuft auf deinem Computer. Deine Originalbilder und der Chatverlauf bleiben unverändert, und Anfragen gehen an den Dienst, den dein Agent bereits nutzt. Abgesehen von diesen Anfragen fragt es etwa einmal am Tag bei GitHub nach, ob es eine neue Version gibt; diese Anfrage enthält keine Informationen über dich, und du kannst die automatischen Updates im Panel ausschalten.
 
-### Mit welchen Agenten funktioniert es? Ist es kostenlos?
+### Mit welchen KI-Agenten funktioniert es, und teilt sich ein Proxy mehrere Sitzungen?
 
-Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness und Hermes Agent sind in der Praxis getestet. OpenCode, pi, Qwen Code, Cline, Kilo Code, goose und Cherry Studio werden über Adapter unterstützt, die wir noch nicht in der Praxis getestet haben. Das Plugin ist kostenlos und Open Source unter der MIT-Lizenz.
+Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness und Hermes Agent sind in der Praxis getestet (OpenCode, pi, Qwen Code, Cline, Kilo Code, goose und Cherry Studio haben ebenfalls Adapter, die wir noch nicht in der Praxis getestet haben). Proxy-basierte Agenten teilen sich eine lokale Engine und den MCP-Server (`cam_view_image`) über parallele Sitzungen hinweg mit sitzungsgebundenen Bild-IDs, sodass sich Sitzungen niemals Bilder vermischen; DeepSeek Harness und Hermes Agent laufen als native Plugins im eigenen Prozess. Das Plugin ist kostenlos und Open Source unter der MIT-Lizenz.
 
 ### Wie installiere ich es? Brauche ich ein Terminal?
 

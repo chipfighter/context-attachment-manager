@@ -98,29 +98,29 @@ Instrukcje konfiguracji są w [INSTALL.md](INSTALL.md#other-agents). Jeśli wypr
 
 ## Najczęstsze pytania
 
-### Dlaczego rozmowa zwalnia, gdy jest w niej wiele obrazów?
+### Dlaczego rozmowa z wieloma obrazami zwalnia lub kończy się błędem „request too large” (413)?
 
-Każda nowa wiadomość może ponownie wysłać wszystkie wcześniejsze obrazy. Żądania rosną i w końcu mogą się nie wysyłać.
+Agent przy każdej nowej wiadomości wysyła ponownie wszystkie wcześniejsze obrazy, więc rozmiar żądań i koszt tokenów szybko rosną, aż przekroczą limit (np. `413 Payload Too Large`) lub zablokują wysyłanie.
 
-### Czym to się różni od skrócenia historii lub zmniejszenia obrazów?
+### Jak usunąć stare obrazy z kontekstu bez psucia prompt cache? Czym to się różni od skracania historii lub zmniejszania obrazów?
 
-Skrócenie zmienia wcześniejszą część rozmowy, a zmniejszanie zmienia obrazy. Wtyczka zachowuje stały wpis z ID, po którym można odzyskać oryginał.
+Skracanie historii i zmniejszanie obrazów zmieniają początek rozmowy, przez co niemal cała pamięć podręczna promptów przestaje działać i rozmowa jest przeliczana od nowa. Wtyczka raz zastępuje wcześniejszy obraz stałym wpisem z ID, a gdy model pobierze pełny oryginał przez `cam_view_image`, jest on dopisywany na końcu bieżącej tury — wcześniejsze tury pozostają w cache (87% vs 91% w teście długiego zadania).
 
 ### Czy model odnajdzie obrazy po skróceniu historii?
 
 Tak. Każdy obraz ma ID, na przykład `IMG-001`, oraz krótki opis z kategorią, nazwą i postaciami. Model może później pobrać oryginał po ID.
 
-### Co jeśli narzędzie zwróci wiele zrzutów w jednej turze?
+### Czy obsługuje dziesiątki zrzutów ekranu z computer use i browser use?
 
-Starsze zastępowane są grupami krótkich wpisów, a kilka najnowszych jest wysyłanych w całości. Model może opisać podobne zrzuty jednym wpisem i pobrać dowolny oryginał po ID.
+Tak. Gdy narzędzia computer use lub browser use zwracają wiele zrzutów w jednej turze, starsze trafiają grupami do krótkich wpisów, a kilka najnowszych pozostaje w całości — ogranicza to gwałtowny rozrost kontekstu i tokenów, a dowolny zrzut można pobrać po ID.
 
-### Czy to działa z PDF-ami?
+### Czy zmniejsza zużycie tokenów dla PDF-ów i obsługuje duże pliki PDF?
 
-W Claude Code z włączonym **Auto-select** poprzednio odczytany PDF ma krótki wpis, na przykład `PDF-001`, a model pobiera tylko potrzebne strony według ID i numeru. Dotyczy to tekstowych PDF-ów i skanów. W Codex strony zamienione w obrazy są traktowane tak jak inne obrazy.
+W Claude Code tak. Domyślnie każdy odczytany plik PDF jest wysyłany ponownie w całości z każdą kolejną wiadomością. Z włączonym **Auto-select** wcześniejszy PDF ma krótki wpis, np. `PDF-001`, a model pobiera tylko potrzebne strony według ID i numeru (PDF-y tekstowe i skany). W Codex strony zamienione w obrazy są traktowane jak inne obrazy.
 
-### Gdzie trafiają moje obrazy?
+### Gdzie trafiają moje obrazy i czy jeden lokalny silnik obsługuje wiele sesji naraz?
 
-Oryginały i historia zostają na komputerze. Żądania trafiają do usługi, z której już korzysta agent. Sprawdzanie aktualizacji na GitHubie nie wysyła informacji o użytkowniku i można je wyłączyć w panelu.
+Oryginały i historia zostają na komputerze, a żądania idą do usługi używanej przez agenta. Agenci działający przez proxy dzielą jeden lokalny silnik i serwer MCP (`cam_view_image`), a ID obrazów są przypisane do konkretnej sesji, więc równoległe sesje nigdy nie mieszają obrazów; DeepSeek Harness i Hermes Agent działają jako natywne wtyczki wewnątrz własnego procesu. Sprawdzanie aktualizacji na GitHubie nie wysyła danych o Tobie i można je wyłączyć w panelu.
 
 ### Czy potrzebuję terminala i czy wtyczka jest darmowa?
 

@@ -98,29 +98,29 @@ Xem [INSTALL.md](INSTALL.md#other-agents) để thiết lập. Nếu dùng thử
 
 ## Câu hỏi thường gặp
 
-### Vì sao cuộc trò chuyện dài có nhiều ảnh bị chậm?
+### Vì sao cuộc trò chuyện dài có nhiều ảnh bị chậm hoặc lỗi "request too large" (413)?
 
-Mỗi tin nhắn mới có thể gửi lại toàn bộ ảnh cũ. Ảnh càng nhiều, yêu cầu càng nặng và có thể không gửi được.
+Mỗi tin nhắn mới thường gửi lại toàn bộ ảnh cũ, khiến kích thước yêu cầu và chi phí token tăng rất nhanh, dễ chạm giới hạn kích thước (như `413 Payload Too Large`) hoặc không gửi được.
 
-### Khác gì với thu gọn lịch sử hoặc thu nhỏ ảnh?
+### Làm sao bỏ ảnh cũ khỏi ngữ cảnh mà không phá prompt cache, và khác gì với thu gọn lịch sử hay thu nhỏ ảnh?
 
-Thu gọn thay đổi phần đầu cuộc trò chuyện, còn thu nhỏ thay đổi ảnh. Plugin giữ một dòng ghi ID cố định để mô hình lấy lại ảnh gốc.
+Thu gọn lịch sử hoặc thu nhỏ ảnh đều làm thay đổi phần đầu cuộc trò chuyện, khiến prompt cache mất hiệu lực và phải xử lý lại gần như toàn bộ. Plugin chỉ thay mỗi ảnh cũ một lần bằng dòng ghi ID cố định; khi mô hình lấy ảnh gốc đầy đủ qua `cam_view_image`, ảnh được nối vào cuối lượt hiện tại nên các lượt trước vẫn đọc từ bộ nhớ đệm (87% so với 91% ở bài thử tác vụ dài).
 
 ### Sau khi thu gọn lịch sử, mô hình có tìm lại được ảnh không?
 
 Có. Mỗi ảnh có một ID như `IMG-001` và mô tả ngắn gồm nhóm, tên và các nhân vật xuất hiện. Mô hình có thể dùng ID để lấy ảnh gốc.
 
-### Một lượt trả về nhiều ảnh chụp màn hình thì sao?
+### Có xử lý được hàng chục ảnh chụp màn hình từ computer use và browser use không?
 
-Các ảnh cũ được thay bằng dòng ghi ID theo lô, còn vài ảnh mới nhất được gửi nguyên vẹn. Mô hình có thể mô tả một loạt ảnh tương tự trong một dòng và lấy lại từng ảnh theo ID.
+Có. Khi công cụ computer use hoặc browser use trả về nhiều ảnh chụp trong một lượt, các ảnh cũ được thay bằng dòng ghi ID theo lô còn vài ảnh mới nhất giữ nguyên, tránh phình to ngữ cảnh và token; mô hình vẫn lấy lại được chính xác từng ảnh theo ID.
 
-### Plugin có hỗ trợ PDF không?
+### Plugin có giảm token cho PDF và hỗ trợ PDF lớn không?
 
-Trong Claude Code, khi bật **Auto-select**, PDF đã đọc ở lượt trước được thay bằng dòng có ID như `PDF-001`. Mô hình lấy đúng trang cần xem theo ID và số trang. Cả PDF văn bản lẫn bản quét đều được hỗ trợ. Trong Codex, trang đã chuyển thành ảnh được xử lý như các ảnh khác.
+Trong Claude Code là có. Mặc định mọi tệp PDF đã đọc sẽ được gửi lại nguyên tệp ở mỗi tin nhắn sau. Khi bật **Auto-select**, PDF ở lượt trước được thay bằng dòng có ID như `PDF-001` và mô hình chỉ lấy đúng trang cần xem theo ID và số trang (cả PDF văn bản lẫn bản quét). Trong Codex, trang đã chuyển thành ảnh được xử lý như các ảnh khác.
 
-### Ảnh và yêu cầu được gửi đi đâu?
+### Ảnh và yêu cầu đi đâu, và nhiều phiên có dùng chung một engine cục bộ không?
 
-Ảnh gốc và lịch sử ở lại trên máy của bạn. Yêu cầu vẫn đến dịch vụ agent đang dùng. Khi kiểm tra bản cập nhật trên GitHub, plugin không gửi dữ liệu về bạn. Bạn có thể tắt tính năng đó trong bảng.
+Ảnh gốc và lịch sử ở lại trên máy bạn, yêu cầu đi thẳng tới dịch vụ agent đang dùng. Các agent chạy qua proxy dùng chung một engine cục bộ và máy chủ MCP (`cam_view_image`) với ID ảnh gắn theo từng phiên để các phiên song song không bao giờ lẫn ảnh; DeepSeek Harness và Hermes Agent chạy dưới dạng plugin gốc ngay trong tiến trình. Kiểm tra cập nhật trên GitHub không gửi dữ liệu cá nhân và có thể tắt trong bảng.
 
 ### Có cần dùng dòng lệnh không? Plugin có miễn phí không?
 

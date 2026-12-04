@@ -127,37 +127,37 @@ Para configurar esses agentes, consulte [INSTALL.md](INSTALL.md#other-agents). P
 
 ## Perguntas frequentes
 
-### Por que agentes de IA ficam lentos em uma conversa longa com muitas imagens?
+### Por que agentes de IA ficam lentos ou falham com "request too large" (413) em chats com muitas imagens?
 
-O agente reenvia todas as imagens anteriores a cada mensagem. Com muitas imagens, uma conversa longa fica mais lenta e o envio pode até falhar. No Codex, uma conversa com nove quadros-chave chegou a 42,4 MB, e o envio falhou depois de reiniciar o agente ou compactar a conversa. Com o Context Attachment Manager, as mesmas solicitações ficaram com 0,12 MB.
+Os agentes reenviam todas as imagens anteriores a cada nova mensagem, fazendo o tamanho das solicitações e o custo de tokens crescerem depressa até esbarrar em limites de tamanho (como `413 Payload Too Large`) ou falhar no envio. No Codex, uma conversa com nove quadros-chave chegou a 42,4 MB e falhou após reiniciar o agente ou compactar a conversa. Com o Context Attachment Manager, as mesmas solicitações ficaram com 0,12 MB.
 
-### O Context Attachment Manager quebra o cache de prompts?
+### Como remover imagens antigas do contexto sem quebrar o cache de prompts?
 
-Muito pouco. A referência é escrita uma única vez e depois não muda, e a imagem recuperada é adicionada ao final do turno atual, então os turnos anteriores continuam sendo lidos do cache. Depois de um turno com imagens, o restante desse turno é processado de novo uma vez. No nosso comparativo de uma tarefa longa no Claude Code, 87% da entrada foi lida do cache com o plugin e 91% sem ele.
+O Context Attachment Manager substitui cada imagem de turnos anteriores por uma referência fixa de uma linha com ID uma única vez e nunca mais a altera. Quando o modelo recupera a original via `cam_view_image`, ela é adicionada ao final do turno atual, então os turnos anteriores continuam sendo lidos do cache de prompts. Depois de um turno com imagens, apenas o restante desse turno é processado de novo uma vez. No nosso comparativo de tarefa longa no Claude Code, 87% da entrada foi lida do cache com o plugin contra 91% sem ele.
 
-### Qual é a diferença em relação à compactação ou a reduzir as imagens?
+### Qual é a diferença em relação à compactação, descarte de histórico ou redimensionamento de imagens?
 
-A compactação e o descarte do histórico antigo removem o início da conversa, e reduzir as imagens altera esse início. Nos dois casos, quase toda a conversa é processada de novo, e o modelo fica só com um resumo ou uma cópia reduzida. Com o Context Attachment Manager, só o restante do turno anterior é processado de novo, e o modelo recupera a imagem original pelo ID.
+A compactação e o descarte do histórico antigo removem o início da conversa, e redimensionar ou comprimir imagens altera esse início. Nos dois casos, quase toda a conversa perde o cache de prompts e é processada de novo, deixando o modelo apenas com um resumo ou uma cópia de menor resolução. Com o Context Attachment Manager, os turnos anteriores permanecem em cache, só o restante do turno anterior é processado de novo e o modelo recupera a imagem original em resolução completa pelo ID.
 
 ### Depois da compactação, o modelo ainda distingue as imagens anteriores?
 
 Sim. Cada imagem tem um ID, como `IMG-001`, e o modelo anota uma linha sobre cada uma: a categoria, um nome e os personagens que aparecem. Essas anotações continuam nas referências depois da compactação, e o modelo recupera a original pelo ID quando precisa revê-la.
 
-### Funciona com as muitas capturas de tela do uso do computador e do navegador?
+### Funciona com as muitas capturas de tela de computer use e browser use?
 
-Sim. Quando as ferramentas devolvem muitas capturas em um mesmo turno, as mais antigas viram referências em lotes e as mais recentes são enviadas normalmente. O modelo pode anotar em uma só linha uma sequência de capturas parecidas e recuperar qualquer uma delas pelo ID.
+Sim. Quando ferramentas de uso do computador ou do navegador devolvem dezenas de capturas em um mesmo turno, as mais antigas viram referências em lotes enquanto as mais recentes seguem completas, evitando o crescimento rápido do contexto e dos tokens. O modelo pode anotar em uma só linha uma sequência de capturas parecidas e recuperar qualquer captura exata pelo ID.
 
-### Funciona com PDFs?
+### Reduz o consumo de tokens de PDFs e lida com PDFs grandes?
 
-No Claude Code, sim. Um PDF que o Claude Code lê é enviado de novo inteiro a cada mensagem. Com **Auto-select** ligado, um PDF de um turno anterior vai como uma referência curta com um ID como `PDF-001`, e o modelo busca só as páginas de que precisa, pelo ID e número da página. Funciona com PDFs de texto e com digitalizações. O Codex nunca envia os arquivos PDF ao modelo; as páginas convertidas em imagens ali são gerenciadas como qualquer outra imagem.
+No Claude Code, sim. Normalmente, todo PDF lido pelo Claude Code é reenviado por inteiro a cada mensagem seguinte, elevando rapidamente o gasto de tokens. Com **Auto-select** ligado, um PDF de um turno anterior vai como uma referência curta com um ID como `PDF-001`, e o modelo busca apenas as páginas específicas de que precisa, pelo ID e número da página. Funciona com PDFs de texto e digitalizações. O Codex nunca envia os arquivos PDF ao modelo; as páginas convertidas em imagens ali são gerenciadas como qualquer outra imagem.
 
 ### Minhas imagens são apagadas ou enviadas para outro lugar?
 
 Não. O plugin roda no seu computador. As imagens originais e o histórico da conversa permanecem intactos, e as solicitações vão para o serviço que seu agente já usa. Além dessas solicitações, ele consulta o GitHub mais ou menos uma vez por dia para ver se há uma versão nova; essa consulta não leva nenhuma informação sua, e você pode desativar as atualizações automáticas no painel.
 
-### Com quais agentes ele funciona? É gratuito?
+### Com quais agentes de IA ele funciona, e um único proxy compartilhado atende várias sessões?
 
-Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness e Hermes Agent foram testados na prática. OpenCode, pi, Qwen Code, Cline, Kilo Code, goose e Cherry Studio são compatíveis por meio de adaptadores que ainda não testamos. O plugin é gratuito e de código aberto, sob a licença MIT.
+Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness e Hermes Agent foram testados na prática (OpenCode, pi, Qwen Code, Cline, Kilo Code, goose e Cherry Studio também têm adaptadores que ainda não testamos). Os agentes com proxy compartilham um único motor local e servidor MCP (`cam_view_image`) entre sessões simultâneas, com IDs de imagem vinculados à sessão para nunca misturar imagens entre elas; DeepSeek Harness e Hermes Agent rodam como plugins nativos no próprio processo. O plugin é gratuito e de código aberto, sob a licença MIT.
 
 ### Como instalar? Preciso usar o terminal?
 
