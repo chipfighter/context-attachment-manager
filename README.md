@@ -114,7 +114,7 @@ Codex and Claude Code are tested and also have the panel (desktop). WorkBuddy, G
 | [WorkBuddy](https://www.workbuddy.cn) | Tencent's desktop AI work assistant, with CodeBuddy inside | Auto-select, tested |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Google's open-source terminal agent | Auto-select, tested |
 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | DeepSeek's agent harness where everything is a plugin | Auto-select (dsh plugin), tested |
-| [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Nous Research's open-source agent for terminal, desktop and gateways | Auto-select (Hermes plugin), tested |
+| [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Nous Research's open-source agent for terminal, desktop, and gateways | Auto-select (Hermes plugin), tested |
 | [OpenCode](https://github.com/anomalyco/opencode) | Open-source terminal coding agent for any model provider | Auto-select, not tested yet |
 | [pi](https://github.com/earendil-works/pi) | Minimal, extensible terminal coding agent | Auto-select (pi extension), not tested yet |
 | [Qwen Code](https://github.com/QwenLM/qwen-code) | Qwen's open-source terminal agent | Auto-select, not tested yet |
@@ -137,7 +137,7 @@ Context Attachment Manager replaces each image from earlier turns with a fixed o
 
 ### How is it different from compaction, dropping history, or resizing images?
 
-Compaction and dropping early history remove the early part of the chat, and resizing or compressing images changes it. Either way nearly the whole conversation misses the prompt cache and is processed again, leaving the model with only a summary or a lower-resolution copy. With Context Attachment Manager, earlier turns stay cached, only the rest of the previous turn is processed again, and the model fetches the full-resolution original back by its ID.
+Compaction, and dropping early history, remove the early part of the chat, and resizing or compressing images changes it. Either way nearly the whole conversation misses the prompt cache and is processed again, leaving the model with only a summary or a lower-resolution copy. With Context Attachment Manager, earlier turns stay cached, only the rest of the previous turn is processed again, and the model fetches the full-resolution original back by its ID.
 
 ### Does the model still know the earlier images after compaction?
 
