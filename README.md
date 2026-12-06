@@ -105,7 +105,7 @@ An agent's own compaction, and clearing old tool results on the API side (Anthro
 
 ## Works with
 
-Codex and Claude Code are tested and also have the panel (desktop). WorkBuddy, Gemini CLI, DeepSeek Harness and Hermes Agent are tested live with auto-select. The remaining agents below are supported through adapters written from their code and docs, and have not been tested live yet. If you use one of them, please [tell us how it went](https://github.com/chipfighter/context-attachment-manager/issues), whether it worked or not.
+Codex and Claude Code are tested and also have the panel (desktop). WorkBuddy, Gemini CLI, DeepSeek Harness, and Hermes Agent are tested live with auto-select. The remaining agents below are supported through adapters written from their code and docs, and have not been tested live yet. If you use one of them, please [tell us how it went](https://github.com/chipfighter/context-attachment-manager/issues), whether it worked or not.
 
 | Agent | What it is | Support |
 |---|---|---|
