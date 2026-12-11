@@ -90,7 +90,7 @@ Codex में टास्क के साइड पैनल से **Contex
 
 ## समर्थित एजेंट
 
-Codex और Claude Code का परीक्षण हुआ है और पैनल Codex व Claude के डेस्कटॉप ऐप में मिलता है। WorkBuddy, Gemini CLI, DeepSeek Harness और Hermes Agent पर भी ऑटो-सेलेक्शन का सीधे परीक्षण हो चुका है। [Google Antigravity App](INSTALL.md#google-antigravity-app) में Google खाते से साइन इन करने पर अपने आप तस्वीरें चुनी जाती हैं। API कुंजी की ज़रूरत नहीं है। बाकी एजेंट अडैप्टर के ज़रिए ऑटो-सेलेक्शन का समर्थन करते हैं, जिनका सीधे परीक्षण अभी नहीं हुआ है।
+Codex और Claude Code का परीक्षण हुआ है और पैनल Codex व Claude के डेस्कटॉप ऐप में मिलता है। WorkBuddy, Gemini CLI, DeepSeek Harness और Hermes Agent पर भी ऑटो-सेलेक्शन का सीधे परीक्षण हो चुका है। [Google Antigravity App](INSTALL.md#google-antigravity-app) Windows, macOS और Linux पर उपलब्ध है। Google खाते से साइन इन करने पर अपने आप तस्वीरें चुनी जाती हैं। API कुंजी की ज़रूरत नहीं है। बाकी एजेंट अडैप्टर के ज़रिए ऑटो-सेलेक्शन का समर्थन करते हैं, जिनका सीधे परीक्षण अभी नहीं हुआ है।
 
 [Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Google Antigravity App](https://antigravity.google/) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
 

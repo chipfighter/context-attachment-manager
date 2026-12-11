@@ -92,7 +92,7 @@ For the original, call cam_view_image with "IMG-004".
 
 ## الوكلاء المدعومون
 
-اختبرنا Codex وClaude Code، وتتوفر اللوحة في تطبيقَي Codex وClaude لسطح المكتب. كما اختبرنا الاختيار التلقائي فعليًا في WorkBuddy وGemini CLI وDeepSeek Harness وHermes Agent. يدعم [Google Antigravity App](INSTALL.md#google-antigravity-app) اختيار الصور تلقائيًا عند تسجيل الدخول بحساب Google دون الحاجة إلى مفتاح API. تدعم بقية الوكلاء الاختيار التلقائي عبر موصّلات لم نختبرها بعد في تشغيل فعلي.
+اختبرنا Codex وClaude Code، وتتوفر اللوحة في تطبيقَي Codex وClaude لسطح المكتب. كما اختبرنا الاختيار التلقائي فعليًا في WorkBuddy وGemini CLI وDeepSeek Harness وHermes Agent. يدعم [Google Antigravity App](INSTALL.md#google-antigravity-app) اختيار الصور تلقائيًا على Windows وmacOS وLinux عند تسجيل الدخول بحساب Google دون الحاجة إلى مفتاح API. تدعم بقية الوكلاء الاختيار التلقائي عبر موصّلات لم نختبرها بعد في تشغيل فعلي.
 
 [Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Google Antigravity App](https://antigravity.google/) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
 

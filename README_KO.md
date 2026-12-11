@@ -105,14 +105,14 @@ For the original, call cam_view_image with "IMG-004".
 
 ## 지원 에이전트
 
-Codex와 Claude Code는 실제로 테스트했고, Codex와 Claude Desktop에서는 패널도 사용할 수 있습니다. WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent도 실제 환경에서 자동 선택 동작을 테스트했습니다. [Google Antigravity App](INSTALL.md#google-antigravity-app)에서는 Google 계정으로 로그인하면 API 키 없이 이미지를 자동으로 선택할 수 있습니다. 나머지 에이전트는 각 플랫폼의 코드와 문서를 바탕으로 만든 어댑터를 통해 지원하며, 실제 환경에서는 아직 테스트하지 않았습니다. 아래 에이전트 중 하나를 사용 중이라면 잘 작동했는지 여부와 관계없이 [사용 결과를 알려 주세요](https://github.com/chipfighter/context-attachment-manager/issues).
+Codex와 Claude Code는 실제로 테스트했고, Codex와 Claude Desktop에서는 패널도 사용할 수 있습니다. WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent도 실제 환경에서 자동 선택 동작을 테스트했습니다. [Google Antigravity App](INSTALL.md#google-antigravity-app)은 Windows, macOS, Linux를 지원합니다. Google 계정으로 로그인하면 API 키 없이 이미지를 자동으로 선택할 수 있습니다. 나머지 에이전트는 각 플랫폼의 코드와 문서를 바탕으로 만든 어댑터를 통해 지원하며, 실제 환경에서는 아직 테스트하지 않았습니다. 아래 에이전트 중 하나를 사용 중이라면 잘 작동했는지 여부와 관계없이 [사용 결과를 알려 주세요](https://github.com/chipfighter/context-attachment-manager/issues).
 
 | 에이전트 | 소개 | 지원 범위 |
 |---|---|---|
 | [Codex](https://github.com/openai/codex) | OpenAI의 데스크톱 및 명령줄 코딩 에이전트 | 자동 선택 및 패널, 테스트 완료 |
 | [Claude Code](https://github.com/anthropics/claude-code) | Anthropic의 데스크톱 및 명령줄 코딩 에이전트 | 자동 선택 및 패널(데스크톱), 테스트 완료 |
 | [WorkBuddy](https://www.workbuddy.cn) | CodeBuddy를 내장한 Tencent의 데스크톱 AI 업무 도우미 | 자동 선택, 테스트 완료 |
-| [Google Antigravity App](https://antigravity.google/) | Google 계정으로 로그인하는 데스크톱 에이전트 | [이미지 자동 선택, Windows에서 테스트 완료](INSTALL.md#google-antigravity-app) |
+| [Google Antigravity App](https://antigravity.google/) | Google 계정으로 로그인하는 데스크톱 에이전트 | [이미지 자동 선택, 테스트 완료](INSTALL.md#google-antigravity-app) |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Google의 오픈소스 터미널 에이전트 | 자동 선택, 테스트 완료 |
 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | 모든 구성 요소가 플러그인인 DeepSeek의 에이전트 프레임워크 | 자동 선택(dsh 플러그인), 테스트 완료 |
 | [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Nous Research의 터미널·데스크톱·게이트웨이용 오픈소스 에이전트 | 자동 선택(Hermes 플러그인), 테스트 완료 |

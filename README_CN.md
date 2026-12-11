@@ -107,14 +107,14 @@ Agent 自带的压缩、API 侧清理旧工具结果（例如 Anthropic 的 cont
 
 ## 支持的平台
 
-Codex 和 Claude Code 已实测，Codex 和 Claude 桌面版还带面板。WorkBuddy、Gemini CLI、DeepSeek Harness 和 Hermes Agent 的自动选图接入也已实测跑通。[Google Antigravity App](INSTALL.md#google-antigravity-app) 支持用 Google 账号登录后自动选图，无需 API Key。下面其余平台是照各平台的代码和文档写的，尚未实测；如果你在用其中某个，欢迎[告诉我们用起来怎么样](https://github.com/chipfighter/context-attachment-manager/issues)，能用和不能用都有帮助。
+Codex 和 Claude Code 已实测，Codex 和 Claude 桌面版还带面板。WorkBuddy、Gemini CLI、DeepSeek Harness 和 Hermes Agent 的自动选图接入也已实测跑通。[Google Antigravity App](INSTALL.md#google-antigravity-app) 支持 Windows、macOS 和 Linux。用 Google 账号登录即可自动选图，无需 API Key。下面其余平台是照各平台的代码和文档写的，尚未实测；如果你在用其中某个，欢迎[告诉我们用起来怎么样](https://github.com/chipfighter/context-attachment-manager/issues)，能用和不能用都有帮助。
 
 | 平台 | 简介 | 接入情况 |
 |---|---|---|
 | [Codex](https://github.com/openai/codex) | OpenAI 的编程智能体，桌面版和命令行 | 自动选图＋面板，已实测 |
 | [Claude Code](https://github.com/anthropics/claude-code) | Anthropic 的编程智能体，桌面版和命令行 | 自动选图＋面板（桌面版），已实测 |
 | [WorkBuddy](https://www.workbuddy.cn) | 腾讯的桌面 AI 工作助手，内置 CodeBuddy | 自动选图，已实测 |
-| [Google Antigravity App](https://antigravity.google/) | Google 桌面智能体，直接用 Google 账号登录 | [自动选图，已在 Windows 实测](INSTALL.md#google-antigravity-app) |
+| [Google Antigravity App](https://antigravity.google/) | Google 桌面智能体，直接用 Google 账号登录 | [自动选图，已测试](INSTALL.md#google-antigravity-app) |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Google 开源的终端智能体 | 自动选图，已实测 |
 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | DeepSeek 的智能体框架，一切皆插件 | 自动选图（dsh 插件），已实测 |
 | [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Nous Research 开源的终端、桌面与网关智能体 | 自动选图（Hermes 插件），已实测 |
@@ -164,6 +164,6 @@ Codex、Claude Code、WorkBuddy、Gemini CLI、DeepSeek Harness 和 Hermes Agent
 
 ### 怎么安装？要用终端吗？
 
-大多数 Agent 只要收到[上面的安装请求](#三步用起来)就能自己安装。Codex 也可以从插件页安装。使用 [Google Antigravity App](INSTALL.md#google-antigravity-app) 时，在 Windows 的 PowerShell 或 macOS 的终端中按提示启动 CAM 和应用。
+大多数 Agent 只要收到[上面的安装请求](#三步用起来)就能自己安装。Codex 也可以从插件页安装。使用 [Google Antigravity App](INSTALL.md#google-antigravity-app) 时，在 Windows 上打开 PowerShell，在 macOS 或 Linux 上打开终端，然后按提示启动 CAM 和应用。
 
 <p align="center"><sub><a href="CHANGELOG.md">更新记录</a> · <a href="CONTRIBUTING.md">参与开发</a> · <a href="LICENSE">MIT 许可证</a></sub></p>

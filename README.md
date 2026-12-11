@@ -107,14 +107,14 @@ An agent's own compaction, and clearing old tool results on the API side (Anthro
 
 ## Works with
 
-Codex and Claude Code are tested and also have the panel (desktop). WorkBuddy, Gemini CLI, DeepSeek Harness and Hermes Agent are tested live with auto-select. [Google Antigravity App](INSTALL.md#google-antigravity-app) supports auto-select with your Google account. No API key is required. The remaining agents below are supported through adapters written from their code and docs, and have not been tested live yet. If you use one of them, please [tell us how it went](https://github.com/chipfighter/context-attachment-manager/issues), whether it worked or not.
+Codex and Claude Code are tested and also have the panel (desktop). WorkBuddy, Gemini CLI, DeepSeek Harness and Hermes Agent are tested live with auto-select. [Google Antigravity App](INSTALL.md#google-antigravity-app) supports auto-select on Windows, macOS and Linux with your Google account. No API key is required. The remaining agents below are supported through adapters written from their code and docs, and have not been tested live yet. If you use one of them, please [tell us how it went](https://github.com/chipfighter/context-attachment-manager/issues), whether it worked or not.
 
 | Agent | What it is | Support |
 |---|---|---|
 | [Codex](https://github.com/openai/codex) | OpenAI's coding agent, desktop and CLI | Auto-select + panel, tested |
 | [Claude Code](https://github.com/anthropics/claude-code) | Anthropic's coding agent, desktop and CLI | Auto-select + panel (desktop), tested |
 | [WorkBuddy](https://www.workbuddy.cn) | Tencent's desktop AI work assistant, with CodeBuddy inside | Auto-select, tested |
-| [Google Antigravity App](https://antigravity.google/) | Google’s desktop agent, signed in with a Google account | [Auto-select, tested on Windows](INSTALL.md#google-antigravity-app) |
+| [Google Antigravity App](https://antigravity.google/) | Google’s desktop agent, signed in with a Google account | [Auto-select, tested](INSTALL.md#google-antigravity-app) |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Google's open-source terminal agent | Auto-select, tested |
 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | DeepSeek's agent harness where everything is a plugin | Auto-select (dsh plugin), tested |
 | [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Nous Research's open-source agent for terminal, desktop and gateways | Auto-select (Hermes plugin), tested |
@@ -164,6 +164,6 @@ Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness and Hermes Agent are
 
 ### How do I install it? Do I need a terminal?
 
-For most agents, just send the [installation request](#get-started-in-three-steps) above. In Codex you can also install from the Plugins page. For [Google Antigravity App](INSTALL.md#google-antigravity-app), use PowerShell on Windows or Terminal on macOS to start CAM and launch the app.
+For most agents, just send the [installation request](#get-started-in-three-steps) above. In Codex you can also install from the Plugins page. For [Google Antigravity App](INSTALL.md#google-antigravity-app), use PowerShell on Windows or a terminal on macOS or Linux to start CAM and launch the app.
 
 <p align="center"><sub><a href="CHANGELOG.md">Changelog</a> · <a href="CONTRIBUTING.md">Contributing</a> · <a href="LICENSE">MIT License</a></sub></p>
