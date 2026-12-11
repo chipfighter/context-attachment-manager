@@ -105,14 +105,14 @@ La compression de l’agent lui-même, et l’effacement d’anciens résultats 
 
 ## Agents compatibles
 
-Codex et Claude Code ont été testés, et le panneau est disponible dans Codex et Claude Desktop. WorkBuddy, Gemini CLI, DeepSeek Harness et Hermes Agent ont également été testés en conditions réelles avec la sélection automatique. [Google Antigravity App](INSTALL.md#google-antigravity-app) prend en charge la sélection automatique des images avec votre compte Google, sans clé API. Les autres agents du tableau sont pris en charge par des adaptateurs écrits à partir de leur code et de leur documentation, dont le fonctionnement reste à vérifier en conditions réelles. Si vous utilisez l’un de ces agents, [dites-nous comment cela s’est passé](https://github.com/chipfighter/context-attachment-manager/issues). Tous les retours sont les bienvenus.
+Codex et Claude Code ont été testés, et le panneau est disponible dans Codex et Claude Desktop. WorkBuddy, Gemini CLI, DeepSeek Harness et Hermes Agent ont également été testés en conditions réelles avec la sélection automatique. [Google Antigravity App](INSTALL.md#google-antigravity-app) prend en charge la sélection automatique des images sous Windows, macOS et Linux avec votre compte Google, sans clé API. Les autres agents du tableau sont pris en charge par des adaptateurs écrits à partir de leur code et de leur documentation, dont le fonctionnement reste à vérifier en conditions réelles. Si vous utilisez l’un de ces agents, [dites-nous comment cela s’est passé](https://github.com/chipfighter/context-attachment-manager/issues). Tous les retours sont les bienvenus.
 
 | Agent | Description | Prise en charge |
 |---|---|---|
 | [Codex](https://github.com/openai/codex) | Agent de programmation d’OpenAI pour ordinateur et ligne de commande | Sélection automatique et panneau, testés |
 | [Claude Code](https://github.com/anthropics/claude-code) | Agent de programmation d’Anthropic pour ordinateur et ligne de commande | Sélection automatique et panneau (version de bureau), testés |
 | [WorkBuddy](https://www.workbuddy.cn) | Assistant IA de bureau de Tencent avec CodeBuddy intégré | Sélection automatique, testée |
-| [Google Antigravity App](https://antigravity.google/) | Agent de bureau de Google avec connexion au compte Google | [Sélection automatique, testée sous Windows](INSTALL.md#google-antigravity-app) |
+| [Google Antigravity App](https://antigravity.google/) | Agent de bureau de Google avec connexion au compte Google | [Sélection automatique, testée](INSTALL.md#google-antigravity-app) |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Agent open source de Google pour le terminal | Sélection automatique, testée |
 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | Environnement d’agents de DeepSeek où tout fonctionne sous forme de plugins | Sélection automatique (plugin dsh), testée |
 | [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Agent open source de Nous Research pour terminal, bureau et passerelles | Sélection automatique (plugin Hermes), testée |

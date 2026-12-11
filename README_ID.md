@@ -90,7 +90,7 @@ Setelah giliran yang memuat gambar, sisa giliran itu diproses ulang satu kali da
 
 ## Agen yang didukung
 
-Codex dan Claude Code telah diuji, dan panel tersedia di aplikasi desktop Codex dan Claude. WorkBuddy, Gemini CLI, DeepSeek Harness, dan Hermes Agent juga telah diuji langsung dengan pemilihan otomatis. [Google Antigravity App](INSTALL.md#google-antigravity-app) mendukung pemilihan gambar otomatis dengan akun Google tanpa kunci API. Agen lainnya mendukung pemilihan otomatis melalui adaptor yang belum diuji dalam penggunaan langsung.
+Codex dan Claude Code telah diuji, dan panel tersedia di aplikasi desktop Codex dan Claude. WorkBuddy, Gemini CLI, DeepSeek Harness, dan Hermes Agent juga telah diuji langsung dengan pemilihan otomatis. [Google Antigravity App](INSTALL.md#google-antigravity-app) mendukung pemilihan gambar otomatis di Windows, macOS, dan Linux dengan akun Google tanpa kunci API. Agen lainnya mendukung pemilihan otomatis melalui adaptor yang belum diuji dalam penggunaan langsung.
 
 [Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Google Antigravity App](https://antigravity.google/) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
 

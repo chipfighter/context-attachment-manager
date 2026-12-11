@@ -116,16 +116,16 @@ Each `cam connect --apply` records the settings it changed and what they held be
 
 ### Google Antigravity App
 
-CAM supports automatic image selection with your existing Google account. You do not need an API key. Use **Antigravity App**, the desktop agent. The separate Antigravity IDE has a different setup.
+CAM supports **Google Antigravity App** on Windows, macOS and Linux. Sign in with your existing Google account to use automatic image selection. No API key is required. These steps are for the desktop agent. Antigravity IDE has a different setup.
 
 1. Install [Node.js 24 or later](https://nodejs.org/). Download the [latest CAM release](https://github.com/chipfighter/context-attachment-manager/releases/latest) using **Source code (zip)**. Extract it to a folder you can keep. If you already have a checkout of the current release, use that folder.
-2. Open PowerShell on Windows or Terminal on macOS in the extracted folder, where you can see `plugin` and `INSTALL.md`. Run the command below. If you already run CAM for another agent, use the separate-engine commands further down.
+2. Open PowerShell on Windows or a terminal on macOS or Linux in the extracted folder, where you can see `plugin` and `INSTALL.md`. Run the command below. If you already run CAM for another agent, use the separate-engine commands further down.
 
 ```sh
 node ./plugin/src/cam.ts connect antigravity --apply
 ```
 
-3. **Quit Antigravity completely** (on macOS, press ⌘Q). Run the printed engine command in one terminal and leave it open. In a second terminal, use the printed app command. Sign in with Google as usual. Approve `cam_view_image` if prompted.
+3. **Quit Antigravity completely** (on macOS, press ⌘Q). Run the printed engine command in one terminal and leave it open. In a second terminal, use the printed app command. On Linux, if `antigravity` is missing from your PATH or opens the IDE, replace it with the full path to the desktop app executable. Sign in with Google as usual. Approve `cam_view_image` if prompted.
 4. Start a new chat, work with a few images, then ask the agent to retrieve an earlier image by ID. The agent can use `cam_view_image` to fetch it. CAM leaves images in place when the tool is unavailable.
 
 Use the printed app command each time you want CAM active. Opening Antigravity normally uses its usual endpoint. The printed **disconnect** commands are only for removing the integration.
@@ -147,11 +147,17 @@ macOS Terminal
 CAM_DATA_DIR="$HOME/Library/Application Support/CAM-Antigravity" node ./plugin/src/cam.ts connect antigravity --apply --port 59546
 ```
 
+Linux terminal
+
+```sh
+CAM_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/CAM-Antigravity" node ./plugin/src/cam.ts connect antigravity --apply --port 59546
+```
+
 **What changes**
 
 CAM adds its tool to `~/.gemini/config/mcp_config.json` (or `$GEMINI_HOME/config/mcp_config.json`). The launch command sets `CLOUD_CODE_URL` for this session. The local engine forwards requests to Google's Code Assist host. CAM manages images embedded in model requests. If Antigravity saves a large tool result as a file and sends only a file reference, CAM leaves that reference alone. Videos are unchanged.
 
-The Windows test used real Google sign-in and model discovery with locally simulated model replies. The first turn included 28 distinct synthetic PNGs. CAM omitted all 28 on the next turn, retrieved images 1, 14 and 28 byte for byte when requested, and omitted all copies on the third turn. This test did not measure Google's model latency or quota use.
+The image selection test used real Google sign-in and model discovery with locally simulated model replies. The first turn included 28 distinct synthetic PNGs. CAM omitted all 28 on the next turn, retrieved images 1, 14 and 28 byte for byte when requested, and omitted all copies on the third turn. This test did not measure Google's model latency or quota use.
 
 To undo the setup, quit Antigravity and run the printed disconnect commands in a fresh terminal. They use the same data directory as setup. Open Antigravity normally. You can stop the separate engine with Ctrl+C.
 

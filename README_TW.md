@@ -90,7 +90,7 @@ For the original, call cam_view_image with "IMG-004".
 
 ## 支援的平台
 
-Codex 與 Claude Code 已經過測試，Codex 與 Claude 的桌面版可使用面板。WorkBuddy、Gemini CLI、DeepSeek Harness 與 Hermes Agent 也已實測跑通自動選圖。[Google Antigravity App](INSTALL.md#google-antigravity-app) 支援以 Google 帳戶登入後自動選圖，無需 API 金鑰。其餘 Agent 透過轉接器支援自動選圖，尚未在各自的應用程式中實測。
+Codex 與 Claude Code 已經過測試，Codex 與 Claude 的桌面版可使用面板。WorkBuddy、Gemini CLI、DeepSeek Harness 與 Hermes Agent 也已實測跑通自動選圖。[Google Antigravity App](INSTALL.md#google-antigravity-app) 支援 Windows、macOS 和 Linux。以 Google 帳戶登入即可自動選圖，無需 API 金鑰。其餘 Agent 透過轉接器支援自動選圖，尚未在各自的應用程式中實測。
 
 [Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Google Antigravity App](https://antigravity.google/) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
 
