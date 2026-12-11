@@ -16,7 +16,7 @@ import { pixelHashOfData } from "../../core/pixels.ts";
 import { CORE_FETCH_REF_MARKER, ensureImageReference, hasStoredImage, namedRequestSession, openRequestIndex, remember, saveRequestIndex, seenImage, type RequestIndex } from "../../core/request-index.ts";
 import type { Described } from "../../core/words.ts";
 import { imageBlocks, rewriteBlocks, type RequestImage } from "./anthropic-messages/rewrite.ts";
-import { geminiContents, geminiImages, rewriteGemini, withContents, type GeminiImage } from "./gemini/rewrite.ts";
+import { geminiContents, geminiImages, isGeminiPrompt, rewriteGemini, withContents, withoutToolWrapper, type GeminiImage } from "./gemini/rewrite.ts";
 import { chatImages, rewriteChat, type ChatImage } from "./openai-chat/rewrite.ts";
 import { findImages, type ImageRef } from "./openai-responses/images.ts";
 import { rewriteItems } from "./openai-responses/rewrite.ts";
@@ -175,6 +175,64 @@ function restoreDedupedChatFetches(messages: Json[], current: number, index: Req
   return { messages: restored ? next : messages, restored };
 }
 
+const OFFLOADED_RESOURCE_LINE = /^\s*\[Resource offloaded to file:\/\/[^\r\n\]]+\]\s*$/;
+const hasInlineImagePart = (parts: unknown): boolean => Array.isArray(parts)
+  && parts.some((part: Json) => typeof part?.inlineData?.data === "string" && typeof part?.inlineData?.mimeType === "string" && part.inlineData.mimeType.startsWith("image/"));
+
+// Some Gemini clients (e.g. Antigravity App) offload MCP tool-returned images to local files before sending the next
+// model request, leaving only `[Resource offloaded to file://...]` in `functionResponse.response.output`. Restore the
+// verified originals inline on the current turn so the model sees them directly, while removing the offloaded path
+// notices across turns so the text prefix stays stable for caching.
+function restoreOffloadedGeminiFetches(contents: Json[], current: number, index: RequestIndex, root: string): { contents: Json[]; restored: number; cleaned: boolean } {
+  let turns = 0;
+  let restored = 0;
+  let cleaned = false;
+  const next = contents.map((content) => {
+    if (isGeminiPrompt(content)) turns++;
+    const turn = Math.max(turns, 1);
+    if ((content?.role !== "user" && content?.role !== "model") || !Array.isArray(content.parts)) return content;
+    let contentChanged = false;
+    const parts = content.parts.map((part: Json) => {
+      const fn = part?.functionResponse;
+      if (!fn || typeof fn.name !== "string" || !CAM_FETCH_NAME.test(fn.name) || typeof fn.response?.output !== "string") return part;
+      if (hasInlineImagePart(fn.parts)) return part;
+      const lines = fn.response.output.split(/\r?\n/);
+      if (!lines.some((line: string) => OFFLOADED_RESOURCE_LINE.test(line))) return part;
+      const fetched = lines.flatMap((line: string) => fetchedIdIn(withoutToolWrapper(line.trimStart()), true) ?? []);
+      const verified: Array<{ mime: string; data: string }> = [];
+      for (const id of fetched) {
+        const parsed = CORE_FETCH_ID.exec(id);
+        if (!parsed) continue;
+        const [, bareId, ref] = parsed;
+        const stored = seenImage(index, bareId, root);
+        if (!stored?.data) continue;
+        if (stored.seen.ref ? ref !== stored.seen.ref : Boolean(ref)) continue;
+        verified.push({ mime: stored.seen.mime ?? "image/png", data: stored.data });
+      }
+      if (!verified.length) return part;
+      contentChanged = true;
+      cleaned = true;
+      const cleanedOutput = lines.filter((line: string) => !OFFLOADED_RESOURCE_LINE.test(line)).join("\n");
+      const response = { ...fn.response, output: cleanedOutput };
+      if (turn !== current) {
+        return { ...part, functionResponse: { ...fn, response } };
+      }
+      const inlineParts = verified.map(({ mime, data }) => ({ inlineData: { mimeType: mime, data } }));
+      restored += inlineParts.length;
+      return {
+        ...part,
+        functionResponse: {
+          ...fn,
+          response,
+          parts: [...(Array.isArray(fn.parts) ? fn.parts : []), ...inlineParts],
+        },
+      };
+    });
+    return contentChanged ? { ...content, parts } : content;
+  });
+  return { contents: cleaned ? next : contents, restored, cleaned };
+}
+
 // The session a request belongs to: the one its headers name, else its first prompt (the same first prompt on the same
 // platform counts as the same session; ids go by content anyway).
 export function sessionOfRequest(platform: string, named: string | null, first: string): string | null {
@@ -220,15 +278,26 @@ export function rewritePlatformRequest(platform: string, path: string, original:
   const { report } = out;
   let finalBody = out.body;
   let restored = 0;
+  let cleaned = false;
   if (format === "openai-chat" && report.replaced.length > 0 && Array.isArray(finalBody?.messages)) {
     const fixed = restoreDedupedChatFetches(finalBody.messages, current, index, root);
     if (fixed.restored > 0) {
       finalBody = { ...finalBody, messages: fixed.messages };
       restored = fixed.restored;
     }
+  } else if (format === "gemini" && (report.replaced.length > 0 || index.images.size > 0)) {
+    const contents = geminiContents(finalBody);
+    if (contents) {
+      const fixed = restoreOffloadedGeminiFetches(contents, current, index, root);
+      if (fixed.restored > 0 || fixed.cleaned) {
+        finalBody = withContents(finalBody, fixed.contents);
+        restored = fixed.restored;
+        cleaned = fixed.cleaned;
+      }
+    }
   }
   const summary: Json = { format, auto: true, images: report.images, replaced: report.replaced.map(({ key: _key, ...rest }) => rest), sentImageHashes: report.sentContentIds.map((id) => id.slice(0, 16)), ...(report.copies.length ? { copies: report.copies } : {}), ...(restored ? { restoredFetches: restored } : {}) };
-  if (!report.replaced.length && !report.copies.length && !restored) return asIs(summary, session);
+  if (!report.replaced.length && !report.copies.length && !restored && !cleaned) return asIs(summary, session);
   const next = Buffer.from(JSON.stringify(finalBody), "utf8");
   if (deferEncode) return { body: next, raw: next, report: { ...summary, decodedBefore: decoded.length, decodedAfter: next.length, encodedBefore: original.length }, session };
   const body = encodeBody(next, encoding);
