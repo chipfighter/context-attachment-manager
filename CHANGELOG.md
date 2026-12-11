@@ -2,6 +2,36 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.15.1] - 2026-12-11
+
+Codex can now keep applying your image selection in longer screenshot-heavy chats, even when the history grows past the old size limit.
+
+### New
+
+- You can [adjust the request size limit](https://github.com/chipfighter/context-attachment-manager/blob/v0.15.1/INSTALL.md#long-screenshot-sessions) without editing the plugin. Most people can leave it at the default.
+
+### Fixed
+
+- Previously, a large request could skip image selection and send every screenshot, including images you had unchecked. CAM now processes large Codex histories one image at a time. Thanks to [@go-burn](https://github.com/go-burn) for tracking this down in [#30](https://github.com/chipfighter/context-attachment-manager/issues/30).
+- If a request that needs image selection exceeds the limit, CAM stops it locally and tells you what happened. The panel keeps the size of the last request actually sent.
+
+### After updating
+
+Restart Codex and try the same chat again. You can leave Auto-select on and keep your existing selections.
+
+### How we tested
+
+On Windows, we replayed a request the same size as the one reported. Of 32 earlier screenshots, CAM replaced 31 and kept the one set to send every turn. Both that screenshot and a new image matched their originals byte for byte. We also verified that requests over the limit never reached the test server.
+
+<details>
+<summary>Technical details</summary>
+
+The decoded limit defaults to 256 MiB for managed Codex requests and 128 MiB for other managed requests. Set `CAM_MAX_BODY_MIB` to an integer from 1 to 512 to override it. The local proxy returns HTTP 413 for oversized requests and HTTP 400 if it cannot safely finish a streamed rewrite.
+
+The loopback test used synthetic images and a simulated upstream. The decoded request shrank from 135,929,414 to 5,751,635 bytes with both identity and zstd encoding. Run `node spike/src/large-codex-request.ts` with or without `--zstd` to reproduce it. The original macOS desktop session and its provider's HTTP/2 reset still need a hands-on retest.
+
+</details>
+
 ## [0.15.0] - 2026-12-11
 
 Context Attachment Manager now supports **Google Antigravity App** with your existing Google account. No API key is required.

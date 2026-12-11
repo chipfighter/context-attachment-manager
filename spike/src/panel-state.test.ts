@@ -119,6 +119,18 @@ test("the panel is told when the engine could not rewrite, or a WebSocket turn k
   assert.equal(sendInfo({ latest: http, lastHttp: http }).baseline, null, "a request without image sizes is no baseline");
 });
 
+test("a locally blocked request keeps the previous size baseline without repeating its send notice", () => {
+  const latest = { at: "t2", transport: "http", status: 413, rewrite: { blocked: true, skipped: "body too large" } };
+  assert.deepEqual(sendInfo({ latest, lastHttp: null }), { baseline: null, last: null, notice: null });
+  for (const rewrite of [{ skipped: "undecodable body" }, { fallback: "thinking-signature" }, { thinking: { left: 1 } }]) {
+    const sent = { at: "t1", transport: "http", decodedBytes: 500, imageSizes: {}, rewrite };
+    const info = sendInfo({ latest, lastHttp: sent });
+    assert.deepEqual(info.baseline, { at: "t1", bytes: 500 });
+    assert.equal(info.last?.at, "t1");
+    assert.equal(info.notice, null);
+  }
+});
+
 test("v0.4: the panel is told when the engine left out thinking that no longer fits, or had to send the original", () => {
   const sent = { at: "t4", transport: "http", decodedBytes: 900, rewrite: { replaced: [{ id: "IMG-001" }], thinking: { kept: 1, left: 2 }, decodedAfter: 700 } };
   assert.deepEqual(sendInfo({ latest: sent, lastHttp: sent }).notice, { kind: "thinking", at: "t4", count: 2 });

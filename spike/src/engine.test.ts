@@ -179,3 +179,16 @@ test("a WebSocket event becomes the latest without erasing the last full HTTP re
   recordRequest(thread, { at: "t3", transport: "http", decodedBytes: 50 }, dir);
   assert.equal(readRequestStats(thread, dir)!.lastHttp!.decodedBytes, 50);
 });
+
+test("a locally blocked request updates the latest event but preserves the last HTTP request sent upstream", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cam-stats-"));
+  const thread = "01a0d301-0000-7000-8000-000000000003";
+  const blocked = { at: "t1", transport: "http", status: 413, rewrite: { blocked: true, skipped: "body too large" } };
+  recordRequest(thread, blocked, dir);
+  assert.deepEqual(readRequestStats(thread, dir), { latest: blocked, lastHttp: null });
+  const upstream = { at: "t2", transport: "http", status: 413, decodedBytes: 100, imageSizes: { "msg_1#0": 30 } };
+  recordRequest(thread, upstream, dir);
+  const next = { ...blocked, at: "t3" };
+  recordRequest(thread, next, dir);
+  assert.deepEqual(readRequestStats(thread, dir), { latest: next, lastHttp: upstream });
+});

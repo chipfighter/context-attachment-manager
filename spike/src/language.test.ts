@@ -96,6 +96,21 @@ test("the plugin's texts exist in both languages with the same {values}", () => 
   assert.equal(say("en", "call.summary", { images: 3, unchecked: 1 }), "Images: 3, unchecked: 1.");
 });
 
+test("local request errors explain that nothing was sent and how to retry in each language", () => {
+  for (const lang of ["zh", "en"] as const) {
+    for (const key of ["proxy.bodyTooLarge", "proxy.bodyProcessingFailed"] as const) {
+      assert.ok(key in MESSAGES[lang], `${lang} is missing ${key}`);
+      const message = say(lang, key, key === "proxy.bodyTooLarge" ? { limit: 231 } : {});
+      assert.match(message, lang === "zh" ? /未.*发送/ : /not sent/);
+      assert.match(message, lang === "zh" ? /新会话/ : /new chat/);
+      if (key === "proxy.bodyTooLarge") {
+        assert.match(message, /231 MiB/);
+        assert.match(message, /CAM_MAX_BODY_MIB/);
+      }
+    }
+  }
+});
+
 test("the panel's texts exist in both languages with the same {values}; English may add a form for one", () => {
   const page = readFileSync(join(here, "..", "..", "plugin", "src", "panel", "panel.html"), "utf8");
   const table = JSON.parse(/<script type="application\/json" id="messages">([\s\S]*?)<\/script>/.exec(page)![1]);
