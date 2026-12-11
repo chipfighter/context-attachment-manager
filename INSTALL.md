@@ -182,6 +182,14 @@ If a custom endpoint does not work with the plugin, collect the details below be
 
 When reporting a failure, include the steps that reproduce it, the expected and actual result, the endpoint provider and non-secret endpoint shape (for example, whether it is a hosted gateway or a local URL, without private path or token details), the client and plugin versions, OS version, relevant error text, and whether the endpoint works directly in the client. Do not include API keys, authorization headers, private endpoint tokens, or conversation content. Remove them from logs and screenshots before attaching anything.
 
+## Long screenshot sessions
+
+Codex sends its history to the local engine before CAM can apply your selection. For large Codex requests, CAM reads inline images one at a time and checks their contents against the local history. It can discard matching screenshots from memory and read back the ones you chose to send. It leaves the original history untouched.
+
+The default limit per managed request is **256 MiB for Codex** and **128 MiB for other agents**, measured after decompression. At the limit the request can still go through. Above it, CAM returns HTTP 413 locally and sends nothing to the provider. Start a new chat or reduce the number or resolution of screenshots. If CAM cannot safely finish processing a streamed request, it returns a local HTTP 400.
+
+To change the limit, set the environment variable `CAM_MAX_BODY_MIB` to a whole number from `1` to `512` in the environment that starts the engine. For example, `CAM_MAX_BODY_MIB=384` sets a 384 MiB limit. Quit all clients sharing that engine and relaunch them with the setting. Invalid values use the defaults. The setting applies to all managed requests in that engine. Raising it can increase memory use, especially for new or pinned images and simultaneous requests. Your provider may have a lower limit.
+
 ## Open the panel
 
 - **Codex**: open a task, click **Toggle side panel** at the top right, open a new tab with **+**, and choose **Context Assets** under **Plugins and MCPs**. If it isn't there, restart Codex once.
