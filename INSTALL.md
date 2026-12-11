@@ -10,6 +10,8 @@ Install the Context Attachment Manager plugin for me, following https://github.c
 
 Install for the agent the user is talking to you in, and only that one. Which agent that is does not depend on the model you are: a DeepSeek model running in WorkBuddy installs for WorkBuddy.
 
+If the user names **Google Antigravity App**, go straight to [its setup instructions](#google-antigravity-app). It uses a dedicated launch command. Skip shell detection and give the user the printed commands to start CAM and the app.
+
 1. **Find the agent.** Run `env` (`Get-ChildItem Env:` in PowerShell) and look for these variables, which each agent sets for the commands you run:
 
    | Variable | Agent | Section |
@@ -80,6 +82,8 @@ Then start a new session in the Code tab. There is nothing to set up: the plugin
 
 ## Other agents
 
+For **Google Antigravity App**, follow the [Google sign-in instructions](#google-antigravity-app) below.
+
 WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent, OpenCode, pi, Qwen Code, Cline, Kilo Code, goose and Cherry Studio get auto-select without a panel: earlier turns' images go out as short placeholders, and the model pulls back the one it needs by its id. WorkBuddy, Gemini CLI (API-key auth), DeepSeek Harness and Hermes Agent have been tested live; the rest were written from code and docs and are not tested live yet. Please [open an issue](https://github.com/chipfighter/context-attachment-manager/issues) if one does not work for you.
 
 Most of them need [Node.js 24 or later](https://nodejs.org) (`node --version`) and the plugin's code in a folder where it can stay (the agent runs it from there). Hermes Agent uses its own Python runtime and needs no Node.js proxy:
@@ -109,6 +113,47 @@ Run the command it prints under `next`, then restart the agent. What that comman
 - **Hermes Agent**: copy (or symlink) `<folder>/plugin/src/adapters/hermes` to `~/.hermes/plugins/context-attachment-manager` (or `$HERMES_HOME/plugins/context-attachment-manager` if `HERMES_HOME` is set), then run `hermes plugins enable context-attachment-manager`. It runs inside Hermes's own Python process across all supported providers (OpenAI Chat, OpenAI Responses / Codex, Anthropic Messages) with zero extra subprocess memory.
 
 Each `cam connect --apply` records the settings it changed and what they held before (in the data folder, see [Your data](#your-data)); it never copies the files, which may hold API keys. It keeps the address the agent used before as the destination: requests go there through the engine. Run it again after an update; it keeps what it found the first time.
+
+### Google Antigravity App
+
+CAM supports automatic image selection with your existing Google account. You do not need an API key. Use **Antigravity App**, the desktop agent. The separate Antigravity IDE has a different setup.
+
+1. Install [Node.js 24 or later](https://nodejs.org/). Download the [latest CAM release](https://github.com/chipfighter/context-attachment-manager/releases/latest) using **Source code (zip)**. Extract it to a folder you can keep. If you already have a checkout of the current release, use that folder.
+2. Open PowerShell on Windows or Terminal on macOS in the extracted folder, where you can see `plugin` and `INSTALL.md`. Run the command below. If you already run CAM for another agent, use the separate-engine commands further down.
+
+```sh
+node ./plugin/src/cam.ts connect antigravity --apply
+```
+
+3. **Quit Antigravity completely** (on macOS, press ⌘Q). Run the printed engine command in one terminal and leave it open. In a second terminal, use the printed app command. Sign in with Google as usual. Approve `cam_view_image` if prompted.
+4. Start a new chat, work with a few images, then ask the agent to retrieve an earlier image by ID. The agent can use `cam_view_image` to fetch it. CAM leaves images in place when the tool is unavailable.
+
+Use the printed app command each time you want CAM active. Opening Antigravity normally uses its usual endpoint. The printed **disconnect** commands are only for removing the integration.
+
+**Running CAM alongside another installation**
+
+In step 2, use the commands for your operating system below. They keep the engines separate. Choose another port if either 59546 or 59547 is in use.
+
+Windows PowerShell
+
+```powershell
+$env:CAM_DATA_DIR = Join-Path $env:LOCALAPPDATA 'CAM-Antigravity'
+node ./plugin/src/cam.ts connect antigravity --apply --port 59546
+```
+
+macOS Terminal
+
+```sh
+CAM_DATA_DIR="$HOME/Library/Application Support/CAM-Antigravity" node ./plugin/src/cam.ts connect antigravity --apply --port 59546
+```
+
+**What changes**
+
+CAM adds its tool to `~/.gemini/config/mcp_config.json` (or `$GEMINI_HOME/config/mcp_config.json`). The launch command sets `CLOUD_CODE_URL` for this session. The local engine forwards requests to Google's Code Assist host. CAM manages images embedded in model requests. If Antigravity saves a large tool result as a file and sends only a file reference, CAM leaves that reference alone. Videos are unchanged.
+
+The Windows test used real Google sign-in and model discovery with locally simulated model replies. The first turn included 28 distinct synthetic PNGs. CAM omitted all 28 on the next turn, retrieved images 1, 14 and 28 byte for byte when requested, and omitted all copies on the third turn. This test did not measure Google's model latency or quota use.
+
+To undo the setup, quit Antigravity and run the printed disconnect commands in a fresh terminal. They use the same data directory as setup. Open Antigravity normally. You can stop the separate engine with Ctrl+C.
 
 ## Custom endpoints
 
@@ -146,6 +191,7 @@ To update by hand, or from a version before 0.13:
 
 - **Codex**: run the one command again, then restart Codex.
 - **Claude Desktop**: run `claude plugin marketplace update codex-attachment-manager`, then `claude plugin update codex-attachment-manager@codex-attachment-manager`. New sessions use the new version.
+- **Google Antigravity App**: quit the app, stop its separate engine if you started one, and repeat the [setup](#google-antigravity-app) from the new release folder with the same data directory and port. Keep the new folder in place.
 
 ## Uninstall
 
@@ -175,7 +221,9 @@ Uninstall it with **Manage plugins** under **+** → **Plugins** in the Code tab
 
 ### Other agents
 
-Undo the settings first, then restart the agent and delete the folder:
+For **Google Antigravity App**, use the [printed disconnect commands](#google-antigravity-app) before deleting the folder.
+
+For the other agents, undo the settings first, then restart the agent and delete the folder:
 
 ```bash
 node "$HOME/context-attachment-manager/plugin/src/cam.ts" disconnect <agent>

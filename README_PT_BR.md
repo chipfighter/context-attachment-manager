@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>Conversas longas e cheias de imagens em agentes de IA, sem ficarem lentas.</b><br>Funciona com Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent e mais. As imagens anteriores viram uma referência de uma linha com um ID; quando o modelo precisa de uma delas de novo, recupera a original pelo ID, mesmo depois de a conversa ser compactada.</p>
+<p align="center"><b>Conversas longas e cheias de imagens em agentes de IA, sem ficarem lentas.</b><br>Funciona com Codex, Claude Code, Google Antigravity App, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent e mais. As imagens anteriores viram uma referência de uma linha com um ID; quando o modelo precisa de uma delas de novo, recupera a original pelo ID, mesmo depois de a conversa ser compactada.</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="Versão"></a>
@@ -105,13 +105,14 @@ A compactação do próprio agente, e a remoção de resultados antigos de ferra
 
 ## Agentes compatíveis
 
-Testamos o Codex e o Claude Code; o painel está disponível no Codex e no Claude Desktop. WorkBuddy, Gemini CLI, DeepSeek Harness e Hermes Agent também foram testados na prática com seleção automática. Os demais agentes da tabela são compatíveis por meio de adaptadores desenvolvidos com base no código e na documentação de cada um, ainda não testados nos próprios agentes. Se você usa algum deles, [conte como foi](https://github.com/chipfighter/context-attachment-manager/issues), tanto se deu certo quanto se encontrou algum problema.
+Testamos o Codex e o Claude Code; o painel está disponível no Codex e no Claude Desktop. WorkBuddy, Gemini CLI, DeepSeek Harness e Hermes Agent também foram testados na prática com seleção automática. O [Google Antigravity App](INSTALL.md#google-antigravity-app) permite selecionar imagens automaticamente com sua conta do Google, sem chave de API. Os demais agentes da tabela são compatíveis por meio de adaptadores desenvolvidos com base no código e na documentação de cada um, ainda não testados nos próprios agentes. Se você usa algum deles, [conte como foi](https://github.com/chipfighter/context-attachment-manager/issues), tanto se deu certo quanto se encontrou algum problema.
 
 | Agente | O que é | Compatibilidade |
 |---|---|---|
 | [Codex](https://github.com/openai/codex) | Agente de programação da OpenAI para desktop e terminal | Seleção automática e painel, testados |
 | [Claude Code](https://github.com/anthropics/claude-code) | Agente de programação da Anthropic para desktop e terminal | Seleção automática e painel (desktop), testados |
 | [WorkBuddy](https://www.workbuddy.cn) | Assistente de trabalho com IA da Tencent para desktop, com CodeBuddy integrado | Seleção automática, testada |
+| [Google Antigravity App](https://antigravity.google/) | Agente de desktop do Google com login pela conta Google | [Seleção automática, testada no Windows](INSTALL.md#google-antigravity-app) |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Agente de código aberto do Google para terminal | Seleção automática, testada |
 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | Ambiente de agentes da DeepSeek em que tudo funciona por plugins | Seleção automática (plugin do dsh), testada |
 | [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Agente de código aberto da Nous Research para terminal, desktop e gateways | Seleção automática (plugin do Hermes), testada |
@@ -157,7 +158,7 @@ Não. O plugin roda no seu computador. As imagens originais e o histórico da co
 
 ### Com quais agentes de IA ele funciona, e um único proxy compartilhado atende várias sessões?
 
-Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness e Hermes Agent foram testados na prática (OpenCode, pi, Qwen Code, Cline, Kilo Code, goose e Cherry Studio também têm adaptadores que ainda não testamos). Os agentes com proxy compartilham um único motor local e servidor MCP (`cam_view_image`) entre sessões simultâneas, com IDs de imagem vinculados à sessão para nunca misturar imagens entre elas; DeepSeek Harness e Hermes Agent rodam como plugins nativos no próprio processo. O plugin é gratuito e de código aberto, sob a licença MIT.
+Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness e Hermes Agent foram testados na prática (OpenCode, pi, Qwen Code, Cline, Kilo Code, goose e Cherry Studio também têm adaptadores que ainda não testamos). O [Google Antigravity App](INSTALL.md#google-antigravity-app) permite selecionar imagens automaticamente com sua conta do Google, sem chave de API. Os agentes com proxy compartilham um único motor local e servidor MCP (`cam_view_image`) entre sessões simultâneas, com IDs de imagem vinculados à sessão para nunca misturar imagens entre elas; DeepSeek Harness e Hermes Agent rodam como plugins nativos no próprio processo. O plugin é gratuito e de código aberto, sob a licença MIT.
 
 ### Como instalar? Preciso usar o terminal?
 

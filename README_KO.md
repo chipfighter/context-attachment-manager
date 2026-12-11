@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>AI 에이전트에서 이미지가 많은 긴 대화도 느려지지 않게.</b><br>Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent 등을 지원합니다. 이전 이미지는 번호가 붙은 한 줄짜리 텍스트로 바뀌며, 모델이 다시 봐야 할 때는 번호로 원본을 불러옵니다. 대화가 압축된 뒤에도 마찬가지입니다.</p>
+<p align="center"><b>AI 에이전트에서 이미지가 많은 긴 대화도 느려지지 않게.</b><br>Codex, Claude Code, Google Antigravity App, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent 등을 지원합니다. 이전 이미지는 번호가 붙은 한 줄짜리 텍스트로 바뀌며, 모델이 다시 봐야 할 때는 번호로 원본을 불러옵니다. 대화가 압축된 뒤에도 마찬가지입니다.</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="릴리스"></a>
@@ -105,13 +105,14 @@ For the original, call cam_view_image with "IMG-004".
 
 ## 지원 에이전트
 
-Codex와 Claude Code는 실제로 테스트했고, Codex와 Claude Desktop에서는 패널도 사용할 수 있습니다. WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent도 실제 환경에서 자동 선택 동작을 테스트했습니다. 나머지 에이전트는 각 플랫폼의 코드와 문서를 바탕으로 만든 어댑터를 통해 지원하며, 실제 환경에서는 아직 테스트하지 않았습니다. 아래 에이전트 중 하나를 사용 중이라면 잘 작동했는지 여부와 관계없이 [사용 결과를 알려 주세요](https://github.com/chipfighter/context-attachment-manager/issues).
+Codex와 Claude Code는 실제로 테스트했고, Codex와 Claude Desktop에서는 패널도 사용할 수 있습니다. WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent도 실제 환경에서 자동 선택 동작을 테스트했습니다. [Google Antigravity App](INSTALL.md#google-antigravity-app)에서는 Google 계정으로 로그인하면 API 키 없이 이미지를 자동으로 선택할 수 있습니다. 나머지 에이전트는 각 플랫폼의 코드와 문서를 바탕으로 만든 어댑터를 통해 지원하며, 실제 환경에서는 아직 테스트하지 않았습니다. 아래 에이전트 중 하나를 사용 중이라면 잘 작동했는지 여부와 관계없이 [사용 결과를 알려 주세요](https://github.com/chipfighter/context-attachment-manager/issues).
 
 | 에이전트 | 소개 | 지원 범위 |
 |---|---|---|
 | [Codex](https://github.com/openai/codex) | OpenAI의 데스크톱 및 명령줄 코딩 에이전트 | 자동 선택 및 패널, 테스트 완료 |
 | [Claude Code](https://github.com/anthropics/claude-code) | Anthropic의 데스크톱 및 명령줄 코딩 에이전트 | 자동 선택 및 패널(데스크톱), 테스트 완료 |
 | [WorkBuddy](https://www.workbuddy.cn) | CodeBuddy를 내장한 Tencent의 데스크톱 AI 업무 도우미 | 자동 선택, 테스트 완료 |
+| [Google Antigravity App](https://antigravity.google/) | Google 계정으로 로그인하는 데스크톱 에이전트 | [이미지 자동 선택, Windows에서 테스트 완료](INSTALL.md#google-antigravity-app) |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Google의 오픈소스 터미널 에이전트 | 자동 선택, 테스트 완료 |
 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | 모든 구성 요소가 플러그인인 DeepSeek의 에이전트 프레임워크 | 자동 선택(dsh 플러그인), 테스트 완료 |
 | [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Nous Research의 터미널·데스크톱·게이트웨이용 오픈소스 에이전트 | 자동 선택(Hermes 플러그인), 테스트 완료 |
@@ -157,7 +158,7 @@ Claude Code에서는 됩니다. 기본적으로 Claude Code가 읽은 PDF는 다
 
 ### 어떤 AI 에이전트에서 쓸 수 있나요? 여러 세션이 로컬 엔진 하나를 공유해도 되나요?
 
-Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent는 실제 환경에서 테스트를 마쳤습니다(OpenCode, pi, Qwen Code, Cline, Kilo Code, goose, Cherry Studio도 어댑터로 지원하지만 아직 실사용 테스트는 하지 않았습니다). 프록시 기반 에이전트는 여러 동시 세션이 하나의 로컬 엔진과 MCP 서버(`cam_view_image`)를 공유하며, 이미지 ID가 세션별로 분리되어 서로의 이미지가 섞이지 않습니다. DeepSeek Harness와 Hermes Agent는 자체 프로세스 안에서 실행되는 네이티브 플러그인으로 동작합니다. MIT 라이선스의 오픈소스이며 무료입니다.
+Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent는 실제 환경에서 테스트를 마쳤습니다(OpenCode, pi, Qwen Code, Cline, Kilo Code, goose, Cherry Studio도 어댑터로 지원하지만 아직 실사용 테스트는 하지 않았습니다). [Google Antigravity App](INSTALL.md#google-antigravity-app)에서는 Google 계정으로 로그인하면 API 키 없이 이미지를 자동으로 선택할 수 있습니다. 프록시 기반 에이전트는 여러 동시 세션이 하나의 로컬 엔진과 MCP 서버(`cam_view_image`)를 공유하며, 이미지 ID가 세션별로 분리되어 서로의 이미지가 섞이지 않습니다. DeepSeek Harness와 Hermes Agent는 자체 프로세스 안에서 실행되는 네이티브 플러그인으로 동작합니다. MIT 라이선스의 오픈소스이며 무료입니다.
 
 ### 어떻게 설치하나요? 터미널이 필요한가요?
 

@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>Yapay zekâ ajanlarında bol görselli uzun sohbetler hızlı kalsın.</b><br>Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent ve daha fazlasıyla çalışır. Önceki turlardaki görsellerin yerine kimlik numarası içeren tek satırlık yer tutucular kullanılır; model bir görsele yeniden ihtiyaç duyduğunda, sohbet sıkıştırılmış olsa bile orijinalini bu numarayla getirir.</p>
+<p align="center"><b>Yapay zekâ ajanlarında bol görselli uzun sohbetler hızlı kalsın.</b><br>Codex, Claude Code, Google Antigravity App, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent ve daha fazlasıyla çalışır. Önceki turlardaki görsellerin yerine kimlik numarası içeren tek satırlık yer tutucular kullanılır; model bir görsele yeniden ihtiyaç duyduğunda, sohbet sıkıştırılmış olsa bile orijinalini bu numarayla getirir.</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="GitHub Releases"></a>
@@ -90,9 +90,9 @@ Görselli bir turun kalan kısmı bir kez yeniden işlenir. Model her yeni görs
 
 ## Desteklenen ajanlar
 
-Codex ve Claude Code test edildi; panel, Codex ve Claude’un masaüstü uygulamalarında kullanılabilir. WorkBuddy, Gemini CLI, DeepSeek Harness ve Hermes Agent de otomatik seçimle gerçek kullanımda test edildi. Kalan diğer ajanlar henüz gerçek kullanımda denenmemiş adaptörler üzerinden otomatik seçimi destekler.
+Codex ve Claude Code test edildi; panel, Codex ve Claude’un masaüstü uygulamalarında kullanılabilir. WorkBuddy, Gemini CLI, DeepSeek Harness ve Hermes Agent de otomatik seçimle gerçek kullanımda test edildi. [Google Antigravity App](INSTALL.md#google-antigravity-app), Google hesabınızla oturum açtığınızda API anahtarı gerektirmeden otomatik görsel seçimini destekler. Kalan diğer ajanlar henüz gerçek kullanımda denenmemiş adaptörler üzerinden otomatik seçimi destekler.
 
-[Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
+[Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Google Antigravity App](https://antigravity.google/) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
 
 Kurulum için [INSTALL.md](INSTALL.md#other-agents) dosyasına bakın. Adaptörlerden birini denerseniz [sonucu bizimle paylaşın](https://github.com/chipfighter/context-attachment-manager/issues). Yeni bir ajan eklemek için [ADAPTERS.md](ADAPTERS.md) dosyasına bakın.
 

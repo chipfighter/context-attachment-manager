@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>讓 AI Agent 裡圖片很多的長對話保持流暢。</b><br>支援 Codex、Claude Code、WorkBuddy、Gemini CLI、DeepSeek Harness、Hermes Agent 等平台。先前的圖片會換成一行帶有編號的佔位文字；模型要再看時，可以依編號取回原圖，對話壓縮後也一樣。</p>
+<p align="center"><b>讓 AI Agent 裡圖片很多的長對話保持流暢。</b><br>支援 Codex、Claude Code、Google Antigravity App、WorkBuddy、Gemini CLI、DeepSeek Harness、Hermes Agent 等平台。先前的圖片會換成一行帶有編號的佔位文字；模型要再看時，可以依編號取回原圖，對話壓縮後也一樣。</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="GitHub Releases"></a>
@@ -90,9 +90,9 @@ For the original, call cam_view_image with "IMG-004".
 
 ## 支援的平台
 
-Codex 與 Claude Code 已經過測試，Codex 與 Claude 的桌面版可使用面板。WorkBuddy、Gemini CLI、DeepSeek Harness 與 Hermes Agent 也已實測跑通自動選圖。其餘 Agent 透過轉接器支援自動選圖，尚未在各自的應用程式中實測。
+Codex 與 Claude Code 已經過測試，Codex 與 Claude 的桌面版可使用面板。WorkBuddy、Gemini CLI、DeepSeek Harness 與 Hermes Agent 也已實測跑通自動選圖。[Google Antigravity App](INSTALL.md#google-antigravity-app) 支援以 Google 帳戶登入後自動選圖，無需 API 金鑰。其餘 Agent 透過轉接器支援自動選圖，尚未在各自的應用程式中實測。
 
-[Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
+[Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Google Antigravity App](https://antigravity.google/) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
 
 安裝方式請見 [INSTALL.md](INSTALL.md#other-agents)。如果試用了其中一項轉接器，歡迎[分享結果](https://github.com/chipfighter/context-attachment-manager/issues)。想接入其他 Agent，請參考 [ADAPTERS.md](ADAPTERS.md)。
 

@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>Keep long, image-heavy chats in AI agents fast.</b><br>Works with Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent, and more. Earlier images become one-line placeholders with an ID; when the model needs one again, it fetches the original by its ID, also after the chat is compacted.</p>
+<p align="center"><b>Keep long, image-heavy chats in AI agents fast.</b><br>Works with Codex, Claude Code, Google Antigravity App, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent, and more. Earlier images become one-line placeholders with an ID; when the model needs one again, it fetches the original by its ID, also after the chat is compacted.</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="Release"></a>
@@ -41,7 +41,9 @@
 Install Context Attachment Manager for me, following https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
 ```
 
-Then restart the agent (in Claude Desktop, start a new Code session). To do it by hand, see [installation, updates and uninstall](INSTALL.md). In Codex and Claude Code it then keeps itself up to date: new versions install in the background and take effect the next time the agent starts.
+Then restart the agent. In Claude Desktop, start a new Code session. In **[Google Antigravity App](INSTALL.md#google-antigravity-app)**, quit the app completely and use the launch command CAM prints. Sign in with your Google account as usual.
+
+For manual setup, see [installation, updates and uninstall](INSTALL.md). In Codex and Claude Code, updates install in the background and take effect the next time the agent starts.
 
 **2. Work as usual.** The plugin is on by default. Images from earlier turns go out as one-line placeholders; new images and the references you pin go out as they are. A placeholder looks like this:
 
@@ -105,13 +107,14 @@ An agent's own compaction, and clearing old tool results on the API side (Anthro
 
 ## Works with
 
-Codex and Claude Code are tested and also have the panel (desktop). WorkBuddy, Gemini CLI, DeepSeek Harness and Hermes Agent are tested live with auto-select. The remaining agents below are supported through adapters written from their code and docs, and have not been tested live yet. If you use one of them, please [tell us how it went](https://github.com/chipfighter/context-attachment-manager/issues), whether it worked or not.
+Codex and Claude Code are tested and also have the panel (desktop). WorkBuddy, Gemini CLI, DeepSeek Harness and Hermes Agent are tested live with auto-select. [Google Antigravity App](INSTALL.md#google-antigravity-app) supports auto-select with your Google account. No API key is required. The remaining agents below are supported through adapters written from their code and docs, and have not been tested live yet. If you use one of them, please [tell us how it went](https://github.com/chipfighter/context-attachment-manager/issues), whether it worked or not.
 
 | Agent | What it is | Support |
 |---|---|---|
 | [Codex](https://github.com/openai/codex) | OpenAI's coding agent, desktop and CLI | Auto-select + panel, tested |
 | [Claude Code](https://github.com/anthropics/claude-code) | Anthropic's coding agent, desktop and CLI | Auto-select + panel (desktop), tested |
 | [WorkBuddy](https://www.workbuddy.cn) | Tencent's desktop AI work assistant, with CodeBuddy inside | Auto-select, tested |
+| [Google Antigravity App](https://antigravity.google/) | Google’s desktop agent, signed in with a Google account | [Auto-select, tested on Windows](INSTALL.md#google-antigravity-app) |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Google's open-source terminal agent | Auto-select, tested |
 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | DeepSeek's agent harness where everything is a plugin | Auto-select (dsh plugin), tested |
 | [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Nous Research's open-source agent for terminal, desktop and gateways | Auto-select (Hermes plugin), tested |
@@ -157,10 +160,10 @@ No. The plugin runs on your computer. Your original images and chat history stay
 
 ### Which AI agents does it work with, and does one shared proxy serve multiple sessions?
 
-Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness and Hermes Agent are tested live (OpenCode, pi, Qwen Code, Cline, Kilo Code, goose and Cherry Studio also have adapters that we have not tested live yet). Proxy-based agents share one local engine and MCP server (`cam_view_image`) across concurrent sessions with session-bound image IDs so sessions never mix up images; DeepSeek Harness and Hermes Agent run as native in-process plugins. It is free and open source under the MIT license.
+Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness and Hermes Agent are tested live (OpenCode, pi, Qwen Code, Cline, Kilo Code, goose and Cherry Studio also have adapters that we have not tested live yet). [Google Antigravity App](INSTALL.md#google-antigravity-app) supports auto-select with your Google account. No API key is required. Proxy-based agents share one local engine and MCP server (`cam_view_image`) across concurrent sessions with session-bound image IDs so sessions never mix up images; DeepSeek Harness and Hermes Agent run as native in-process plugins. It is free and open source under the MIT license.
 
 ### How do I install it? Do I need a terminal?
 
-No. Send your agent the one sentence in [Get started](#get-started-in-three-steps) above: it identifies its platform and runs the setup itself, and you only restart the agent afterwards (in Claude Desktop, start a new Code session). In Codex you can also install it from the Plugins page with a few clicks. If you prefer to do it by hand, it takes one command in Codex and two `claude` commands in Claude Desktop; see [INSTALL.md](INSTALL.md).
+For most agents, just send the [installation request](#get-started-in-three-steps) above. In Codex you can also install from the Plugins page. For [Google Antigravity App](INSTALL.md#google-antigravity-app), use PowerShell on Windows or Terminal on macOS to start CAM and launch the app.
 
 <p align="center"><sub><a href="CHANGELOG.md">Changelog</a> · <a href="CONTRIBUTING.md">Contributing</a> · <a href="LICENSE">MIT License</a></sub></p>

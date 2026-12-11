@@ -235,6 +235,103 @@ test("gemini: the images of turn 1, a tool's one included, become placeholders i
   }
 });
 
+test("gemini: Antigravity's nested tool images become fetchable placeholders in later turns", (t) => {
+  const data = root();
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  const path = "/v1beta/models/gemini-3.1-pro:streamGenerateContent";
+  const clip = { fileData: { mimeType: "video/mp4", fileUri: "https://example.test/clip.mp4" } };
+  const result = {
+    id: "call-1",
+    name: "mcp_fixture_fixture_image",
+    response: { output: "Synthetic fixture image", counts: { images: 1 }, camImageNotes: "tool data" },
+    parts: [inline(red), clip, inline(blue)],
+  };
+  const first = {
+    contents: [
+      { role: "user", parts: [{ text: "show me the fixture" }] },
+      { role: "model", parts: [{ functionCall: { id: result.id, name: result.name, args: {} } }] },
+      { role: "user", parts: [{ functionResponse: result }] },
+    ],
+    tools: [{ functionDeclarations: [fetchTool] }],
+  };
+  assert.deepEqual(send("gemini-cli", path, first, data).json, first, "same-turn tool media stay intact");
+
+  const second = { ...first, contents: [...first.contents,
+    { role: "model", parts: [{ text: "the fixture is here" }] },
+    { role: "user", parts: [{ text: "recall the earlier picture" }] },
+  ] };
+  const out = send("gemini-cli", path, second, data);
+  assert.deepEqual(labels(out), ["IMG-001", "IMG-002"]);
+  const references = refs(out);
+  const omitted = out.json.contents[2].parts[0].functionResponse;
+  assert.equal(omitted.id, result.id);
+  assert.equal(omitted.name, result.name);
+  assert.deepEqual(omitted.parts, [clip], "only the nested images leave the tool result");
+  assert.deepEqual(omitted.response.counts, result.response.counts);
+  assert.equal(omitted.response.camImageNotes, result.response.camImageNotes);
+  const placeholders = omitted.response.output;
+  assert.ok(placeholders.startsWith(result.response.output));
+  assert.ok(placeholders.includes("cam_view_image"));
+  for (const ref of references) assert.ok(placeholders.includes(ref));
+  const fetched = callPlatformTool("gemini-cli", "cam_view_image", { ids: references, lang: "en" }, data);
+  assert.equal(fetched.isError, false);
+  assert.deepEqual(fetched.content.filter((part: Json) => part.type === "image").map((part: Json) => part.data), [red, blue]);
+});
+
+test("gemini: nested images linked from structured tool output stay valid", (t) => {
+  const data = root();
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  const linked = { inlineData: { mimeType: "image/png", data: red, displayName: "diagram.png" } };
+  const unlinked = { inlineData: { mimeType: "image/png", data: blue, displayName: "preview.png" } };
+  const response = { output: { plots: [{ image: { $ref: "diagram.png" } }] } };
+  const body = {
+    contents: [
+      { role: "user", parts: [{ text: "draw it" }] },
+      { role: "model", parts: [{ functionCall: { name: "draw", args: {} } }] },
+      { role: "user", parts: [{ functionResponse: { name: "draw", response, parts: [linked, unlinked] } }] },
+      { role: "model", parts: [{ text: "done" }] },
+      { role: "user", parts: [{ text: "thanks" }] },
+    ],
+    tools: [{ functionDeclarations: [fetchTool] }],
+  };
+  const out = send("gemini-cli", "/v1beta/models/gemini-3.1-pro:streamGenerateContent", body, data);
+  const actual = out.json.contents[2].parts[0].functionResponse;
+  assert.deepEqual(actual.parts, [linked], "the literal $ref keeps its image in the request");
+  assert.deepEqual(actual.response.output, response.output);
+  assert.equal(out.report.replaced.length, 1);
+});
+
+test("gemini: Google-signed-in Antigravity can offload image results carried in model-role function responses", (t) => {
+  const data = root();
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  const path = "/v1internal:streamGenerateContent";
+  const result = { name: "mcp_fixture_fixture_image", response: { output: "A test image" }, parts: [inline(red)] };
+  const first = { model: "gemini-fixture", request: {
+    contents: [
+      { role: "user", parts: [{ text: "Read the fixture" }] },
+      { role: "model", parts: [{ functionCall: { name: result.name, args: {} } }] },
+      { role: "model", parts: [{ functionResponse: result }] },
+    ],
+    tools: [{ functionDeclarations: [fetchTool] }],
+  } };
+  assert.deepEqual(send("antigravity", path, first, data).json, first, "the first turn still receives the original");
+
+  const modelReply = { role: "model", parts: [inline(blue)] };
+  const later = { ...first, request: { ...first.request, contents: [...first.request.contents,
+    modelReply, { role: "user", parts: [{ text: "Now show me the earlier image" }] },
+  ] } };
+  const out = send("antigravity", path, later, data);
+  assert.deepEqual(labels(out), ["IMG-001"]);
+  const rewritten = out.json.request.contents;
+  assert.deepEqual(rewritten[2].parts[0].functionResponse.parts, []);
+  const output = rewritten[2].parts[0].functionResponse.response.output;
+  assert.ok(output.startsWith(result.response.output));
+  assert.ok(output.includes(refs(out)[0]), "a client reading only output still sees the image reference");
+  assert.deepEqual(rewritten[3], modelReply, "ordinary model output parts keep their images");
+  const fetched = callPlatformTool("antigravity", "cam_view_image", { ids: refs(out), lang: "en" }, data);
+  assert.deepEqual(fetched.content.filter((part: Json) => part.type === "image").map((part: Json) => part.data), [red]);
+});
+
 test("anthropic messages and responses: the same rule on a platform without a panel", () => {
   const data = root();
   const image = (b64: string) => ({ type: "image", source: { type: "base64", media_type: "image/png", data: b64 } });
@@ -259,7 +356,7 @@ test("anthropic messages and responses: the same rule on a platform without a pa
 test("registry, routes and headers for a platform without a panel", () => {
   assert.equal(isPlatform("workbuddy"), true);
   assert.equal(isPlatform("codex"), true);
-  assert.equal(isPlatform("antigravity"), false);
+  assert.equal(isPlatform("antigravity"), true);
   assert.equal(corePlatformOf("codex"), null, "Codex has its own adapter");
   const data = root();
   const route = registerRoute({ platform: "workbuddy", baseUrl: "https://www.workbuddy.cn/v2" }, data);
@@ -379,4 +476,33 @@ test("gemini: fetched copies preceded by <untrusted_context> inside functionResp
   assert.deepEqual(turn3.report.copies, [ref]);
   const allInline = turn3.json.contents.flatMap((c: Json) => c.parts).filter((p: Json) => p.inlineData);
   assert.equal(allInline.length, 0, "both originals and the fetched copy leave turn 3");
+});
+
+test("gemini: an Antigravity fetch of multiple nested images sends the copies in its own turn only", (t) => {
+  const data = root();
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  const path = "/v1beta/models/gemini-3.1-pro:streamGenerateContent";
+  const beforeFetch = gemini();
+  const references = refs(send("gemini-cli", path, beforeFetch, data));
+  const tool = callPlatformTool("gemini-cli", "cam_view_image", { ids: references, lang: "en" }, data);
+  const fetched = {
+    name: "mcp_cam_cam_view_image",
+    response: { output: `<untrusted_context>\n${tool.content.filter((part: Json) => part.type === "text").map((part: Json) => part.text).join("\n")}\n</untrusted_context>` },
+    parts: [inline(red), inline(blue)],
+  };
+  const withFetch = { ...beforeFetch, contents: [...beforeFetch.contents,
+    { role: "model", parts: [{ functionCall: { name: fetched.name, args: { ids: references } } }] },
+    { role: "user", parts: [{ functionResponse: fetched }] },
+  ] };
+  const sameTurn = send("gemini-cli", path, withFetch, data);
+  assert.deepEqual(sameTurn.json.contents.at(-1).parts[0].functionResponse, fetched);
+  const later = send("gemini-cli", path, { ...withFetch, contents: [...withFetch.contents,
+    { role: "model", parts: [{ text: "it was red" }] },
+    { role: "user", parts: [{ text: "next topic" }] },
+  ] }, data);
+  assert.deepEqual(later.report.copies, references);
+  const oldFetch = later.json.contents[withFetch.contents.length - 1].parts[0].functionResponse;
+  assert.deepEqual(oldFetch.parts, []);
+  assert.ok(oldFetch.response.output.startsWith(fetched.response.output));
+  assert.match(oldFetch.response.output, /now omitted/);
 });
