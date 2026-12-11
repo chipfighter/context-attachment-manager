@@ -16,6 +16,7 @@ import {
   launcherPathIn,
   macInfoPlist,
   macLauncherScript,
+  parseAppleScriptDialogResult,
   readAntigravityLauncher,
   removeAntigravityLauncher,
   windowsShortcutPsScript,
@@ -172,11 +173,20 @@ test("Antigravity launcher generates safe macOS .app and Windows .lnk/.vbs scrip
 
 test("classifyAntigravityProcesses distinguishes none, cam, and direct desktop states", () => {
   const route = "http://127.0.0.1:59547/__cam/routes/" + "b".repeat(32);
+  const otherRoute = "http://127.0.0.1:59547/__cam/routes/" + "c".repeat(32);
   assert.equal(classifyAntigravityProcesses("123 node plugin-server.ts\n456 /Applications/Antigravity (CAM).app/Contents/MacOS/antigravity-cam", route, "darwin"), "none");
   assert.equal(classifyAntigravityProcesses(`100 /Applications/Antigravity.app/Contents/MacOS/Antigravity\n101 /Applications/Antigravity.app/Contents/Resources/bin/language_server --cloud_code_endpoint ${route}/`, route, "darwin"), "cam");
+  // Real macOS Antigravity keeps --cloud_code_endpoint pointing to daily-cloudcode-pa even when CLOUD_CODE_URL overrides it in env (ps eww).
+  assert.equal(classifyAntigravityProcesses(`81316 /Applications/Antigravity.app/Contents/MacOS/Antigravity HOME=/Users/u\n81824 /Applications/Antigravity.app/Contents/Resources/bin/language_server --cloud_code_endpoint https://daily-cloudcode-pa.googleapis.com CLOUD_CODE_URL=${route}`, route, "darwin"), "cam");
+  assert.equal(classifyAntigravityProcesses(`81316 /Applications/Antigravity.app/Contents/MacOS/Antigravity CLOUD_CODE_URL=${route}`, route, "darwin"), "cam");
+  assert.equal(classifyAntigravityProcesses(`81316 /Applications/Antigravity.app/Contents/MacOS/Antigravity CLOUD_CODE_URL=${otherRoute}`, route, "darwin"), "direct");
   assert.equal(classifyAntigravityProcesses("100 /Applications/Antigravity.app/Contents/MacOS/Antigravity\n101 /Applications/Antigravity.app/Contents/Resources/bin/language_server --cloud_code_endpoint https://daily-cloudcode-pa.googleapis.com", route, "darwin"), "direct");
   assert.equal(classifyAntigravityProcesses("200 \"C:\\Users\\u\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe\"", route, "win32"), "direct");
   assert.equal(classifyAntigravityProcesses(`201 language_server_windows_x64.exe --cloud_code_endpoint="${route}"`, route, "win32"), "cam");
+
+  assert.equal(parseAppleScriptDialogResult("button returned:退出并用 CAM 重启\n", "退出并用 CAM 重启"), true);
+  assert.equal(parseAppleScriptDialogResult("button returned:取消\n", "退出并用 CAM 重启"), false);
+  assert.equal(parseAppleScriptDialogResult("", "退出并用 CAM 重启"), false);
 });
 
 for (const os of ["darwin", "linux"] as const) {

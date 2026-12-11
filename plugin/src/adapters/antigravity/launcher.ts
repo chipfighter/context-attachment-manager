@@ -34,6 +34,26 @@ export function launcherRecordFile(dataDir: string): string {
   return join(platformDirOf(dataDir, "antigravity"), "launcher.json");
 }
 
+function runningRecordFile(dataDir: string): string {
+  return join(platformDirOf(dataDir, "antigravity"), "running.json");
+}
+
+type RunningRecord = { pid: number; routeUrl: string };
+
+function readRunningRecord(dataDir: string): RunningRecord | null {
+  try {
+    const parsed = JSON.parse(readFileSync(runningRecordFile(dataDir), "utf8"));
+    if (parsed && typeof parsed.pid === "number" && Number.isSafeInteger(parsed.pid) && parsed.pid > 0 && typeof parsed.routeUrl === "string") {
+      return parsed as RunningRecord;
+    }
+  } catch { /* missing or invalid */ }
+  return null;
+}
+
+function isPidAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
 export function readAntigravityLauncher(dataDir: string): AntigravityLauncherRecord | null {
   try {
     const parsed = JSON.parse(readFileSync(launcherRecordFile(dataDir), "utf8"));
@@ -268,7 +288,17 @@ export function removeAntigravityLauncher(dataDir: string): { removed: string[] 
   }
   const metaFile = launcherRecordFile(dataDir);
   if (existsSync(metaFile)) rmSync(metaFile, { force: true });
+  const runFile = runningRecordFile(dataDir);
+  if (existsSync(runFile)) rmSync(runFile, { force: true });
   return { removed };
+}
+
+function isAntigravityLine(line: string, platform: NodeJS.Platform): { isLangServer: boolean; isMainApp: boolean } {
+  const isLangServer = /(?:^|[/\\ ])language_server(?:_[^\s]+)?(?:\s|$)/i.test(line);
+  const isMainApp = (platform === "darwin" && /\/Antigravity\.app\/Contents\/MacOS\//.test(line))
+    || (platform === "win32" && /(?:^|[\\/])Antigravity\.exe(?:\s|"|$)/i.test(line))
+    || /--override_ide_name(?:=|\s+)antigravity(?:\s|$)/i.test(line);
+  return { isLangServer, isMainApp };
 }
 
 export function classifyAntigravityProcesses(processOutput: string, expectedRouteUrl: string, platform: NodeJS.Platform = process.platform): AntigravityRunState {
@@ -277,7 +307,17 @@ export function classifyAntigravityProcesses(processOutput: string, expectedRout
   for (const rawLine of processOutput.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
-    const isLangServer = /(?:^|[/\\ ])language_server(?:_[^\s]+)?(?:\s|$)/i.test(line);
+    const { isLangServer, isMainApp } = isAntigravityLine(line, platform);
+    if (!isLangServer && !isMainApp) continue;
+
+    const envMatch = /(?:^|\s)CLOUD_CODE_URL=(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(line);
+    if (envMatch) {
+      const actual = trimTrailingSlash(envMatch[1] ?? envMatch[2] ?? envMatch[3] ?? "");
+      if (actual === expected) return "cam";
+      sawDirect = true;
+      continue;
+    }
+
     const endpointMatch = /--cloud_code_endpoint(?:=|\s+)(?:"([^"]+)"|'([^']+)'|(\S+))/i.exec(line);
     if (isLangServer && endpointMatch) {
       const actual = trimTrailingSlash(endpointMatch[1] ?? endpointMatch[2] ?? endpointMatch[3] ?? "");
@@ -285,13 +325,7 @@ export function classifyAntigravityProcesses(processOutput: string, expectedRout
       sawDirect = true;
       continue;
     }
-    if (platform === "darwin" && /\/Antigravity\.app\/Contents\/MacOS\//.test(line)) {
-      sawDirect = true;
-    } else if (platform === "win32" && /(?:^|[\\/])Antigravity\.exe(?:\s|"|$)/i.test(line)) {
-      sawDirect = true;
-    } else if (/--override_ide_name(?:=|\s+)antigravity(?:\s|$)/i.test(line)) {
-      sawDirect = true;
-    }
+    sawDirect = true;
   }
   return sawDirect ? "direct" : "none";
 }
@@ -303,12 +337,48 @@ function listProcessesOutput(): string {
       "Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }",
     ], { encoding: "utf8", windowsHide: true, timeout: 5000 });
   }
-  return execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8", timeout: 5000 });
+  const plain = execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8", timeout: 5000 });
+  const pids: string[] = [];
+  const enriched: string[] = [];
+  for (const rawLine of plain.split(/\r?\n/)) {
+    const match = /^\s*(\d+)\s+(.+)$/.exec(rawLine);
+    if (!match) continue;
+    const [, pid, cmd] = match;
+    const { isLangServer, isMainApp } = isAntigravityLine(cmd, process.platform);
+    if (!isLangServer && !isMainApp) continue;
+    pids.push(pid);
+    if (process.platform === "linux") {
+      let extra = "";
+      try {
+        const envVars = readFileSync(`/proc/${pid}/environ`, "utf8").split("\0");
+        const found = envVars.find((entry) => entry.startsWith("CLOUD_CODE_URL="));
+        if (found) extra = ` ${found}`;
+      } catch { /* unreadable */ }
+      enriched.push(`${pid} ${cmd}${extra}`);
+    }
+  }
+  if (process.platform === "darwin" && pids.length > 0) {
+    try {
+      return execFileSync("ps", ["eww", "-o", "pid=,command=", "-p", pids.join(",")], {
+        encoding: "utf8",
+        timeout: 5000,
+        maxBuffer: 4 * 1024 * 1024,
+      });
+    } catch { /* fall back to plain ps output */ }
+  }
+  return process.platform === "linux" && enriched.length > 0 ? enriched.join("\n") : plain;
 }
 
-export function detectAntigravityState(expectedRouteUrl: string): AntigravityRunState {
+export function detectAntigravityState(expectedRouteUrl: string, dataDir?: string): AntigravityRunState {
   try {
-    return classifyAntigravityProcesses(listProcessesOutput(), expectedRouteUrl, process.platform);
+    const state = classifyAntigravityProcesses(listProcessesOutput(), expectedRouteUrl, process.platform);
+    if (state === "direct" && dataDir) {
+      const tracked = readRunningRecord(dataDir);
+      if (tracked && trimTrailingSlash(tracked.routeUrl) === trimTrailingSlash(expectedRouteUrl) && isPidAlive(tracked.pid)) {
+        return "cam";
+      }
+    }
+    return state;
   } catch {
     return "none";
   }
@@ -329,6 +399,10 @@ export function focusAntigravity(): void {
 
 const encodePs = (script: string) => Buffer.from(script, "utf16le").toString("base64");
 
+export function parseAppleScriptDialogResult(stdout: string, confirmButton: string): boolean {
+  return stdout.trim() === `button returned:${confirmButton}`;
+}
+
 export function confirmAntigravityRelaunch(lang: Lang, gui: boolean): boolean {
   const title = say(lang, "cli.antigravity.relaunchTitle");
   const body = say(lang, "cli.antigravity.relaunchBody");
@@ -337,13 +411,13 @@ export function confirmAntigravityRelaunch(lang: Lang, gui: boolean): boolean {
   if (!gui && !process.stdin.isTTY && process.platform !== "darwin" && process.platform !== "win32") return false;
   if (process.platform === "darwin") {
     try {
-      execFileSync("osascript", [
+      const out = execFileSync("osascript", [
         "-e", "on run argv",
-        "-e", "display dialog (item 2 of argv) with title (item 1 of argv) buttons {item 4 of argv, item 3 of argv} default button (item 3 of argv) with icon caution",
+        "-e", "display dialog (item 2 of argv) with title (item 1 of argv) buttons {item 4 of argv, item 3 of argv} default button (item 3 of argv) cancel button (item 4 of argv) with icon caution",
         "-e", "end run",
         "--", title, body, confirm, cancel,
       ], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-      return true;
+      return parseAppleScriptDialogResult(out, confirm);
     } catch {
       return false;
     }
@@ -395,7 +469,7 @@ export function showLauncherError(lang: Lang, detail: string, gui: boolean): voi
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function quitAntigravityGracefully(expectedRouteUrl: string, timeoutMs = 10_000): Promise<boolean> {
+export async function quitAntigravityGracefully(expectedRouteUrl: string, timeoutMs = 10_000, dataDir?: string): Promise<boolean> {
   try {
     if (process.platform === "darwin") {
       execFileSync("osascript", ["-e", 'tell application "Antigravity" to quit'], { stdio: "ignore", timeout: 5000 });
@@ -408,10 +482,10 @@ export async function quitAntigravityGracefully(expectedRouteUrl: string, timeou
   } catch { /* continue polling */ }
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (detectAntigravityState(expectedRouteUrl) === "none") return true;
+    if (detectAntigravityState(expectedRouteUrl, dataDir) === "none") return true;
     await delay(250);
   }
-  return detectAntigravityState(expectedRouteUrl) === "none";
+  return detectAntigravityState(expectedRouteUrl, dataDir) === "none";
 }
 
 export function spawnAntigravityWithCam(record: AntigravityLauncherRecord): void {
@@ -425,5 +499,12 @@ export function spawnAntigravityWithCam(record: AntigravityLauncherRecord): void
       ...(record.geminiHome ? { GEMINI_HOME: record.geminiHome } : {}),
     },
   });
+  if (typeof child.pid === "number" && child.pid > 0 && record.dataDir) {
+    try {
+      const file = runningRecordFile(record.dataDir);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, `${JSON.stringify({ pid: child.pid, routeUrl: record.routeUrl })}\n`);
+    } catch { /* best effort */ }
+  }
   child.unref();
 }

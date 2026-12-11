@@ -388,7 +388,7 @@ async function main(): Promise<void> {
           appPath: process.platform === "win32" ? windowsExecutable() : process.platform === "darwin" ? macExecutable() : "antigravity",
           ...(process.env.GEMINI_HOME?.trim() ? { geminiHome: process.env.GEMINI_HOME.trim() } : {}),
         };
-    const state = detectAntigravityState(record.routeUrl);
+    const state = detectAntigravityState(record.routeUrl, record.dataDir);
     if (state === "cam") {
       focusAntigravity();
       console.log(t("cli.antigravity.alreadyCam"));
@@ -399,7 +399,7 @@ async function main(): Promise<void> {
         console.log(t("cli.antigravity.relaunchCancelled"));
         return;
       }
-      const quitOk = await quitAntigravityGracefully(record.routeUrl);
+      const quitOk = await quitAntigravityGracefully(record.routeUrl, 10_000, record.dataDir);
       if (!quitOk) {
         const detail = t("cli.antigravity.quitTimeout");
         if (gui) showLauncherError(lang, detail, true);
