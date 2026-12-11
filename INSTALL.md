@@ -125,10 +125,11 @@ CAM supports **Google Antigravity App** on Windows, macOS and Linux. Sign in wit
 node ./plugin/src/cam.ts connect antigravity --apply
 ```
 
-3. **Quit Antigravity completely** (on macOS, press ⌘Q). Run the printed engine command in one terminal and leave it open. In a second terminal, use the printed app command. On Linux, if `antigravity` is missing from your PATH or opens the IDE, replace it with the full path to the desktop app executable. Sign in with Google as usual. Approve `cam_view_image` if prompted.
-4. Start a new chat, work with a few images, then ask the agent to retrieve an earlier image by ID. The agent can use `cam_view_image` to fetch it. CAM leaves images in place when the tool is unavailable.
+3. On **macOS** and **Windows**, `connect antigravity --apply` creates a native **Antigravity (CAM)** launcher automatically (`/Applications/Antigravity (CAM).app` on macOS, or `Antigravity (CAM).lnk` on your Windows Desktop; use `--launcher-dir <path>` to place it elsewhere or `--no-launcher` to skip). Double-click **Antigravity (CAM)** — or run `node ./plugin/src/cam.ts launch antigravity` (with the same `CAM_DATA_DIR` / `--port` if running alongside another installation) — to start CAM in the background and open Antigravity with `CLOUD_CODE_URL` set. If Antigravity is already open without CAM, the launcher prompts to quit it gracefully and relaunch with CAM.
+4. On **Linux** (or if you prefer two separate terminals), quit Antigravity completely, run the printed engine command in one terminal and leave it open, then run the printed app command in a second terminal. Sign in with Google as usual. Approve `cam_view_image` if prompted.
+5. Start a new chat, work with a few images, then ask the agent to retrieve an earlier image by ID. The agent can use `cam_view_image` to fetch it. CAM leaves images in place when the tool is unavailable.
 
-Use the printed app command each time you want CAM active. Opening Antigravity normally uses its usual endpoint. The printed **disconnect** commands are only for removing the integration.
+Opening the original Antigravity app directly continues to use its usual Google endpoint. Running `disconnect antigravity` removes the native **Antigravity (CAM)** launcher and restores your MCP configuration.
 
 **Running CAM alongside another installation**
 
