@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>让 AI 智能体里图多的长对话，不再越聊越慢。</b><br>支持 Codex、Claude Code、WorkBuddy、Gemini CLI、DeepSeek Harness、Hermes Agent 等平台。之前的图换成带编号的一行占位；模型要看哪张，按编号取回原图，对话压缩之后也一样。</p>
+<p align="center"><b>让 AI 智能体里图多的长对话，不再越聊越慢。</b><br>支持 Codex、Claude Code、Google Antigravity App、WorkBuddy、Gemini CLI、DeepSeek Harness、Hermes Agent 等平台。之前的图换成带编号的一行占位；模型要看哪张，按编号取回原图，对话压缩之后也一样。</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="版本"></a>
@@ -41,7 +41,9 @@
 帮我安装 Context Attachment Manager 插件，按这里的说明来：https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
 ```
 
-装好后重启 Agent（Claude 桌面版是新建一个 Code 会话）。想自己动手，见[安装、更新和卸载说明](INSTALL.md)（英文）。之后在 Codex 和 Claude Code 里它会自己更新：新版本在后台装好，下次启动时生效。
+装好后重启 Agent。Claude 桌面版需要新建一个 Code 会话。使用 **[Google Antigravity App](INSTALL.md#google-antigravity-app)** 时，先完全退出应用，再用 CAM 给出的命令启动，照常用 Google 账号登录。
+
+手动操作请看[安装、更新和卸载说明](INSTALL.md)（英文）。Codex 和 Claude Code 会在后台自动更新插件，下次启动时生效。
 
 **2. 照常干活。** 插件默认开着。之前各轮的图换成一行占位，新图和你固定的参考图照常发送。占位大概长这样：
 
@@ -105,13 +107,14 @@ Agent 自带的压缩、API 侧清理旧工具结果（例如 Anthropic 的 cont
 
 ## 支持的平台
 
-Codex 和 Claude Code 已实测，Codex 和 Claude 桌面版还带面板。WorkBuddy、Gemini CLI、DeepSeek Harness 和 Hermes Agent 的自动选图接入也已实测跑通。下面其余平台是照各平台的代码和文档写的，尚未实测；如果你在用其中某个，欢迎[告诉我们用起来怎么样](https://github.com/chipfighter/context-attachment-manager/issues)，能用和不能用都有帮助。
+Codex 和 Claude Code 已实测，Codex 和 Claude 桌面版还带面板。WorkBuddy、Gemini CLI、DeepSeek Harness 和 Hermes Agent 的自动选图接入也已实测跑通。[Google Antigravity App](INSTALL.md#google-antigravity-app) 支持用 Google 账号登录后自动选图，无需 API Key。下面其余平台是照各平台的代码和文档写的，尚未实测；如果你在用其中某个，欢迎[告诉我们用起来怎么样](https://github.com/chipfighter/context-attachment-manager/issues)，能用和不能用都有帮助。
 
 | 平台 | 简介 | 接入情况 |
 |---|---|---|
 | [Codex](https://github.com/openai/codex) | OpenAI 的编程智能体，桌面版和命令行 | 自动选图＋面板，已实测 |
 | [Claude Code](https://github.com/anthropics/claude-code) | Anthropic 的编程智能体，桌面版和命令行 | 自动选图＋面板（桌面版），已实测 |
 | [WorkBuddy](https://www.workbuddy.cn) | 腾讯的桌面 AI 工作助手，内置 CodeBuddy | 自动选图，已实测 |
+| [Google Antigravity App](https://antigravity.google/) | Google 桌面智能体，直接用 Google 账号登录 | [自动选图，已在 Windows 实测](INSTALL.md#google-antigravity-app) |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Google 开源的终端智能体 | 自动选图，已实测 |
 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | DeepSeek 的智能体框架，一切皆插件 | 自动选图（dsh 插件），已实测 |
 | [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Nous Research 开源的终端、桌面与网关智能体 | 自动选图（Hermes 插件），已实测 |
@@ -157,10 +160,10 @@ Claude Code 里能。Claude Code 读进来的 PDF，默认每发一条消息都�
 
 ### 支持哪些 AI 智能体？多个会话能共用一个本地引擎吗？收费吗？
 
-Codex、Claude Code、WorkBuddy、Gemini CLI、DeepSeek Harness 和 Hermes Agent 已实测（OpenCode、pi、Qwen Code、Cline、Kilo Code、goose、Cherry Studio 也提供接入，尚未实测）。走本地代理的平台共用一个本地引擎和 MCP 服务（`cam_view_image`），并按会话隔离图片编号，多个会话同时跑也不会串图；DeepSeek Harness 和 Hermes Agent 则直接作为原生进程内插件运行。项目开源，使用 MIT 许可证，不收费。
+Codex、Claude Code、WorkBuddy、Gemini CLI、DeepSeek Harness 和 Hermes Agent 已实测（OpenCode、pi、Qwen Code、Cline、Kilo Code、goose、Cherry Studio 也提供接入，尚未实测）。[Google Antigravity App](INSTALL.md#google-antigravity-app) 支持用 Google 账号登录后自动选图，无需 API Key。走本地代理的平台共用一个本地引擎和 MCP 服务（`cam_view_image`），并按会话隔离图片编号，多个会话同时跑也不会串图；DeepSeek Harness 和 Hermes Agent 则直接作为原生进程内插件运行。项目开源，使用 MIT 许可证，不收费。
 
 ### 怎么安装？要用终端吗？
 
-不用。把[三步用起来](#三步用起来)里的那句话发给你的 Agent，它会认出自己所在的平台、自己完成安装，你只需要在装好后重启 Agent（Claude 桌面版是新建一个 Code 会话）。在 Codex 里也可以到插件页点几下装上。想自己动手的话，Codex 是一条命令，Claude 桌面版是两条 `claude` 命令，见 [INSTALL.md](INSTALL.md)（英文）。
+大多数 Agent 只要收到[上面的安装请求](#三步用起来)就能自己安装。Codex 也可以从插件页安装。使用 [Google Antigravity App](INSTALL.md#google-antigravity-app) 时，在 Windows 的 PowerShell 或 macOS 的终端中按提示启动 CAM 和应用。
 
 <p align="center"><sub><a href="CHANGELOG.md">更新记录</a> · <a href="CONTRIBUTING.md">参与开发</a> · <a href="LICENSE">MIT 许可证</a></sub></p>

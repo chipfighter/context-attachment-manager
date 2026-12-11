@@ -2,6 +2,37 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.15.0] - 2026-12-11
+
+Context Attachment Manager now supports **Google Antigravity App** with your existing Google account. No API key is required.
+
+### New
+
+- **Automatic image selection in Antigravity.** Images from earlier turns become short references. When the agent needs to see one again, it can fetch the original by ID. Thanks to [@lin-coco](https://github.com/lin-coco) for describing the 28-image session in [#28](https://github.com/chipfighter/context-attachment-manager/issues/28).
+- **Setup and removal from the command line.** CAM prints launch instructions for Windows and macOS. You can restore your previous MCP settings with `cam disconnect antigravity`.
+
+### Fixed
+
+- CAM now recognizes images embedded in Gemini tool results, including the format Antigravity uses with Google sign-in. Previously those images could be sent again on every turn. CAM preserves video, file references and images that a tool's structured output explicitly links to.
+- The engine now checks that a saved route still points to the agent and service it was created for before forwarding a request.
+
+### After updating
+
+Follow the [Antigravity setup guide](https://github.com/chipfighter/context-attachment-manager/blob/v0.15.0/INSTALL.md#google-antigravity-app). Quit the app completely, start CAM and use the printed launch command whenever you want CAM active. Other agents need no new setup.
+
+### How we tested
+
+In the Windows app, we loaded 28 different images. The next request contained no image data. The agent fetched images 1, 14 and 28, and all three matched the originals byte for byte. The following turn again contained no image data.
+
+<details>
+<summary>Technical details</summary>
+
+The test used Antigravity 2.39 with real Google sign-in and model discovery, 28 synthetic 1920×1080 PNGs from an MCP tool, and simulated replies at the local proxy's upstream boundary. The second request shrank from 451,818 to 92,668 bytes. We did not measure cloud model latency or quota use. The macOS desktop app still needs a hands-on test.
+
+The launch command sets `CLOUD_CODE_URL` for the app session. The Antigravity route accepts only the Google Code Assist HTTPS origins. If the request lacks a compatible `cam_view_image` tool, CAM leaves the images in place.
+
+</details>
+
 ## [0.14.0] - 2026-12-03
 
 Four more agents—WorkBuddy, Gemini CLI, DeepSeek Harness and Hermes Agent—are now live-tested, Hermes Agent gets a native in-process plugin, and the shared local engine isolates concurrent multi-agent sessions while using less memory.

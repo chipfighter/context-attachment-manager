@@ -3,7 +3,7 @@
 // each platform's entry reads from its settings.
 // Input: temporary folders and environments. Output: test results.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -18,7 +18,8 @@ import { goose } from "../../plugin/src/adapters/goose/platform.ts";
 import { kiloCode } from "../../plugin/src/adapters/kilo-code/platform.ts";
 import { qwenCode } from "../../plugin/src/adapters/qwen-code/platform.ts";
 import { applyEdits, undoEdits } from "../../plugin/src/core/config-edit.ts";
-import { detectPlatform } from "../../plugin/src/platforms.ts";
+import { readRoute, registerRoute } from "../../plugin/src/core/routes.ts";
+import { corePlatformOf, detectPlatform } from "../../plugin/src/platforms.ts";
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), "cam-connect-")));
 const json = (file: string) => JSON.parse(readFileSync(file, "utf8"));
@@ -36,6 +37,94 @@ test("cam connect gives the installed MCP the provider route's engine port and a
   const mcp = json(join(home, ".workbuddy", ".mcp.json")).mcpServers["context-attachment-manager"];
   assert.deepEqual(mcp.env, { CAM_HOST: "workbuddy", CAM_ENGINE_PORT: "18200", CAM_DATA_DIR: join(home, "cam-data") });
   assert.equal(mcp.alwaysLoad, true, "WorkBuddy must load cam_view_image eagerly instead of deferring behind ToolSearch");
+});
+
+test("Antigravity connects with eager MCP and a process-only desktop launch, then restores its settings", (t) => {
+  const dir = temp();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cam = resolve(import.meta.dirname, "../../plugin/src/cam.ts");
+  const gemini = join(dir, "gemini config");
+  const settings = join(gemini, "config", "mcp_config.json");
+  const previous = { mcpServers: { other: { command: "other-server" }, "context-attachment-manager": { command: "old-cam" } } };
+  mkdirSync(join(gemini, "config"), { recursive: true });
+  writeFileSync(settings, JSON.stringify(previous));
+  const env = { ...process.env, GEMINI_HOME: gemini, CLOUD_CODE_URL: "", CAM_DATA_DIR: join(dir, "cam-data") };
+  const connect = spawnSync(process.execPath, [cam, "connect", "antigravity", "--apply", "--port", "18200"], { cwd: dir, env, encoding: "utf8" });
+  assert.equal(connect.status, 0, connect.stderr);
+  const installed = json(settings).mcpServers;
+  assert.deepEqual(installed.other, previous.mcpServers.other);
+  assert.deepEqual(installed["context-attachment-manager"].tools, { cam_view_image: { eager: true } });
+  assert.deepEqual(installed["context-attachment-manager"].env, { CAM_HOST: "antigravity", CAM_ENGINE_PORT: "18200", CAM_DATA_DIR: join(dir, "cam-data") });
+  assert.match(connect.stdout, /https:\/\/daily-cloudcode-pa\.googleapis\.com/);
+  assert.match(connect.stdout, /proxy\.ts[^\r\n]*--port 18200 --stay/);
+  if (process.platform === "win32") {
+    assert.ok(connect.stdout.includes(`$env:GEMINI_HOME = '${gemini}'`));
+    assert.match(connect.stdout, /\$env:CLOUD_CODE_URL\s*=\s*'http:\/\/127\.0\.0\.1:18201\/__cam\/routes\/[a-f0-9]{32}'/);
+    assert.match(connect.stdout, /Antigravity\.exe/);
+    const undo = connect.stdout.split("Antigravity.exe").at(-1)!;
+    assert.ok(undo.includes(`$env:CAM_DATA_DIR = '${join(dir, "cam-data")}'`), "disconnect in a new shell needs the same data folder");
+  } else {
+    const app = connect.stdout.split("\n").find(line => line.includes("CLOUD_CODE_URL="))!;
+    assert.ok(app.includes(`GEMINI_HOME='${gemini}'`));
+    assert.match(app, /CLOUD_CODE_URL='http:\/\/127\.0\.0\.1:18201\/__cam\/routes\/[a-f0-9]{32}'/);
+    assert.match(app, process.platform === "darwin" ? /Antigravity\.app\/Contents\/MacOS\// : /antigravity$/);
+    const undo = connect.stdout.split("\n").find(line => line.includes("disconnect antigravity"))!;
+    assert.ok(undo.includes(`CAM_DATA_DIR='${join(dir, "cam-data")}'`));
+  }
+  assert.match(connect.stdout, /cam\.ts' disconnect antigravity/);
+  assert.deepEqual(readdirSync(join(gemini, "config")), ["mcp_config.json"]);
+
+  execFileSync(process.execPath, [cam, "disconnect", "antigravity"], { cwd: dir, env });
+  assert.deepEqual(json(settings), previous);
+});
+
+for (const os of ["darwin", "linux"] as const) {
+  test(`Antigravity on ${os} prints process-scoped shell commands with quoted paths`, (t) => {
+    t.mock.property(process, "platform", os);
+    const plan = corePlatformOf("antigravity")!.setup!({ home: tmpdir(), env: { GEMINI_HOME: "my team's config" }, provider: null });
+    const steps = plan.launch!({ ...info, mcp: { ...info.mcp, command: "/my team's/bin/node", env: { CAM_DATA_DIR: "/my team's/data" } } });
+    assert.doesNotMatch(steps.join("\n"), /PowerShell|\$env:|Antigravity\.exe|\bexport\b/);
+    const app = steps.find(line => line.includes("CLOUD_CODE_URL="))!;
+    assert.ok(app.includes(`CLOUD_CODE_URL='${info.url}'`));
+    assert.ok(app.includes("my team'\\''s config'"));
+    assert.match(app, os === "darwin" ? /\/Applications\/Antigravity\.app\/Contents\/MacOS\/(Antigravity|Electron)'$/ : / antigravity$/);
+    const commands = steps.filter(line => line.includes("--port 17891 --stay") || line.includes("disconnect antigravity"));
+    assert.equal(commands.length, 2);
+    for (const command of commands) assert.ok(command.startsWith("CAM_DATA_DIR='/my team'\\''s/data' '/my team'\\''s/bin/node' "));
+  });
+}
+
+test("Antigravity forwards signed-in traffic only to the stock Google HTTPS origins", (t) => {
+  const dir = temp();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const platform = "antigravity";
+  const stock = "https://cloudcode-pa.googleapis.com";
+  const defaultSetup = corePlatformOf(platform)!.setup!({ home: dir, env: {}, provider: null });
+  assert.deepEqual(defaultSetup.edits(info).map((edit) => edit.file), [join(dir, ".gemini", "config", "mcp_config.json")]);
+
+  const route = registerRoute({ platform, baseUrl: stock }, dir);
+  assert.deepEqual(readRoute(route.id, dir), { ...route, baseUrl: `${stock}/` });
+  for (const baseUrl of [
+    "https://cloudcode-pa.googleapis.com.attacker.example/",
+    "http://cloudcode-pa.googleapis.com/",
+    `${stock}:8443/`,
+    `${stock}/v1internal`,
+    `${stock}/?proxy=another`,
+  ]) {
+    assert.throws(() => registerRoute({ platform, baseUrl }, dir), /stock Google Code Assist HTTPS origin/);
+  }
+  writeFileSync(join(dir, "routes", `${route.id}.json`), JSON.stringify({ ...route, baseUrl: "https://relay.example/" }));
+  assert.equal(readRoute(route.id, dir), null, "an existing invalid route is refused before a request is forwarded");
+  writeFileSync(join(dir, "routes", `${route.id}.json`), JSON.stringify({ ...route, platform: "gemini-cli", baseUrl: "https://relay.example/" }));
+  assert.equal(readRoute(route.id, dir), null, "changing the platform as well cannot redirect a Google sign-in route");
+  assert.equal(registerRoute({ platform: "gemini-cli", baseUrl: "https://relay.example/" }, dir).baseUrl, "https://relay.example/");
+
+  const cam = resolve(import.meta.dirname, "../../plugin/src/cam.ts");
+  const gemini = join(dir, "gemini config");
+  const env = { ...process.env, GEMINI_HOME: gemini, CLOUD_CODE_URL: "", CAM_DATA_DIR: join(dir, "cam-data") };
+  const rejected = spawnSync(process.execPath, [cam, "connect", platform, "--apply", "--base-url", "https://relay.example/"], { cwd: dir, env, encoding: "utf8" });
+  assert.equal(rejected.status, 1, rejected.stdout);
+  assert.equal(existsSync(gemini), false, "a rejected upstream must not change the App's MCP config");
 });
 
 test("pi uses the installed engine settings and binds MCP and provider headers to the same session after a switch", (t) => {
