@@ -4,10 +4,24 @@
 // Input: temporary folders and environments. Output: test results.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
+import {
+  classifyAntigravityProcesses,
+  defaultLauncherDir,
+  installAntigravityLauncher,
+  LAUNCHER_BUNDLE_ID,
+  launcherPathIn,
+  macInfoPlist,
+  macLauncherScript,
+  parseAppleScriptDialogResult,
+  readAntigravityLauncher,
+  removeAntigravityLauncher,
+  windowsShortcutPsScript,
+  windowsVbsContent,
+} from "../../plugin/src/adapters/antigravity/launcher.ts";
 import { geminiCli } from "../../plugin/src/adapters/gemini-cli/platform.ts";
 import { opencode } from "../../plugin/src/adapters/opencode/platform.ts";
 import { pi } from "../../plugin/src/adapters/pi/platform.ts";
@@ -43,24 +57,39 @@ test("Antigravity connects with eager MCP and a process-only desktop launch, the
   const dir = temp();
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const cam = resolve(import.meta.dirname, "../../plugin/src/cam.ts");
-  const gemini = join(dir, "gemini config");
+  const gemini = join(dir, "Gemini 配置");
   const settings = join(gemini, "config", "mcp_config.json");
   const previous = { mcpServers: { other: { command: "other-server" }, "context-attachment-manager": { command: "old-cam" } } };
   mkdirSync(join(gemini, "config"), { recursive: true });
   writeFileSync(settings, JSON.stringify(previous));
   const env = { ...process.env, GEMINI_HOME: gemini, CLOUD_CODE_URL: "", CAM_DATA_DIR: join(dir, "cam-data") };
-  const connect = spawnSync(process.execPath, [cam, "connect", "antigravity", "--apply", "--port", "18200"], { cwd: dir, env, encoding: "utf8" });
+  const launchers = join(dir, "launchers");
+  const connect = spawnSync(process.execPath, [cam, "connect", "antigravity", "--apply", "--port", "18200", "--launcher-dir", launchers], { cwd: dir, env, encoding: "utf8" });
   assert.equal(connect.status, 0, connect.stderr);
   const installed = json(settings).mcpServers;
   assert.deepEqual(installed.other, previous.mcpServers.other);
   assert.deepEqual(installed["context-attachment-manager"].tools, { cam_view_image: { eager: true } });
   assert.deepEqual(installed["context-attachment-manager"].env, { CAM_HOST: "antigravity", CAM_ENGINE_PORT: "18200", CAM_DATA_DIR: join(dir, "cam-data") });
+  assert.match(connect.stdout, /launch antigravity --port 18200/);
   assert.match(connect.stdout, /https:\/\/daily-cloudcode-pa\.googleapis\.com/);
   assert.match(connect.stdout, /proxy\.ts[^\r\n]*--port 18200 --stay/);
+  if (process.platform === "darwin") {
+    const appBundle = join(launchers, "Antigravity (CAM).app");
+    assert.ok(existsSync(join(appBundle, "Contents", "Info.plist")));
+    assert.ok(readFileSync(join(appBundle, "Contents", "Info.plist"), "utf8").includes(LAUNCHER_BUNDLE_ID));
+    const script = join(appBundle, "Contents", "MacOS", "antigravity-cam");
+    assert.ok(existsSync(script));
+    assert.ok((statSync(script).mode & 0o111) !== 0, "launcher executable bit is set");
+  }
   if (process.platform === "win32") {
     assert.ok(connect.stdout.includes(`$env:GEMINI_HOME = '${gemini}'`));
     assert.match(connect.stdout, /\$env:CLOUD_CODE_URL\s*=\s*'http:\/\/127\.0\.0\.1:18201\/__cam\/routes\/[a-f0-9]{32}'/);
     assert.match(connect.stdout, /Antigravity\.exe/);
+    const saved = readAntigravityLauncher(env.CAM_DATA_DIR)!;
+    assert.ok(existsSync(saved.path));
+    const helper = readFileSync(saved.helperPath!);
+    assert.equal(helper.readUInt16LE(), 0xfeff);
+    assert.ok(helper.toString("utf16le").includes(gemini));
     const undo = connect.stdout.split("Antigravity.exe").at(-1)!;
     assert.ok(undo.includes(`$env:CAM_DATA_DIR = '${join(dir, "cam-data")}'`), "disconnect in a new shell needs the same data folder");
   } else {
@@ -76,6 +105,106 @@ test("Antigravity connects with eager MCP and a process-only desktop launch, the
 
   execFileSync(process.execPath, [cam, "disconnect", "antigravity"], { cwd: dir, env });
   assert.deepEqual(json(settings), previous);
+  assert.equal(existsSync(join(launchers, "Antigravity (CAM).app")), false);
+  assert.equal(readAntigravityLauncher(join(dir, "cam-data")), null);
+  if (process.platform === "win32") {
+    const windowsEnv = { ...env, CAM_LAUNCHER_DIR: "", GEMINI_HOME: join(dir, "配置") };
+    execFileSync(process.execPath, [cam, "connect", "antigravity", "--apply", "--port", "18200"], { env: windowsEnv });
+    const cliOnly = readAntigravityLauncher(env.CAM_DATA_DIR)!;
+    assert.equal(cliOnly.path, "");
+    assert.equal(cliOnly.port, 18200);
+    assert.equal(cliOnly.geminiHome, windowsEnv.GEMINI_HOME);
+    assert.equal(existsSync(join(launchers, "Antigravity (CAM).lnk")), false);
+    execFileSync(process.execPath, [cam, "disconnect", "antigravity"], { env: windowsEnv });
+    const inactive = spawnSync(process.execPath, [cam, "launch", "antigravity"], { env: windowsEnv });
+    assert.equal(inactive.status, 1);
+  }
+});
+
+test("Antigravity launcher generates safe macOS .app and Windows .lnk/.vbs scripts and guards removal", (t) => {
+  const dir = temp();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.equal(defaultLauncherDir("darwin", {}), "/Applications");
+  assert.equal(defaultLauncherDir("win32", {}), null);
+  assert.equal(defaultLauncherDir("linux", {}), null);
+  assert.equal(launcherPathIn("/Apps", "darwin"), join("/Apps", "Antigravity (CAM).app"));
+  assert.equal(launcherPathIn("C:\\Desktop", "win32"), join("C:\\Desktop", "Antigravity (CAM).lnk"));
+
+  const record = {
+    path: join(dir, "Antigravity (CAM).app"),
+    port: 59546,
+    routeUrl: "http://127.0.0.1:59547/__cam/routes/" + "a".repeat(32),
+    dataDir: join(dir, "my team's data"),
+    node: "/opt/my node's/bin/node",
+    camScript: "/repo/my's cam/plugin/src/cam.ts",
+    appPath: "/Applications/Antigravity.app/Contents/MacOS/Antigravity",
+    geminiHome: join(dir, "gemini's home"),
+  };
+
+  const plist = macInfoPlist();
+  assert.ok(plist.includes(LAUNCHER_BUNDLE_ID));
+  assert.ok(plist.includes("<key>LSUIElement</key>"));
+  const macScript = macLauncherScript(record);
+  assert.ok(macScript.startsWith("#!/bin/sh\n"));
+  assert.ok(macScript.includes("CAM_DATA_DIR='"));
+  assert.ok(macScript.includes("my team'\\''s data"));
+  assert.ok(macScript.includes("'/opt/my node'\\''s/bin/node' '/repo/my'\\''s cam/plugin/src/cam.ts' launch antigravity --port 59546 --gui"));
+
+  const winRecord = {
+    ...record,
+    path: "C:\\Users\\my team\\Desktop\\Antigravity (CAM).lnk",
+    dataDir: "C:\\Users\\my \"team\"\\AppData\\Local\\CAM-Antigravity",
+    node: "C:\\Program Files\\nodejs\\node.exe",
+    camScript: "C:\\cam\\plugin\\src\\cam.ts",
+    appPath: "C:\\Users\\tester\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe",
+    geminiHome: undefined,
+  };
+  const vbs = windowsVbsContent(winRecord);
+  assert.match(vbs, /^[\x00-\x7F]+$/);
+  assert.ok(vbs.includes('env("CAM_DATA_DIR") = "C:\\Users\\my ""team""\\AppData\\Local\\CAM-Antigravity"'));
+  assert.ok(vbs.includes(", 0, False"));
+  const ps = windowsShortcutPsScript(winRecord.path, "C:\\data\\launch.vbs", winRecord.appPath, "C:\\Users\\tester\\AppData\\Local\\Programs\\antigravity");
+  assert.match(ps, /^[\x00-\x7F]+$/);
+  assert.ok(ps.includes("$sc.TargetPath = 'wscript.exe'"));
+  assert.ok(ps.includes("Antigravity.exe,0"));
+
+  const installed = installAntigravityLauncher({
+    dataDir: join(dir, "cam-data"),
+    port: 59546,
+    routeUrl: record.routeUrl,
+    node: process.execPath,
+    camScript: resolve(import.meta.dirname, "../../plugin/src/cam.ts"),
+    launcherDir: join(dir, "apps"),
+    platform: "darwin",
+    iconSource: null,
+  });
+  assert.ok(installed && existsSync(installed.path));
+  assert.equal(readAntigravityLauncher(join(dir, "cam-data"))?.port, 59546);
+
+  // Guard: refuse to remove an .app bundle whose Info.plist does not carry CAM's bundle identifier.
+  writeFileSync(join(installed.path, "Contents", "Info.plist"), "<plist><dict><key>CFBundleIdentifier</key><string>com.example.other</string></dict></plist>");
+  const refused = removeAntigravityLauncher(join(dir, "cam-data"));
+  assert.deepEqual(refused.removed, []);
+  assert.ok(existsSync(installed.path));
+});
+
+test("classifyAntigravityProcesses distinguishes none, cam, and direct desktop states", () => {
+  const route = "http://127.0.0.1:59547/__cam/routes/" + "b".repeat(32);
+  const otherRoute = "http://127.0.0.1:59547/__cam/routes/" + "c".repeat(32);
+  assert.equal(classifyAntigravityProcesses("123 node plugin-server.ts\n456 /Applications/Antigravity (CAM).app/Contents/MacOS/antigravity-cam", route, "darwin"), "none");
+  assert.equal(classifyAntigravityProcesses(`100 /Applications/Antigravity.app/Contents/MacOS/Antigravity\n101 /Applications/Antigravity.app/Contents/Resources/bin/language_server --cloud_code_endpoint ${route}/`, route, "darwin"), "cam");
+  // Real macOS Antigravity keeps --cloud_code_endpoint pointing to daily-cloudcode-pa even when CLOUD_CODE_URL overrides it in env (ps eww).
+  assert.equal(classifyAntigravityProcesses(`81316 /Applications/Antigravity.app/Contents/MacOS/Antigravity HOME=/Users/u\n81824 /Applications/Antigravity.app/Contents/Resources/bin/language_server --cloud_code_endpoint https://daily-cloudcode-pa.googleapis.com CLOUD_CODE_URL=${route}`, route, "darwin"), "cam");
+  assert.equal(classifyAntigravityProcesses(`81316 /Applications/Antigravity.app/Contents/MacOS/Antigravity CLOUD_CODE_URL=${route}`, route, "darwin"), "cam");
+  assert.equal(classifyAntigravityProcesses(`81316 /Applications/Antigravity.app/Contents/MacOS/Antigravity CLOUD_CODE_URL=${otherRoute}`, route, "darwin"), "direct");
+  assert.equal(classifyAntigravityProcesses("100 /Applications/Antigravity.app/Contents/MacOS/Antigravity\n101 /Applications/Antigravity.app/Contents/Resources/bin/language_server --cloud_code_endpoint https://daily-cloudcode-pa.googleapis.com", route, "darwin"), "direct");
+  assert.equal(classifyAntigravityProcesses("200 \"C:\\Users\\u\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe\"", route, "win32"), "direct");
+  assert.equal(classifyAntigravityProcesses(`201 language_server_windows_x64.exe --cloud_code_endpoint="${route}"`, route, "win32"), "cam");
+  assert.equal(classifyAntigravityProcesses(`"C:\\Program Files\\Antigravity\\language_server.exe" --cloud_code_endpoint "${route}"`, route, "win32"), "cam");
+
+  assert.equal(parseAppleScriptDialogResult("button returned:退出并用 CAM 重启\n", "退出并用 CAM 重启"), true);
+  assert.equal(parseAppleScriptDialogResult("button returned:取消\n", "退出并用 CAM 重启"), false);
+  assert.equal(parseAppleScriptDialogResult("", "退出并用 CAM 重启"), false);
 });
 
 for (const os of ["darwin", "linux"] as const) {

@@ -506,3 +506,101 @@ test("gemini: an Antigravity fetch of multiple nested images sends the copies in
   assert.ok(oldFetch.response.output.startsWith(fetched.response.output));
   assert.match(oldFetch.response.output, /now omitted/);
 });
+
+test("gemini: Antigravity offloaded '[Resource offloaded to file://...]' MCP image fetches are restored in the current turn only, and verified by ref", (t) => {
+  const data = root();
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  const path = "/v1internal:streamGenerateContent";
+  const turn1 = {
+    project: "p",
+    model: "gemini-4-hydrogen-low",
+    request: {
+      contents: [
+        { role: "user", parts: [{ text: "Load two fixture images" }] },
+        { role: "model", parts: [{ functionCall: { name: "read_file", args: { path: "a.png" } } }, { functionCall: { name: "read_file", args: { path: "b.png" } } }] },
+        { role: "model", parts: [{ functionResponse: { name: "read_file", response: { output: "a" }, parts: [inline(red)] } }, { functionResponse: { name: "read_file", response: { output: "b" }, parts: [inline(blue)] } }] },
+        { role: "model", parts: [{ text: "Loaded 2 images" }] },
+        { role: "user", parts: [{ text: "Recall both images using cam_view_image" }] },
+      ],
+      tools: [{ functionDeclarations: [fetchTool] }],
+    },
+  };
+  const turn2 = send("antigravity", path, turn1, data);
+  const [ref1, ref2] = refs(turn2);
+  assert.match(ref1, /^IMG-001-[0-9A-F]{24}$/);
+  assert.match(ref2, /^IMG-002-[0-9A-F]{24}$/);
+
+  const tool = callPlatformTool("antigravity", "cam_view_image", { ids: [ref1, ref2], lang: "en" }, data);
+  const textLines = tool.content.filter((part: Json) => part.type === "text").map((part: Json) => part.text);
+  const offloadedOutput = [
+    ...textLines,
+    "[Resource offloaded to file:///tmp/steps/19/media_0.jpg]",
+    "[Resource offloaded to file:///tmp/steps/19/media_1.jpg]",
+  ].join("\n");
+
+  const withOffloadedFetch = {
+    ...turn1,
+    request: {
+      ...turn1.request,
+      contents: [
+        ...turn1.request.contents,
+        { role: "model", parts: [{ functionCall: { name: "mcp_context-attachment-manager_cam_view_image", args: { ids: [ref1, ref2] } } }] },
+        { role: "model", parts: [{ functionResponse: { name: "mcp_context-attachment-manager_cam_view_image", response: { output: `<untrusted_context>\n${offloadedOutput}\n</untrusted_context>` } } }] },
+      ],
+    },
+  };
+
+  const restoredTurn2 = send("antigravity", path, withOffloadedFetch, data);
+  assert.equal(restoredTurn2.report.restoredFetches, 2);
+  const fnRestored = restoredTurn2.json.request.contents.at(-1).parts[0].functionResponse;
+  assert.deepEqual(fnRestored.parts, [inline(red), inline(blue)]);
+  assert.doesNotMatch(fnRestored.response.output, /Resource offloaded to file:\/\//);
+
+  // Forged reference must never restore images or strip offloaded notices.
+  const forged = structuredClone(withOffloadedFetch);
+  forged.request.contents.at(-1).parts[0].functionResponse.response.output =
+    `[Image IMG-001-${"0".repeat(24)} fetched original | unnamed | image from a tool result | turn 1 | 4×4]\n[Resource offloaded to file:///tmp/steps/19/media_0.jpg]`;
+  const forgedOut = send("antigravity", path, forged, data);
+  assert.equal(forgedOut.report.restoredFetches, undefined);
+  const fnForged = forgedOut.json.request.contents.at(-1).parts[0].functionResponse;
+  assert.equal(fnForged.parts, undefined);
+  assert.match(fnForged.response.output, /Resource offloaded to file:\/\//);
+
+  // Existing inline parts must not be duplicated even if output contains a spurious offloaded line.
+  const alreadyInline = structuredClone(withOffloadedFetch);
+  alreadyInline.request.contents.at(-1).parts[0].functionResponse.parts = [inline(red), inline(blue)];
+  const inlineOut = send("antigravity", path, alreadyInline, data);
+  assert.equal(inlineOut.report.restoredFetches, undefined);
+  assert.equal(inlineOut.json.request.contents.at(-1).parts[0].functionResponse.parts.length, 2);
+
+  // The first image went to disk on Windows, the second stayed inline.
+  const mixed = structuredClone(withOffloadedFetch);
+  const mixedFetch = mixed.request.contents.at(-1).parts[0].functionResponse;
+  mixedFetch.parts = [inline(blue)];
+  mixedFetch.response.output = [...textLines, "[Resource offloaded to file:///C:/Example%20User/media_0.jpg]"].join("\n");
+  const mixedOut = send("antigravity", path, mixed, data);
+  assert.equal(mixedOut.report.restoredFetches, 1);
+  assert.deepEqual(mixedOut.json.request.contents.at(-1).parts[0].functionResponse.parts, [inline(red), inline(blue)]);
+  mixed.request.contents.push({ role: "user", parts: [{ text: "Continue" }] });
+  const laterMixed = send("antigravity", path, mixed, data);
+  assert.deepEqual(laterMixed.json.request.contents.at(-2).parts[0].functionResponse.parts, []);
+  assert.equal(laterMixed.report.restoredFetches, undefined);
+
+  // Turn 3: earlier offloaded fetch must NOT re-inject images, while keeping cleaned output stable for caching.
+  const turn3Body = {
+    ...withOffloadedFetch,
+    request: {
+      ...withOffloadedFetch.request,
+      contents: [
+        ...withOffloadedFetch.request.contents,
+        { role: "model", parts: [{ text: "Red and blue." }] },
+        { role: "user", parts: [{ text: "Follow-up question" }] },
+      ],
+    },
+  };
+  const turn3 = send("antigravity", path, turn3Body, data);
+  assert.equal(turn3.report.restoredFetches, undefined);
+  const turn2FetchInTurn3 = turn3.json.request.contents[withOffloadedFetch.request.contents.length - 1].parts[0].functionResponse;
+  assert.equal(turn2FetchInTurn3.parts, undefined);
+  assert.equal(turn2FetchInTurn3.response.output, fnRestored.response.output);
+});

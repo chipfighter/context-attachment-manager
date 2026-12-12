@@ -125,10 +125,11 @@ CAM supports **Google Antigravity App** on Windows, macOS and Linux. Sign in wit
 node ./plugin/src/cam.ts connect antigravity --apply
 ```
 
-3. **Quit Antigravity completely** (on macOS, press ⌘Q). Run the printed engine command in one terminal and leave it open. In a second terminal, use the printed app command. On Linux, if `antigravity` is missing from your PATH or opens the IDE, replace it with the full path to the desktop app executable. Sign in with Google as usual. Approve `cam_view_image` if prompted.
-4. Start a new chat, work with a few images, then ask the agent to retrieve an earlier image by ID. The agent can use `cam_view_image` to fetch it. CAM leaves images in place when the tool is unavailable.
+3. If setup prints a `launch antigravity` command, run it on **Windows** to start CAM in the background and open the app. You can close PowerShell afterwards. To opt into a shortcut, pass `--launcher-dir <folder>` during setup. For a custom installation, set `CAM_ANTIGRAVITY_EXE` to the desktop app executable before setup. On **macOS**, open **Antigravity (CAM)** in Applications or use the printed command. Pass `--no-launcher` during setup to use only the command. If Antigravity is already running in direct mode, CAM asks before restarting it.
+4. On **Linux**, with CAM **v0.15.0–v0.15.1**, or if you prefer two separate terminals, quit Antigravity completely, run the printed engine command in one terminal and leave it open, then run the printed app command in a second terminal. Sign in with Google as usual. Approve `cam_view_image` if prompted.
+5. Start a new chat, work with a few images, then ask the agent to retrieve an earlier image by ID. The agent can use `cam_view_image` to fetch it. CAM leaves images in place when the tool is unavailable.
 
-Use the printed app command each time you want CAM active. Opening Antigravity normally uses its usual endpoint. The printed **disconnect** commands are only for removing the integration.
+Opening the original Antigravity app directly continues to use its usual Google endpoint. Running `disconnect antigravity` removes the native **Antigravity (CAM)** launcher and restores your MCP configuration.
 
 **Running CAM alongside another installation**
 
@@ -155,7 +156,7 @@ CAM_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/CAM-Antigravity" node ./plugi
 
 **What changes**
 
-CAM adds its tool to `~/.gemini/config/mcp_config.json` (or `$GEMINI_HOME/config/mcp_config.json`). The launch command sets `CLOUD_CODE_URL` for this session. The local engine forwards requests to Google's Code Assist host. CAM manages images embedded in model requests. If Antigravity saves a large tool result as a file and sends only a file reference, CAM leaves that reference alone. Videos are unchanged.
+CAM adds its tool to `~/.gemini/config/mcp_config.json` (or `$GEMINI_HOME/config/mcp_config.json`). The launch command sets `CLOUD_CODE_URL` for this session. The local engine forwards requests to Google's Code Assist host. When Antigravity writes a fetched image to disk, CAM can restore the requested images from its session index. Native audio and video still pass through in full.
 
 The image selection test used real Google sign-in and model discovery with locally simulated model replies. The first turn included 28 distinct synthetic PNGs. CAM omitted all 28 on the next turn, retrieved images 1, 14 and 28 byte for byte when requested, and omitted all copies on the third turn. This test did not measure Google's model latency or quota use.
 
