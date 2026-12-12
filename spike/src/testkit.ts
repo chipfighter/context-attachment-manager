@@ -121,9 +121,8 @@ export const says = (reply: string, n: number) => {
   return new RegExp(`(^|[^0-9])${n}([^0-9]|$)`).test(clean) || NUMBER_WORDS[n].test(clean);
 };
 
-// Tests use gpt-6-sol at low effort to save the user's tokens (AGENTS.md). v0.1-24: CAM_TEST_MODEL and CAM_TEST_EFFORT
-// run the same test on another model, to check that the text for the model works for every GPT-6 model.
-export const TEST_MODEL = process.env.CAM_TEST_MODEL?.trim() || "gpt-6-sol";
+// Codex test defaults and the models for prompt self-tests are listed in AGENTS.md.
+export const TEST_MODEL = process.env.CAM_TEST_MODEL?.trim() || "gpt-6.2-sol";
 export const TEST_EFFORT = process.env.CAM_TEST_EFFORT?.trim() || "low";
 
 export const text = (value: string) => ({ type: "text", text: value, text_elements: [] });
