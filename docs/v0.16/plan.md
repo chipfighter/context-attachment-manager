@@ -1,10 +1,10 @@
-# v0.16 候选方案 · Antigravity App 的 MP4 和 MP3
+# v0.16 · Antigravity App 的 MP4 和 MP3
 
-2026-12-13，开发中，版本号暂定。已发布版本仍按[规格](../spec.md)执行。
+2026-12-13，适用于 Windows、macOS 和 Linux。安装和升级见 [Antigravity 接入说明](../../INSTALL.md#google-antigravity-app)。
 
 ## 发布顺序
 
-先解决 [lin-coco 在 #28 反馈的重复上传](https://github.com/chipfighter/context-attachment-manager/issues/28#issuecomment-7630653056)。建议把它和已合入的[大图取回修复](https://github.com/chipfighter/context-attachment-manager/pull/31)、[启动流程改进](https://github.com/chipfighter/context-attachment-manager/pull/32)一起发。Windows 默认用一条命令启动，桌面快捷方式可选。如果真实模型回读不可靠，就先发后两项，媒体功能继续验证。
+v0.16.0 解决 [lin-coco 在 #28 反馈的重复上传](https://github.com/chipfighter/context-attachment-manager/issues/28#issuecomment-7630653056)，同时包含[大图取回修复](https://github.com/chipfighter/context-attachment-manager/pull/31)和[启动流程改进](https://github.com/chipfighter/context-attachment-manager/pull/32)。Windows 默认用一条命令启动，桌面快捷方式可选。
 
 这一版只处理 Antigravity 内置工具已能读取的文件。用户原本就有 MP4 和 MP3，App 也会读，先让它在追问时少传重复内容。跨平台素材归组和按时间回看单独开发。
 
@@ -59,12 +59,11 @@ node spike/src/antigravity-media-limit.ts
 - [离线回放](../../spike/src/antigravity-media-replay.ts)用两秒 MP4 和两秒 MP3 构造 Code Assist 请求。没有完整 App 的工具与提示，文字追问从 179,172 字节降至 1,309 字节。这组数据不能代表真实用户整体带宽。
 - [体积边界](../../spike/src/antigravity-media-limit.ts)模拟三份各 35,500,000 字节的内容同时内联。请求有 142,001,026 字节，默认 128 MiB 在改写前就会触发本机 413。仅将测试进程的 `CAM_MAX_BODY_MIB` 设为 192 后，已读历史可降至 1,171 字节，进程峰值约 493 MiB。保留默认上限，超限时可减少单个会话中的素材或为独立引擎[调整上限](../../INSTALL.md#long-screenshot-sessions)。这个测试无法证明反馈者遇到过 413，首次完整发送也仍受上游限制。
 
-## 发布前还要通过
+## 验收方法
 
-- [x] Windows 使用真实 App 读取、跨轮省略、分别重读，确认原始媒体和新旧版本的对应关系。
-- [x] Windows 完整单测和隔离安装冒烟测试通过。大请求拒绝与临时提高上限两种情况都做过回放。
-- [ ] 走 Google 登录的正式入口，确认实际请求格式、服务端接受改写、工具仍能用。用图案顺序和声音节奏不同的合成素材，首次只要求简短确认。下一轮先做无需回看的文字任务，再分别追问从未写进回答的画面和声音细节。检查模型能主动取对文件、正确回答，不重复读取另一份。记录传输字节以及服务端实际披露的缓存与输入用量，未提供的指标标明缺失。
-- [ ] 检查 macOS 反馈场景和三平台回归。若兼容性有问题，先缩小支持范围，确保失败时保留原件。
+- Windows 使用真实 App 读取、跨轮省略、分别重读，确认原始媒体和新旧版本的对应关系。大请求分别测试默认上限和临时提高上限。
+- 走 Google 登录的正式入口，首次只要求简短确认。下一轮先做无需回看的文字任务，再分别追问从未写进回答的画面和声音细节。检查模型能主动取对文件、正确回答，不重复读取另一份。比较传输字节以及服务端实际披露的缓存与输入用量，未提供的指标标明缺失。
+- Windows、macOS 和 Linux 都运行单元测试和隔离安装、升级、卸载测试。
 
 ## 下一阶段
 

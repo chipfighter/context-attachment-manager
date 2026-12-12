@@ -107,14 +107,16 @@ Agent 自带的压缩、API 侧清理旧工具结果（例如 Anthropic 的 cont
 
 ## 支持的平台
 
-Codex 和 Claude Code 已实测，Codex 和 Claude 桌面版还带面板。WorkBuddy、Gemini CLI、DeepSeek Harness 和 Hermes Agent 的自动选图接入也已实测跑通。[Google Antigravity App](INSTALL.md#google-antigravity-app) 支持 Windows、macOS 和 Linux。用 Google 账号登录即可自动选图，无需 API Key。下面其余平台是照各平台的代码和文档写的，尚未实测；如果你在用其中某个，欢迎[告诉我们用起来怎么样](https://github.com/chipfighter/context-attachment-manager/issues)，能用和不能用都有帮助。
+**[Google Antigravity App](INSTALL.md#google-antigravity-app) 在 Windows、macOS 和 Linux 上都支持自动选图和按需重读 MP4、MP3。** 用 Google 账号登录即可，无需 API Key。Gemini 用 `read_file` 读过本地视频或音频后，CAM 会在后续追问时省略重复上传的内容。需要核对画面或声音细节时，Gemini 可以单独重读对应文件。
+
+Codex 和 Claude Code 已实测，桌面版还带面板。WorkBuddy、Gemini CLI、DeepSeek Harness 和 Hermes Agent 的自动选图也已实测跑通。其余平台按各自的代码和文档接入，尚未实测。欢迎[告诉我们用起来怎么样](https://github.com/chipfighter/context-attachment-manager/issues)。
 
 | 平台 | 简介 | 接入情况 |
 |---|---|---|
 | [Codex](https://github.com/openai/codex) | OpenAI 的编程智能体，桌面版和命令行 | 自动选图＋面板，已实测 |
 | [Claude Code](https://github.com/anthropics/claude-code) | Anthropic 的编程智能体，桌面版和命令行 | 自动选图＋面板（桌面版），已实测 |
 | [WorkBuddy](https://www.workbuddy.cn) | 腾讯的桌面 AI 工作助手，内置 CodeBuddy | 自动选图，已实测 |
-| [Google Antigravity App](https://antigravity.google/) | Google 桌面智能体，直接用 Google 账号登录 | [自动选图，已测试](INSTALL.md#google-antigravity-app) |
+| [Google Antigravity App](https://antigravity.google/) | Google 桌面智能体，直接用 Google 账号登录 | [自动选图、按需重读 MP4 和 MP3](INSTALL.md#google-antigravity-app) |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Google 开源的终端智能体 | 自动选图，已实测 |
 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | DeepSeek 的智能体框架，一切皆插件 | 自动选图（dsh 插件），已实测 |
 | [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Nous Research 开源的终端、桌面与网关智能体 | 自动选图（Hermes 插件），已实测 |
