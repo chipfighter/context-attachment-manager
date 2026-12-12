@@ -6,7 +6,7 @@ Context Attachment Manager（上下文素材管理器，2026-10-11 前叫 Codex 
 
 - [docs/spec.md](docs/spec.md)：目标、范围、硬约束和验收标准，是唯一的事实来源，描述当前版本。
 - [docs/design.md](docs/design.md)：技术方案，讲现在是怎么实现的。
-- [音视频上下文与前缀缓存验证](docs/media-cache.md)记录了批量抽帧、音频图、原生音轨的实测结果和限制，正式方案待定。
+- [音视频上下文与前缀缓存验证](docs/media-cache.md)记录批量抽帧、音频图、原生音轨的实测结果和限制。[下一版方案](docs/v0.16/plan.md)先处理 Antigravity App 重复上传 MP4 和 MP3 的问题，尚未发布。
 - [docs/v0.4/plan.md](docs/v0.4/plan.md)：Claude 桌面 Code 接入的 v0.4 变更方案；任务和验收分别见同目录的 `tasks.md`、`acceptance.md`。当前正式规格仍以 `docs/spec.md` 为准，未通过的迁移关卡不算已实现。
 - [docs/v0.5/plan.md](docs/v0.5/plan.md)：v0.5 方案，Claude Code 压缩后保留图片（已发布 0.5.0）。
 - [docs/v0.6/plan.md](docs/v0.6/plan.md)：v0.6 方案，默认开启自动选图、Claude 桌面版自动打开面板（已发布 0.6.0）。

@@ -156,7 +156,11 @@ CAM_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/CAM-Antigravity" node ./plugi
 
 **What changes**
 
-CAM adds its tool to `~/.gemini/config/mcp_config.json` (or `$GEMINI_HOME/config/mcp_config.json`). The launch command sets `CLOUD_CODE_URL` for this session. The local engine forwards requests to Google's Code Assist host. When Antigravity writes a fetched image to disk, CAM can restore the requested images from its session index. Native audio and video still pass through in full.
+CAM adds its tool to `~/.gemini/config/mcp_config.json` (or `$GEMINI_HOME/config/mcp_config.json`). The launch command sets `CLOUD_CODE_URL` for this session. The local engine forwards requests to Google's Code Assist host. When Antigravity writes a fetched image to disk, CAM can restore the requested images from its session index.
+
+**MP4 and MP3 in this development build.** Versions through v0.15.1 forward native audio and video in full. This checkout keeps the first batch of local files read by `read_file` intact. Once the model has answered and you send a follow-up, or another tool call completes, CAM can replace the old media bytes with a reminder to read the original path again. Keep the files in place. The app handles each new read. CAM can recognize a missing or changed file only after a new read, and can preserve the old bytes only if the app still includes them in its history. Direct uploads and ambiguous results pass through unchanged.
+
+Antigravity sends its history to CAM before CAM can reduce it. If you see HTTP 413, try fewer clips in a new chat or check the [request size limit](#long-screenshot-sessions). The default is 128 MiB including Base64 and other request content. The Windows media test used a local model simulator. Google sign-in and live model recall still need verification for media.
 
 The image selection test used real Google sign-in and model discovery with locally simulated model replies. The first turn included 28 distinct synthetic PNGs. CAM omitted all 28 on the next turn, retrieved images 1, 14 and 28 byte for byte when requested, and omitted all copies on the third turn. This test did not measure Google's model latency or quota use.
 
