@@ -1,15 +1,17 @@
 // Purpose: v0.12 — a turn's older screenshots become placeholders within the turn (docs/v0.12/plan.md §4,
 // core/session.ts inTurnOut): only images tools returned, the newest five kept, the older ones in batches of ten, and
 // their placeholders saying 本轮.
-// Input: synthetic Claude Code transcripts and requests in temporary folders; output: Node test assertions only.
+// v0.17: keep a single return or parallel returns intact in Codex and Claude Code.
+// Input: synthetic transcripts and requests in temporary folders; output: Node test assertions only.
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { buildClaudeIndex } from "../../plugin/src/adapters/claude/claude-index.ts";
 import { rewriteClaudeBody } from "../../plugin/src/adapters/claude/engine.ts";
+import { rewriteBody } from "../../plugin/src/adapters/codex/engine.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { autoChoice, BATCH_IN_TURN, inTurnOut, KEEP_IN_TURN } from "../../plugin/src/core/session.ts";
 import { image, pngA, text, transcript } from "./claude-fixtures.ts";
@@ -17,6 +19,133 @@ import { png } from "./testkit.ts";
 
 process.env.CAM_LANG = "zh";
 type Json = Record<string, any>;
+
+// Feed each engine the same interaction in its own wire and transcript formats.
+function batchSession(platform: "codex" | "claude") {
+  const home = mkdtempSync(join(tmpdir(), "cam-batches-"));
+  const id = "11111111-2222-4333-8444-5555555555d2";
+  const sessions = join(home, "sessions");
+  const project = join(home, "projects", "fixture");
+  mkdirSync(sessions);
+  mkdirSync(project, { recursive: true });
+  const file = platform === "codex" ? join(sessions, `rollout-2026-12-13T00-00-00-${id}.jsonl`) : join(project, id + ".jsonl");
+  const input: Json[] = [{ type: "message", role: "user", content: [{ type: "input_text", text: "inspect" }] }];
+  const t = transcript();
+  t.prompt("inspect");
+  const at = "2026-12-13T00:00:00Z";
+  let auto = true;
+  function select(mode: "auto" | "pin" | "uncheck") {
+    auto = mode !== "uncheck";
+    const key = platform === "codex" ? "custom_tool_call_output:c1_0#0" : "tool:c1_0#0";
+    const mark = { [key]: { id: "IMG-001", at } };
+    writeSelection({ threadId: id, auto, autoAt: at, autoSince: at,
+      unchecked: auto ? {} : mark, pinned: mode === "pin" ? mark : {} }, home);
+  }
+  select("auto");
+  let next = 0;
+  function batch(...counts: number[]) {
+    const calls = counts.map((count, i) => ({ call_id: "c" + input.length + "_" + i, count }));
+    for (const { call_id } of calls) {
+      input.push({ type: "custom_tool_call", name: "exec", call_id, input: "await tools.extract()" });
+      t.assistant({ type: "tool_use", name: "extract", id: call_id, input: {} });
+    }
+    return calls.flatMap(({ call_id, count }) => {
+      const frames = Array.from({ length: count }, () => {
+        const color = ++next;
+        return png(4, 4, () => [color, 100, 80]).toString("base64");
+      });
+      input.push({ type: "custom_tool_call_output", call_id, output: frames.map(data => ({ type: "input_image", image_url: "data:image/png;base64," + data })) });
+      t.toolResult(call_id, frames.map(data => image(data)));
+      return frames;
+    });
+  }
+  function send({ compact = false, omitLastRecord = false } = {}) {
+    const summary = "The earlier results have been inspected.";
+    const kept = [input[0], { type: "compaction", id: "cmp", encrypted_content: "opaque" }];
+    if (compact) {
+      t.boundary();
+      t.summary(summary);
+    }
+    const records = platform === "codex" ? [
+      { type: "session_meta", payload: { id } },
+      { type: "event_msg", payload: { type: "task_started", turn_id: "turn" } },
+      ...input.map(payload => ({ type: "response_item", payload })),
+      ...(compact ? [{ type: "compacted", payload: { message: "", replacement_history: kept } }] : []),
+    ] : t.records;
+    writeFileSync(file, (omitLastRecord ? records.slice(0, -1) : records).map(record => JSON.stringify(record)).join("\n") + "\n");
+    const messages = compact ? [{ role: "user", content: summary }] : t.records.map(r => r.message);
+    const body = platform === "codex"
+      ? rewriteBody(Buffer.from(JSON.stringify({ input: compact ? kept : input })), undefined, id, sessions, home, "turn")
+      : rewriteClaudeBody(Buffer.from(JSON.stringify({ messages })), undefined, id, home, home);
+    assert.equal(!!body.report.auto, auto);
+    const sent: string[] = [];
+    JSON.parse(body.body.toString(), (key, value) => {
+      if (key === "image_url") sent.push(value.split(",")[1]);
+      if (key === "data") sent.push(value);
+      return value;
+    });
+    return { sent, body: body.body, report: body.report };
+  }
+  return { batch, send, select, close: () => rmSync(home, { recursive: true, force: true }) };
+}
+
+for (const platform of ["codex", "claude"] as const) {
+  test(`${platform}: all 16 frames and both audio plots reach the model on first send and retry`, ctx => {
+    const s = batchSession(platform);
+    ctx.after(s.close);
+    const frames = s.batch(18);
+    const first = s.send();
+    assert.equal(first.sent.length, 18);
+    assert.deepEqual(first.sent, frames);
+    assert.ok(s.send().body.equals(first.body));
+  });
+  test(`${platform}: parallel results stay together across metadata, then yield to another batch`, ctx => {
+    const s = batchSession(platform);
+    ctx.after(s.close);
+    const first = s.batch(10, 8);
+    assert.deepEqual(s.send().sent, first);
+    s.batch(0);
+    const plots = s.batch(2);
+    assert.deepEqual(s.send().sent, [...first, ...plots]);
+    const second = s.batch(16);
+    assert.deepEqual(s.send().sent, [...plots, ...second]);
+  });
+  test(`${platform}: same-turn compaction cannot bring back screenshots already left out`, ctx => {
+    const s = batchSession(platform);
+    ctx.after(s.close);
+    const frames = Array.from({ length: 15 }, () => s.batch(1)[0]);
+    assert.deepEqual(s.send().sent, frames.slice(10));
+    const compacted = s.send({ compact: true });
+    assert.equal(compacted.report.compacted?.listed, 15);
+    assert.deepEqual(compacted.sent, frames.slice(10));
+  });
+  test(`${platform}: the last parallel result may reach the index late`, ctx => {
+    const s = batchSession(platform);
+    ctx.after(s.close);
+    const frames = s.batch(16, 2);
+    assert.deepEqual(s.send({ omitLastRecord: true }).sent, frames);
+    assert.deepEqual(s.send().sent, frames);
+  });
+  test(`${platform}: manual selection wins, a pin survives automatic retirement and compaction`, ctx => {
+    const s = batchSession(platform);
+    ctx.after(s.close);
+    const frames = s.batch(18);
+    s.select("uncheck");
+    assert.deepEqual(s.send().sent, frames.slice(1));
+    s.select("pin");
+    assert.deepEqual(s.send().sent, frames);
+    s.batch(0);
+    const compacted = s.send({ compact: true });
+    assert.deepEqual(compacted.report.compacted?.resent, ["IMG-001"]);
+    assert.deepEqual(compacted.sent, [frames[0]]);
+  });
+  test(`${platform}: compaction with no subsequent model action still protects an unseen batch`, ctx => {
+    const s = batchSession(platform);
+    ctx.after(s.close);
+    const frames = s.batch(18);
+    assert.deepEqual(s.send({ compact: true }).sent, frames);
+  });
+}
 
 // A turn of computer use: the user's message (with an upload), then `count` screenshots from an MCP tool, each a
 // different image; the model also reads one file with Read.
