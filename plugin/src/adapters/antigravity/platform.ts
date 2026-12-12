@@ -24,6 +24,7 @@ export function macIconPath(home = homedir()): string | null {
 }
 
 export function windowsExecutable(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
+  if (env.CAM_ANTIGRAVITY_EXE?.trim()) return win32.resolve(env.CAM_ANTIGRAVITY_EXE.trim());
   const base = env.LOCALAPPDATA?.trim() || win32.join(home, "AppData", "Local");
   return win32.join(base, "Programs", "antigravity", "Antigravity.exe");
 }
@@ -43,7 +44,7 @@ function launch(info: ConnectInfo, customRoot?: string): string[] {
   const app = windows ? [
     ...(customRoot ? [`$env:GEMINI_HOME = ${quote(customRoot)}`] : []),
     `$env:CLOUD_CODE_URL = ${quote(info.url)}`,
-    "& (Join-Path $env:LOCALAPPDATA 'Programs/antigravity/Antigravity.exe')",
+    `& ${quote(windowsExecutable())}`,
   ] : [[
     ...(customRoot ? [`GEMINI_HOME=${quote(customRoot)}`] : []),
     `CLOUD_CODE_URL=${quote(info.url)}`,

@@ -1,8 +1,9 @@
 // Native desktop launcher (.app on macOS, .lnk + hidden .vbs on Windows) and single-instance launch helper for Antigravity.
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, win32 } from "node:path";
+import { basename, dirname, join, resolve, win32 } from "node:path";
 import type { Lang } from "../../core/lang.ts";
 import { say, type MessageKey } from "../../core/messages.ts";
 import { platformDirOf } from "../../core/request-index.ts";
@@ -14,6 +15,7 @@ export const LAUNCHER_APP_NAME = "Antigravity (CAM)";
 export type AntigravityLauncherRecord = {
   path: string;
   helperPath?: string;
+  shortcutHash?: string;
   port: number;
   routeUrl: string;
   dataDir: string;
@@ -79,11 +81,10 @@ export function writeAntigravityLauncher(dataDir: string, record: AntigravityLau
   writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
 }
 
-export function defaultLauncherDir(platform: NodeJS.Platform = process.platform, home = homedir(), env: NodeJS.ProcessEnv = process.env): string | null {
+export function defaultLauncherDir(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string | null {
   const custom = env.CAM_LAUNCHER_DIR?.trim();
   if (custom) return custom;
   if (platform === "darwin") return "/Applications";
-  if (platform === "win32") return join(home, "Desktop");
   return null;
 }
 
@@ -205,11 +206,11 @@ export function installWindowsShortcut(record: AntigravityLauncherRecord, runPow
   try {
     mkdirSync(dirname(helperPath), { recursive: true });
     mkdirSync(dirname(record.path), { recursive: true });
-    writeFileSync(helperPath, windowsVbsContent(record), "ascii");
+    writeFileSync(helperPath, "\uFEFF" + windowsVbsContent(record), "utf16le");
     if (runPowerShell) {
       const workDir = win32.dirname(record.appPath);
       const script = windowsShortcutPsScript(record.path, helperPath, record.appPath, workDir);
-      execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], {
+      execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", encodePs(script)], {
         windowsHide: true,
         encoding: "utf8",
       });
@@ -234,17 +235,17 @@ export type InstallLauncherOptions = {
   iconSource?: string | null;
 };
 
-export function installAntigravityLauncher(options: InstallLauncherOptions): AntigravityLauncherRecord | null {
+export function installAntigravityLauncher(options: InstallLauncherOptions): AntigravityLauncherRecord {
   const platform = options.platform ?? process.platform;
   const home = options.home ?? homedir();
   const env = options.env ?? process.env;
-  const dir = options.launcherDir ?? defaultLauncherDir(platform, home, env);
-  if (!dir) return null;
-  const launcherPath = launcherPathIn(dir, platform);
-  if (!launcherPath) return null;
+  const previous = readAntigravityLauncher(options.dataDir);
+  const dir = options.launcherDir === undefined
+    ? (previous?.path ? dirname(previous.path) : defaultLauncherDir(platform, env)) : options.launcherDir;
+  const launcherPath = dir ? launcherPathIn(resolve(dir), platform) : null;
   const appPath = platform === "win32" ? windowsExecutable(env, home) : platform === "darwin" ? macExecutable(home) : "antigravity";
   const record: AntigravityLauncherRecord = {
-    path: launcherPath,
+    path: launcherPath ?? "",
     port: options.port,
     routeUrl: options.routeUrl,
     dataDir: options.dataDir,
@@ -253,11 +254,17 @@ export function installAntigravityLauncher(options: InstallLauncherOptions): Ant
     appPath,
     ...(options.geminiHome ? { geminiHome: options.geminiHome } : {}),
   };
-  if (platform === "darwin") {
-    installMacAppBundle(record, options.iconSource, home);
-  } else if (platform === "win32") {
-    record.helperPath = installWindowsShortcut(record, process.platform === "win32", home);
+  if (launcherPath && existsSync(launcherPath) && !(platform === "darwin" ? isOwnedMacBundle(launcherPath)
+    : previous?.path === launcherPath && ownsShortcut(previous))) {
+    throw Object.assign(new Error("Launcher already exists"), { key: "cli.antigravity.launcherConflict", vars: { path: launcherPath } });
   }
+  if (launcherPath && platform === "darwin") {
+    installMacAppBundle(record, options.iconSource, home);
+  } else if (launcherPath && platform === "win32") {
+    record.helperPath = installWindowsShortcut(record, process.platform === "win32", home);
+    if (existsSync(launcherPath)) record.shortcutHash = shortcutHash(launcherPath);
+  }
+  if (previous?.path && previous.path !== record.path) removeLauncherFiles(previous, options.dataDir, record.helperPath);
   writeAntigravityLauncher(options.dataDir, record);
   return record;
 }
@@ -271,21 +278,28 @@ function isOwnedMacBundle(appPath: string): boolean {
   }
 }
 
+const shortcutHash = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
+const ownsShortcut = (record: AntigravityLauncherRecord) => basename(record.path) === LAUNCHER_APP_NAME + ".lnk"
+  && existsSync(record.path) && record.shortcutHash === shortcutHash(record.path);
+
+function removeLauncherFiles(record: AntigravityLauncherRecord, dataDir: string, keepHelper?: string): string[] {
+  const removed: string[] = [];
+  if (basename(record.path) === LAUNCHER_APP_NAME + ".app" && isOwnedMacBundle(record.path)) {
+    rmSync(record.path, { recursive: true, force: true });
+    removed.push(record.path);
+  } else if (ownsShortcut(record)) {
+    rmSync(record.path, { force: true });
+    removed.push(record.path);
+  }
+  if (record.helperPath && record.helperPath !== keepHelper && record.helperPath === join(platformDirOf(dataDir, "antigravity"), "launch.vbs")) {
+    rmSync(record.helperPath, { force: true });
+  }
+  return removed;
+}
+
 export function removeAntigravityLauncher(dataDir: string): { removed: string[] } {
   const record = readAntigravityLauncher(dataDir);
-  const removed: string[] = [];
-  if (record) {
-    if (record.path.endsWith(".app") && existsSync(record.path) && isOwnedMacBundle(record.path)) {
-      rmSync(record.path, { recursive: true, force: true });
-      removed.push(record.path);
-    } else if (record.path.endsWith(".lnk") && existsSync(record.path)) {
-      rmSync(record.path, { force: true });
-      removed.push(record.path);
-    }
-    if (record.helperPath && existsSync(record.helperPath)) {
-      rmSync(record.helperPath, { force: true });
-    }
-  }
+  const removed = record ? removeLauncherFiles(record, dataDir) : [];
   const metaFile = launcherRecordFile(dataDir);
   if (existsSync(metaFile)) rmSync(metaFile, { force: true });
   const runFile = runningRecordFile(dataDir);
@@ -294,7 +308,7 @@ export function removeAntigravityLauncher(dataDir: string): { removed: string[] 
 }
 
 function isAntigravityLine(line: string, platform: NodeJS.Platform): { isLangServer: boolean; isMainApp: boolean } {
-  const isLangServer = /(?:^|[/\\ ])language_server(?:_[^\s]+)?(?:\s|$)/i.test(line);
+  const isLangServer = /(?:^|[/\\" ])language_server(?:_[\w-]+)?(?:\.exe)?(?=["\s]|$)/i.test(line);
   const isMainApp = (platform === "darwin" && /\/Antigravity\.app\/Contents\/MacOS\//.test(line))
     || (platform === "win32" && /(?:^|[\\/])Antigravity\.exe(?:\s|"|$)/i.test(line))
     || /--override_ide_name(?:=|\s+)antigravity(?:\s|$)/i.test(line);
@@ -334,7 +348,7 @@ function listProcessesOutput(): string {
   if (process.platform === "win32") {
     return execFileSync("powershell.exe", [
       "-NoProfile", "-NonInteractive", "-Command",
-      "Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }",
+      "Get-CimInstance Win32_Process -Filter \"Name = 'Antigravity.exe' OR Name LIKE 'language_server%'\" | ForEach-Object { $_.CommandLine }",
     ], { encoding: "utf8", windowsHide: true, timeout: 5000 });
   }
   const plain = execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8", timeout: 5000 });
@@ -488,7 +502,7 @@ export async function quitAntigravityGracefully(expectedRouteUrl: string, timeou
   return detectAntigravityState(expectedRouteUrl, dataDir) === "none";
 }
 
-export function spawnAntigravityWithCam(record: AntigravityLauncherRecord): void {
+export async function spawnAntigravityWithCam(record: AntigravityLauncherRecord): Promise<void> {
   const child = spawn(record.appPath, [], {
     detached: true,
     stdio: "ignore",
@@ -499,6 +513,7 @@ export function spawnAntigravityWithCam(record: AntigravityLauncherRecord): void
       ...(record.geminiHome ? { GEMINI_HOME: record.geminiHome } : {}),
     },
   });
+  await new Promise<void>((ok, fail) => { child.once("spawn", ok); child.once("error", fail); });
   if (typeof child.pid === "number" && child.pid > 0 && record.dataDir) {
     try {
       const file = runningRecordFile(record.dataDir);

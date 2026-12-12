@@ -573,6 +573,19 @@ test("gemini: Antigravity offloaded '[Resource offloaded to file://...]' MCP ima
   assert.equal(inlineOut.report.restoredFetches, undefined);
   assert.equal(inlineOut.json.request.contents.at(-1).parts[0].functionResponse.parts.length, 2);
 
+  // The first image went to disk on Windows, the second stayed inline.
+  const mixed = structuredClone(withOffloadedFetch);
+  const mixedFetch = mixed.request.contents.at(-1).parts[0].functionResponse;
+  mixedFetch.parts = [inline(blue)];
+  mixedFetch.response.output = [...textLines, "[Resource offloaded to file:///C:/Example%20User/media_0.jpg]"].join("\n");
+  const mixedOut = send("antigravity", path, mixed, data);
+  assert.equal(mixedOut.report.restoredFetches, 1);
+  assert.deepEqual(mixedOut.json.request.contents.at(-1).parts[0].functionResponse.parts, [inline(red), inline(blue)]);
+  mixed.request.contents.push({ role: "user", parts: [{ text: "Continue" }] });
+  const laterMixed = send("antigravity", path, mixed, data);
+  assert.deepEqual(laterMixed.json.request.contents.at(-2).parts[0].functionResponse.parts, []);
+  assert.equal(laterMixed.report.restoredFetches, undefined);
+
   // Turn 3: earlier offloaded fetch must NOT re-inject images, while keeping cleaned output stable for caching.
   const turn3Body = {
     ...withOffloadedFetch,

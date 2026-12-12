@@ -216,6 +216,8 @@ v0.9（用户 2026-10-23 定）：两平台使用兼容中转时，图片照样�
 
 接入范围取决于 App 实际发出的内容。工具抽帧后以图片发送的帧，按图片规则处理。Antigravity 的 `read_file` 也能把 MP4 或 MP3 整份放入工具结果，随之后的模型请求重复上传。v0.15.1 只管理其中的图片，原生音视频管理仍在实验阶段。见 [音视频实测反馈](https://github.com/chipfighter/context-attachment-manager/issues/28#issuecomment-7630653056)。
 
+主分支已接入两项待发布改动。App 将取图结果里的部分或全部图片写入文件时，CAM 根据本次会话的编号补齐当前请求，之后继续省略。Windows 安装后可用一条命令启动后台引擎和 App，指定启动器目录时才创建快捷方式。macOS 默认提供独立的启动器。
+
 ### 为后续扩展预留
 
 Codex 的音频格式和图片相近，做法见 [design.md](design.md) 第 11 节，开始条件见第 2 节。Antigravity App 已能发送原生音频，可独立验证。

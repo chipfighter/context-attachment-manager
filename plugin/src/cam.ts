@@ -47,7 +47,6 @@ import {
   spawnAntigravityWithCam,
   type AntigravityLauncherRecord,
 } from "./adapters/antigravity/launcher.ts";
-import { macExecutable, windowsExecutable } from "./adapters/antigravity/platform.ts";
 
 type Json = Record<string, any>;
 const lang = systemLang();
@@ -319,7 +318,7 @@ async function main(): Promise<void> {
       const noLauncher = process.argv.includes("--no-launcher");
       const launcherDir = flag("--launcher-dir") ?? process.env.CAM_LAUNCHER_DIR?.trim() ?? undefined;
       let launcher: AntigravityLauncherRecord | null = null;
-      if (platform.name === "antigravity" && !noLauncher) {
+      if (platform.name === "antigravity") {
         try {
           launcher = installAntigravityLauncher({
             dataDir: root,
@@ -328,7 +327,7 @@ async function main(): Promise<void> {
             node: mcp.command,
             camScript: join(import.meta.dirname, "cam.ts"),
             geminiHome: process.env.GEMINI_HOME?.trim() || undefined,
-            launcherDir,
+            launcherDir: noLauncher ? null : launcherDir,
           });
         } catch (error) { throw localized(error); }
       }
@@ -339,7 +338,7 @@ async function main(): Promise<void> {
         : (env.CAM_DATA_DIR ? `CAM_DATA_DIR=${quote(env.CAM_DATA_DIR)} ` : "");
       const launchCmd = `${launchPrefix}${quote(mcp.command)} ${quote(join(import.meta.dirname, "cam.ts"))} launch antigravity${port !== DEFAULT_PORT ? ` --port ${port}` : ""}`;
       const launcherLines = platform.name === "antigravity" ? [
-        ...(launcher ? [t("cli.antigravity.launcherCreated", { path: launcher.path })] : []),
+        ...(launcher?.path ? [t("cli.antigravity.launcherCreated", { path: launcher.path })] : []),
         t("cli.antigravity.launchCmd", { shell: process.platform === "win32" ? "PowerShell" : "Terminal" }),
         launchCmd,
       ] : [];
@@ -359,35 +358,15 @@ async function main(): Promise<void> {
     const root = resolve(dataDir());
     const saved = readAntigravityLauncher(root);
     const effectivePort = explicitPort ? port : (saved?.port ?? port);
-    const findRoute = () => {
-      const routesDir = join(root, "routes");
-      if (!existsSync(routesDir)) return null;
-      for (const file of readdirSync(routesDir).filter((name) => /^[a-f0-9]{32}\.json$/.test(name))) {
-        const route = readRoute(file.slice(0, 32), root);
-        if (route?.platform === "antigravity") return routeBaseUrl(effectivePort, route.id).replace("localhost", "127.0.0.1");
-      }
-      return null;
-    };
-    const routeUrl = saved ? (explicitPort ? saved.routeUrl.replace(/:\d+\//, `:${routingPort(effectivePort)}/`) : saved.routeUrl) : findRoute();
-    if (!routeUrl) {
+    const id = saved?.routeUrl.match(/^http:\/\/127\.0\.0\.1:\d+\/__cam\/routes\/([a-f0-9]{32})$/)?.[1];
+    if (!saved || !id || readRoute(id, root)?.platform !== "antigravity") {
       const detail = t("cli.antigravity.notConnected");
       if (gui) showLauncherError(lang, detail, true);
       else console.error(detail);
       process.exitCode = gui ? 2 : 1;
       return;
     }
-    const record: AntigravityLauncherRecord = saved
-      ? { ...saved, port: effectivePort, routeUrl }
-      : {
-          path: "",
-          port: effectivePort,
-          routeUrl,
-          dataDir: root,
-          node: stableNode(),
-          camScript: join(import.meta.dirname, "cam.ts"),
-          appPath: process.platform === "win32" ? windowsExecutable() : process.platform === "darwin" ? macExecutable() : "antigravity",
-          ...(process.env.GEMINI_HOME?.trim() ? { geminiHome: process.env.GEMINI_HOME.trim() } : {}),
-        };
+    const record = { ...saved, port: effectivePort, routeUrl: routeBaseUrl(effectivePort, id).replace("localhost", "127.0.0.1") };
     const state = detectAntigravityState(record.routeUrl, record.dataDir);
     if (state === "cam") {
       focusAntigravity();
@@ -419,7 +398,7 @@ async function main(): Promise<void> {
       process.exitCode = gui ? 2 : 1;
       return;
     }
-    spawnAntigravityWithCam(record);
+    await spawnAntigravityWithCam(record);
     console.log(`Antigravity (CAM): launched via ${record.routeUrl} (engine PID ${engine.health.pid}).`);
     return;
   }

@@ -57,7 +57,7 @@ test("Antigravity connects with eager MCP and a process-only desktop launch, the
   const dir = temp();
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const cam = resolve(import.meta.dirname, "../../plugin/src/cam.ts");
-  const gemini = join(dir, "gemini config");
+  const gemini = join(dir, "Gemini 配置");
   const settings = join(gemini, "config", "mcp_config.json");
   const previous = { mcpServers: { other: { command: "other-server" }, "context-attachment-manager": { command: "old-cam" } } };
   mkdirSync(join(gemini, "config"), { recursive: true });
@@ -85,6 +85,11 @@ test("Antigravity connects with eager MCP and a process-only desktop launch, the
     assert.ok(connect.stdout.includes(`$env:GEMINI_HOME = '${gemini}'`));
     assert.match(connect.stdout, /\$env:CLOUD_CODE_URL\s*=\s*'http:\/\/127\.0\.0\.1:18201\/__cam\/routes\/[a-f0-9]{32}'/);
     assert.match(connect.stdout, /Antigravity\.exe/);
+    const saved = readAntigravityLauncher(env.CAM_DATA_DIR)!;
+    assert.ok(existsSync(saved.path));
+    const helper = readFileSync(saved.helperPath!);
+    assert.equal(helper.readUInt16LE(), 0xfeff);
+    assert.ok(helper.toString("utf16le").includes(gemini));
     const undo = connect.stdout.split("Antigravity.exe").at(-1)!;
     assert.ok(undo.includes(`$env:CAM_DATA_DIR = '${join(dir, "cam-data")}'`), "disconnect in a new shell needs the same data folder");
   } else {
@@ -102,14 +107,26 @@ test("Antigravity connects with eager MCP and a process-only desktop launch, the
   assert.deepEqual(json(settings), previous);
   assert.equal(existsSync(join(launchers, "Antigravity (CAM).app")), false);
   assert.equal(readAntigravityLauncher(join(dir, "cam-data")), null);
+  if (process.platform === "win32") {
+    const windowsEnv = { ...env, CAM_LAUNCHER_DIR: "", GEMINI_HOME: join(dir, "配置") };
+    execFileSync(process.execPath, [cam, "connect", "antigravity", "--apply", "--port", "18200"], { env: windowsEnv });
+    const cliOnly = readAntigravityLauncher(env.CAM_DATA_DIR)!;
+    assert.equal(cliOnly.path, "");
+    assert.equal(cliOnly.port, 18200);
+    assert.equal(cliOnly.geminiHome, windowsEnv.GEMINI_HOME);
+    assert.equal(existsSync(join(launchers, "Antigravity (CAM).lnk")), false);
+    execFileSync(process.execPath, [cam, "disconnect", "antigravity"], { env: windowsEnv });
+    const inactive = spawnSync(process.execPath, [cam, "launch", "antigravity"], { env: windowsEnv });
+    assert.equal(inactive.status, 1);
+  }
 });
 
 test("Antigravity launcher generates safe macOS .app and Windows .lnk/.vbs scripts and guards removal", (t) => {
   const dir = temp();
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  assert.equal(defaultLauncherDir("darwin", "/Users/tester", {}), "/Applications");
-  assert.equal(defaultLauncherDir("win32", "C:\\Users\\tester", {}), join("C:\\Users\\tester", "Desktop"));
-  assert.equal(defaultLauncherDir("linux", "/home/tester", {}), null);
+  assert.equal(defaultLauncherDir("darwin", {}), "/Applications");
+  assert.equal(defaultLauncherDir("win32", {}), null);
+  assert.equal(defaultLauncherDir("linux", {}), null);
   assert.equal(launcherPathIn("/Apps", "darwin"), join("/Apps", "Antigravity (CAM).app"));
   assert.equal(launcherPathIn("C:\\Desktop", "win32"), join("C:\\Desktop", "Antigravity (CAM).lnk"));
 
@@ -183,6 +200,7 @@ test("classifyAntigravityProcesses distinguishes none, cam, and direct desktop s
   assert.equal(classifyAntigravityProcesses("100 /Applications/Antigravity.app/Contents/MacOS/Antigravity\n101 /Applications/Antigravity.app/Contents/Resources/bin/language_server --cloud_code_endpoint https://daily-cloudcode-pa.googleapis.com", route, "darwin"), "direct");
   assert.equal(classifyAntigravityProcesses("200 \"C:\\Users\\u\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe\"", route, "win32"), "direct");
   assert.equal(classifyAntigravityProcesses(`201 language_server_windows_x64.exe --cloud_code_endpoint="${route}"`, route, "win32"), "cam");
+  assert.equal(classifyAntigravityProcesses(`"C:\\Program Files\\Antigravity\\language_server.exe" --cloud_code_endpoint "${route}"`, route, "win32"), "cam");
 
   assert.equal(parseAppleScriptDialogResult("button returned:退出并用 CAM 重启\n", "退出并用 CAM 重启"), true);
   assert.equal(parseAppleScriptDialogResult("button returned:取消\n", "退出并用 CAM 重启"), false);
