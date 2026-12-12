@@ -3,16 +3,10 @@
 // The loopback relay changes only tagged fixture messages. No changes to CAM, the installed proxy or user config.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { homedir } from "node:os";
-import { once } from "node:events";
-import { AppServer } from "./appserver.ts";
 import { text } from "./testkit.ts";
-import { forwardHeaders, routeOf } from "../../plugin/src/proxy.ts";
-import { encodeBody, outboundProxy, parseBody } from "../../plugin/src/core/engine/transport.ts";
-import { closeConnections, sendUpstream } from "../../plugin/src/core/engine/upstream.ts";
+import { withMediaServer, type Trial } from "./eval-media-relay.ts";
 
 type Json = Record<string, any>;
 const [dir, mode, ...flags] = process.argv.slice(2);
@@ -96,80 +90,16 @@ function dryRun() {
   console.log(mode, "offline request and retry checks passed");
 }
 
-type Trial = { step: number; fold: boolean; requests: number; bytes: number; wire: number; status: number };
 async function run() {
-  const parent = resolve("local/av-cache");
-  mkdirSync(parent, { recursive: true });
-  const root = mkdtempSync(join(parent, mode + "-"));
-  const work = join(root, "empty");
-  mkdirSync(work);
-  const endpoint = "/backend-api/codex/responses";
-  const host = "chatgpt.com";
-  const target = { host, port: 443, secure: true, via: outboundProxy(process.env, undefined, host) };
-  let current: Trial | undefined;
-  const catalogue = JSON.parse(readFileSync(join(process.env.CODEX_HOME || join(homedir(), ".codex"), "models_cache.json"), "utf8"));
-  assert(catalogue.models.some((m: Json) => m.slug === model), "Model missing in the local Codex catalog");
-  const relay = createServer({ maxHeaderSize: 256 * 1024 }, async (req, res) => {
-    const trial = current;
-    if (req.method === "GET" && req.url?.startsWith("/backend-api/codex/models")) {
-      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ models: catalogue.models }));
-      return;
-    }
-    if (!trial || req.method !== "POST" || req.url !== endpoint || routeOf(endpoint, req.headers)?.host !== host) {
-      res.writeHead(404).end(); return;
-    }
-    try {
-      const chunks: Buffer[] = [];
-      for await (const chunk of req) chunks.push(chunk);
-      const encoding = req.headers["content-encoding"];
-      const body = parseBody(Buffer.concat(chunks), encoding).parsed?.json;
-      assert(body && body.model === model && body.reasoning?.effort === "low" && !body.previous_response_id,
-        JSON.stringify({ model: body?.model, effort: body?.reasoning?.effort, encoding, previous: !!body?.previous_response_id }));
-      body.input = compose(body.input, trial.step, trial.fold);
-      if (mode === "video") body.tools = [...(body.tools ?? []), { type: "video_read", execution: "client" }];
-      const decoded = Buffer.from(JSON.stringify(body));
-      const wire = encodeBody(decoded, encoding);
-      assert.equal(++trial.requests, 1, "unexpected extra request");
-      trial.bytes = decoded.length;
-      trial.wire = wire.length;
-      const headers = forwardHeaders(req.headers, host);
-      headers["content-length"] = String(wire.length);
-      const signal = AbortSignal.timeout(90_000);
-      const answer = await sendUpstream(target, { method: "POST", path: endpoint, headers, body: wire }, signal);
-      trial.status = answer.status;
-      res.writeHead(answer.status, answer.headers);
-      res.on("close", () => { if (!res.writableFinished) answer.cancel(); });
-      answer.body.on("error", () => res.destroy()).pipe(res);
-    } catch (err) {
-      console.error(String(err).slice(0, 300));
-      if (!res.headersSent) res.writeHead(400);
-      res.end("fixture relay failed");
-    }
-  });
-  relay.on("clientError", (error, socket) => { console.log(error.name, (error as NodeJS.ErrnoException).code); socket.destroy(); });
-  relay.on("upgrade", (_, socket) => socket.end("HTTP/1.1 426 Upgrade Required\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"));
-  relay.listen(0, "127.0.0.1");
-  await once(relay, "listening");
-  const addr = relay.address();
-  assert(addr && typeof addr === "object");
-  const config = [
-    'openai_base_url="http://localhost:' + addr.port + '/backend-api/codex"', "features.respect_system_proxy=true",
-    "notify=[]", 'web_search="disabled"', 'model_reasoning_effort="low"', "features.shell_tool=false", "features.multi_agent=false",
-    ...["node_repl", "blender", "codegraph", "drawio"].map(key => "mcp_servers." + key + ".enabled=false"),
-    ...["computer-use@openai-bundled", "unified-computer-use@openai-bundled", "chrome@openai-bundled",
-      "browser@openai-bundled", "codex-app-tools@openai-bundled", "codex-attachment-manager@codex-attachment-manager"]
-      .map(key => "plugins." + key + ".enabled=false"),
-  ];
-  const app = new AppServer("codex", config.flatMap(c => ["-c", c]), { NO_PROXY: undefined, no_proxy: undefined }, join(root, "app.log"));
-  const rows: Json[] = [];
-  console.log("Run:", root);
-  try {
-    await app.initialize({ experimentalApi: true });
+  let current: (Trial & { fold: boolean }) | undefined;
+  const rewrite = (input: Json[], trial: Trial & { fold: boolean }) => compose(input, trial.step, trial.fold);
+  await withMediaServer(mode, model, () => current, rewrite, async (app, root) => {
+    const rows: Json[] = [];
     const probe = flags.includes("--probe");
     const order = probe || flags.includes("--keep-only") ? [false] : [false, true, true, false];
     for (const [idx, fold] of order.entries()) {
       const { thread, model: selected } = await app.request("thread/start", {
-        model, cwd: work, sandbox: "read-only", approvalPolicy: "never", ephemeral: true, environments: [],
+        model, cwd: join(root, "empty"), sandbox: "read-only", approvalPolicy: "never", ephemeral: true, environments: [],
         baseInstructions: "Synthetic test " + randomUUID() + ". Answer each question briefly. Never use tools. Follow the requested answer format.",
       });
       assert.equal(selected, model);
@@ -207,12 +137,7 @@ async function run() {
         console.log(row.run, row.arm, row.step, input, cached, input - cached, firstMs, row.correct ? "ok" : "miss " + row.answer);
       }
     }
-  } finally {
-    relay.close();
-    relay.closeAllConnections();
-    closeConnections();
-    await app.stop();
-  }
+  });
 }
 
 dryRun();

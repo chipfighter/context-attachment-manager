@@ -2,6 +2,8 @@
 
 [中文报告](README_CN.md) · [Per-request data](results.csv) · [Technical notes in Chinese](../../docs/media-cache.md)
 
+The [four-policy follow-up (Chinese)](policies.md) adds a size threshold and real Codex compaction. Its [144 requests](policies.csv) include usage for all 16 compactions. On the first text request after compaction, replacing old media retained the same number of cached tokens as keeping everything and saved 1,547–1,666 uncached input tokens across the four comparisons.
+
 On December 12, 2026, we compared retaining media in every request with replacing earlier media in two batches. Each model ran four independent eight-request conversations in the order keep, batch, batch, keep. Each row aggregates two conversations, including the initial requests. Both models ran at low reasoning effort through Codex 0.177.1 on Windows with a ChatGPT login.
 
 | Input and model | Policy | Input tokens | Cached | Cached share | Uncached | Compressed request bodies |

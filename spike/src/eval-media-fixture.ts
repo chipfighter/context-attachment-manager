@@ -24,14 +24,16 @@ const loud = Array.from({ length: pcm.length / 2 }, (_, i) => Math.abs(pcm.readI
 assert(Math.abs(loud.indexOf(true) / 16000 - 5) < 0.01 && Math.abs(loud.lastIndexOf(true) / 16000 - 5.15) < 0.01);
 const sample = (name: string) => ff("-i", name, "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1")[3 * (30 * 320 + 235)];
 assert(sample("f08.png") > 160 && sample("f09.png") < 100);
-// The recall question concerns an entire quadrant, not the pixel used to detect the cut.
-function yellow(name: string) {
+// Both recall questions use the upper right quadrant.
+function quadrant(name: string) {
   const rgb = ff("-i", name, "-vf", "crop=160:90:160:0", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1");
-  let count = 0;
+  let yellow = 0, blue = 0;
   for (let i = 0; i < rgb.length; i += 3) {
-    if (rgb[i] > 160 && rgb[i + 1] > 160 && rgb[i + 2] < 100) count++;
+    if (rgb[i] > 160 && rgb[i + 1] > 160 && rgb[i + 2] < 100) yellow++;
+    if (rgb[i] < 100 && rgb[i + 1] < 100 && rgb[i + 2] > 160) blue++;
   }
-  return count;
+  return { yellow, blue };
 }
-assert(yellow("f09.png") > 5 * yellow("f08.png"));
+const first = quadrant("f08.png"), second = quadrant("f09.png");
+assert(second.yellow > 5 * first.yellow && first.blue > 5 * second.blue);
 console.log(cwd);

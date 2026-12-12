@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+后续的[四种省略策略对照](policies.md)加入体积阈值和真实上下文压缩，单独记录了压缩请求的命中与未命中用量。
+
 2026-12-12，Windows，Node 24.14.0，Codex CLI 0.177.1，ChatGPT 登录。这里只比较同一模型内两种保留策略。另见[技术验证记录](../../docs/media-cache.md)与[逐条结果](results.csv)。
 
 ## 主对照
