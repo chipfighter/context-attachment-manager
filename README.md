@@ -107,14 +107,16 @@ An agent's own compaction, and clearing old tool results on the API side (Anthro
 
 ## Works with
 
-Codex and Claude Code are tested and also have the panel (desktop). WorkBuddy, Gemini CLI, DeepSeek Harness and Hermes Agent are tested live with auto-select. [Google Antigravity App](INSTALL.md#google-antigravity-app) supports auto-select on Windows, macOS and Linux with your Google account. No API key is required. The remaining agents below are supported through adapters written from their code and docs, and have not been tested live yet. If you use one of them, please [tell us how it went](https://github.com/chipfighter/context-attachment-manager/issues), whether it worked or not.
+**[Google Antigravity App](INSTALL.md#google-antigravity-app) supports automatic image selection and on-demand MP4 and MP3 reads on Windows, macOS and Linux.** Sign in with your Google account. No API key is required. After Gemini reads a local video or audio file with `read_file`, CAM skips repeated uploads on follow-ups. Gemini can read the file again to check a detail.
+
+Codex and Claude Code also have the panel on desktop. WorkBuddy, Gemini CLI, DeepSeek Harness and Hermes Agent are tested live with auto-select. The remaining agents below have adapters based on their code and documentation. If you use one of them, please [tell us how it went](https://github.com/chipfighter/context-attachment-manager/issues).
 
 | Agent | What it is | Support |
 |---|---|---|
 | [Codex](https://github.com/openai/codex) | OpenAI's coding agent, desktop and CLI | Auto-select + panel, tested |
 | [Claude Code](https://github.com/anthropics/claude-code) | Anthropic's coding agent, desktop and CLI | Auto-select + panel (desktop), tested |
 | [WorkBuddy](https://www.workbuddy.cn) | Tencent's desktop AI work assistant, with CodeBuddy inside | Auto-select, tested |
-| [Google Antigravity App](https://antigravity.google/) | Google’s desktop agent, signed in with a Google account | [Auto-select, tested](INSTALL.md#google-antigravity-app) |
+| [Google Antigravity App](https://antigravity.google/) | Google’s desktop agent, signed in with a Google account | [Auto-select + on-demand MP4 and MP3](INSTALL.md#google-antigravity-app) |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Google's open-source terminal agent | Auto-select, tested |
 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | DeepSeek's agent harness where everything is a plugin | Auto-select (dsh plugin), tested |
 | [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Nous Research's open-source agent for terminal, desktop and gateways | Auto-select (Hermes plugin), tested |

@@ -116,7 +116,7 @@ Each `cam connect --apply` records the settings it changed and what they held be
 
 ### Google Antigravity App
 
-CAM supports **Google Antigravity App** on Windows, macOS and Linux. Sign in with your existing Google account to use automatic image selection. No API key is required. These steps are for the desktop agent. Antigravity IDE has a different setup.
+CAM supports automatic image selection and on-demand MP4 and MP3 reads in **Google Antigravity App** on Windows, macOS and Linux. Sign in with your existing Google account. No API key is required. These steps are for the desktop agent. Antigravity IDE has a different setup.
 
 1. Install [Node.js 24 or later](https://nodejs.org/). Download the [latest CAM release](https://github.com/chipfighter/context-attachment-manager/releases/latest) using **Source code (zip)**. Extract it to a folder you can keep. If you already have a checkout of the current release, use that folder.
 2. Open PowerShell on Windows or a terminal on macOS or Linux in the extracted folder, where you can see `plugin` and `INSTALL.md`. Run the command below. If you already run CAM for another agent, use the separate-engine commands further down.
@@ -156,7 +156,13 @@ CAM_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/CAM-Antigravity" node ./plugi
 
 **What changes**
 
-CAM adds its tool to `~/.gemini/config/mcp_config.json` (or `$GEMINI_HOME/config/mcp_config.json`). The launch command sets `CLOUD_CODE_URL` for this session. The local engine forwards requests to Google's Code Assist host. When Antigravity writes a fetched image to disk, CAM can restore the requested images from its session index. Native audio and video still pass through in full.
+CAM adds its tool to `~/.gemini/config/mcp_config.json` (or `$GEMINI_HOME/config/mcp_config.json`). The launch command sets `CLOUD_CODE_URL` for this session. The local engine forwards requests to Google's Code Assist host. When Antigravity writes a fetched image to disk, CAM can restore the requested images from its session index.
+
+**MP4 and MP3.** Ask Gemini to read a local video or audio file with `read_file`. CAM sends the first batch in full. After Gemini answers and you send a follow-up, or a different tool finishes, CAM replaces eligible media in the outgoing history with a reminder to read the original path again. A text follow-up can then skip the upload. Checking what happened in the last frame can bring back just the video.
+
+Keep the files in place. The app handles each new read. CAM can detect a missing or changed file only after a new read and can preserve the old bytes only if the app still includes them in its history. Direct uploads and ambiguous results pass through unchanged. Re-reading a file takes an extra tool call and can increase uncached input.
+
+Antigravity sends its history to CAM before CAM can reduce it. If you see HTTP 413, try fewer clips in a new chat or check the [request size limit](#long-screenshot-sessions). The default is 128 MiB including Base64 and other request content.
 
 The image selection test used real Google sign-in and model discovery with locally simulated model replies. The first turn included 28 distinct synthetic PNGs. CAM omitted all 28 on the next turn, retrieved images 1, 14 and 28 byte for byte when requested, and omitted all copies on the third turn. This test did not measure Google's model latency or quota use.
 

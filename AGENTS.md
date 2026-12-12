@@ -6,6 +6,7 @@ Context Attachment Manager（上下文素材管理器，2026-10-11 前叫 Codex 
 
 - [docs/spec.md](docs/spec.md)：目标、范围、硬约束和验收标准，是唯一的事实来源，描述当前版本。
 - [docs/design.md](docs/design.md)：技术方案，讲现在是怎么实现的。
+- [音视频上下文与前缀缓存验证](docs/media-cache.md)记录批量抽帧、音频图、原生音轨的实测结果和限制。[v0.16 方案](docs/v0.16/plan.md)处理 Antigravity App 重复上传 MP4 和 MP3 的问题。
 - [docs/v0.4/plan.md](docs/v0.4/plan.md)：Claude 桌面 Code 接入的 v0.4 变更方案；任务和验收分别见同目录的 `tasks.md`、`acceptance.md`。当前正式规格仍以 `docs/spec.md` 为准，未通过的迁移关卡不算已实现。
 - [docs/v0.5/plan.md](docs/v0.5/plan.md)：v0.5 方案，Claude Code 压缩后保留图片（已发布 0.5.0）。
 - [docs/v0.6/plan.md](docs/v0.6/plan.md)：v0.6 方案，默认开启自动选图、Claude 桌面版自动打开面板（已发布 0.6.0）。
@@ -30,7 +31,7 @@ Context Attachment Manager（上下文素材管理器，2026-10-11 前叫 Codex 
 - CHANGELOG 的每一版（也就是 Release 说明）是写给所有用户看的：开头一句话说这一版带来什么，再用白话分“新功能”“修复”“更新后要做的”“怎么测的”，讲用户能感受到的变化；内部机制、token 数、版本号细节等写给工程师的内容，放进最后一个折叠的 `<details>` 技术细节里（用户 2026-11-01 定）。
 - 先在 Windows 上开发和测试。技术栈用 TypeScript/Node。
 - 界面开发：Claude 自己截图检查效果；做到界面的关键节点时，截图给用户看，停下来等反馈再继续（用户 2026-09-24 确认）。
-- 测试时调用模型一律用 `gpt-6-sol`，推理强度 `low`，包括脚本自测和桌面版测试，为了省 token（用户 2026-09-24 要求）。
+- Codex 脚本自测和桌面版测试默认用 `gpt-6.2-sol`，推理强度 `low`。下条规定的多模型自测仍按原清单执行。仅在 2026-12-12 这轮原生音视频前缀缓存评测中，用户允许使用 `gpt-6.3-astra`，推理强度 `low`。
 - 界面和提示文字分简体中文、英文两份：面板的在 `plugin/src/panel/panel.html` 的文字表里，插件服务和命令行的在 `plugin/src/core/messages.ts`。新增或修改文字时两份一起改，单元测试会检查条目一一对应。改发给模型的占位符和说明（`plugin/src/core/words.ts`）时，中文、英文（`--lang en`）各跑一次 `spike/src/v01-placeholder-selftest.ts`（用户 2026-09-25 要求）和 `spike/src/v01-needs-selftest.ts`（没有名字的工具截图全部取消后，模型能不能按编号要图、面板能不能认出来；用户 2026-09-26 要求）；改的是自动选图的文字（自动版的占位符和说明、`cam_view_image` 的说明和返回的文字）时，再跑 `spike/src/v03-auto-selftest.ts`（模型该取图时会不会取、不该取时会不会不取；用户 2026-10-06 要求）；改的是特征行说明时，再跑 `spike/src/v08-features-selftest.ts`（模型会不会给新图写特征行、照原话记评价、正文里不提，压缩后能不能靠特征行拿对图；v0.8）；改的是压缩后放回的说明和清单时，再跑 `spike/src/v10-compaction-selftest.ts`（Codex 压缩之后，模型能不能靠清单认出之前的图、要看原图时按编号取对；v0.10）。这些自测三个 GPT-6 模型都要跑：`gpt-6-sol`、`gpt-6-luna`、`gpt-6-astra`，推理强度 low，用环境变量 `CAM_TEST_MODEL` 切换（用户 2026-09-28 要求）。自测在用户的 Codex 里建的任务，测完由脚本自动归档，不留给用户手动整理（用户 2026-09-28 要求）；遗留的可以用 `spike/scripts/archive-test-threads.ts` 归档。
 - 分工：Claude 维护 `docs/` 下的规格和方案，并负责开发和测试（阶段 0 的 T0–T2 由 Codex 完成；测试需要在 Codex 之外启动 app-server，所以从 T3 起改由 Claude 执行）。其他协作者不修改 spec.md 和 design.md。
 

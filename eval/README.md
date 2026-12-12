@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README_CN.md)
 
-Also: [a long task in Claude Code, compacted twice and then forked](long-task/README.md) (2026-11-01).
+Related evaluations include [media history and prompt caching in Codex](media-cache/README.md) (2026-12-12) and [a long task in Claude Code, compacted twice and then forked](long-task/README.md) (2026-11-01).
 
 Run on 2026-10-24. Plugin 0.9.0, plus 0.7.1 for comparison. Codex app-server from Codex desktop (`codex-cli 0.163.0-alpha.11`), model `gpt-6-sol` at low reasoning effort, Windows 11. This is a small test: one scenario, one final run per setup, plus two pilot runs that shaped it.
 
@@ -114,7 +114,9 @@ Leaving the earlier images out takes about 14k tokens off the context. But every
 
 ## Run it yourself
 
-It needs Windows with Codex desktop (the script uses its bundled app-server), a ChatGPT login with access to `gpt-6-sol`, and Node 24. It creates test tasks named `[CAM测试] 评测 …` in your Codex and archives them at the end. The images are drawn by the script, so nothing needs downloading.
+You need Windows with Codex desktop (the script uses its bundled app-server), Node 24, and a ChatGPT login with access to the selected model. The script now defaults to `gpt-6.2-sol` at low reasoning effort. To use the model from the October 2026 run, set `CAM_TEST_MODEL=gpt-6-sol`.
+
+The script creates test tasks named `[CAM测试] 评测 …` in your Codex and archives them at the end. It draws the images locally, so nothing needs downloading.
 
 ```bash
 mkdir -p local/eval/v0.7.1 && git archive v0.7.1 plugin | tar -x -C local/eval/v0.7.1

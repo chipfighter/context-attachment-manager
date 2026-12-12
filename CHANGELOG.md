@@ -2,6 +2,37 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.16.0] - 2026-12-13
+
+Google Antigravity App can now skip uploading the same MP4 and MP3 files on every follow-up and read them again when Gemini needs a closer look.
+
+### New
+
+- On Windows, macOS and Linux, ask Gemini to read local videos and audio files with `read_file`. It gets the first batch in full. You can then ask for a summary without sending those files again, or check a sound without uploading the video.
+- On Windows, one command starts CAM and opens Antigravity. A desktop shortcut is optional. On macOS, open **Antigravity (CAM)** from Applications.
+
+### Fixed
+
+- When Antigravity saves a large image to disk and returns only its path, CAM can now send Gemini the requested image from the session index.
+- Thanks to [@lin-coco](https://github.com/lin-coco) for reporting the repeated uploads in [#28](https://github.com/chipfighter/context-attachment-manager/issues/28) and contributing the [image fix](https://github.com/chipfighter/context-attachment-manager/pull/31) and [launcher improvements](https://github.com/chipfighter/context-attachment-manager/pull/32).
+
+### After updating
+
+Quit Antigravity and stop its separate CAM engine. Repeat the [Antigravity setup](https://github.com/chipfighter/context-attachment-manager/blob/v0.16.0/INSTALL.md#google-antigravity-app) from the new release folder using the same data directory and port. Keep the original media files in place so Gemini can read them again.
+
+### How we tested
+
+We used a Google account and live Gemini in Antigravity App on Windows. We checked that a text follow-up skipped both files and that Gemini could read each file separately to answer questions about the picture and the sound.
+
+<details>
+<summary>Technical details</summary>
+
+CAM changes only the outgoing copy of a recognized `read_file` result. Direct uploads, partial reads and ambiguous results pass through. If a later read fails or returns different bytes, CAM preserves the versions still present in the app's history. It never opens a path from a model request.
+
+Re-reading a file can add a tool call and increase uncached input. The local 128 MiB request limit applies before the rewrite. See [request limits](https://github.com/chipfighter/context-attachment-manager/blob/v0.16.0/INSTALL.md#long-screenshot-sessions).
+
+</details>
+
 ## [0.15.1] - 2026-12-11
 
 Codex can now keep applying your image selection in longer screenshot-heavy chats, even when the history grows past the old size limit.

@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**
 
-另见：[Claude Code 里一段长任务，压缩两次再分叉](long-task/README_CN.md)（2026-11-01）。
+另两份评测分别记录了 [Codex 音视频前缀缓存](media-cache/README_CN.md)（2026-12-12）和 [Claude Code 里一段长任务，压缩两次再分叉](long-task/README_CN.md)（2026-11-01）。
 
 2026-10-24 测试。插件 0.9.0，另拿 0.7.1 作对照。Codex 用的是 Codex 桌面版自带的 app-server（`codex-cli 0.163.0-alpha.11`），模型 `gpt-6-sol`，推理强度 low，系统 Windows 11。这是一次小测试：只有一个场景，每组正式跑了一次，前面另有两次试跑，场景就是靠它们改出来的。
 
@@ -114,7 +114,9 @@
 
 ## 自己跑一遍
 
-需要 Windows 和 Codex 桌面版（脚本用它自带的 app-server）、能用 `gpt-6-sol` 的 ChatGPT 登录，以及 Node 24。脚本会在你的 Codex 里建名为 `[CAM测试] 评测 …` 的测试任务，测完自动归档。图片由脚本现画，不用下载。
+需要 Windows 和 Codex 桌面版（脚本用它自带的 app-server）、Node 24，以及能用所选模型的 ChatGPT 账号。脚本现在默认用 `gpt-6.2-sol`，推理强度 `low`。要使用 2026 年 10 月评测时的模型，可以设置环境变量 `CAM_TEST_MODEL=gpt-6-sol`。
+
+脚本会在你的 Codex 里建名为 `[CAM测试] 评测 …` 的测试任务，测完自动归档。图片由脚本现画，不用下载。
 
 ```bash
 mkdir -p local/eval/v0.7.1 && git archive v0.7.1 plugin | tar -x -C local/eval/v0.7.1
