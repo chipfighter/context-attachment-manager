@@ -61,12 +61,34 @@ class Payload {
 
 export type InlinePayloads = ReadonlyMap<string, Payload>;
 
+// Only protocol parts carry media. Tool arguments and structured results can
+// contain arbitrary JSON, including their own "contents" or "inlineData" fields.
+type Scope = "root" | "request" | "contents" | "content" | "parts" | "part" | "functionResponse"
+  | "responseParts" | "responsePart" | "inlineData" | "other";
+
+function scopeOf(parent: Scope | undefined, key: string, array: boolean): Scope {
+  if (array) {
+    if ((parent === "root" || parent === "request") && key === "contents") return "contents";
+    if (parent === "content" && key === "parts") return "parts";
+    if (parent === "functionResponse" && key === "parts") return "responseParts";
+  } else {
+    if (parent === undefined) return "root";
+    if (parent === "root" && key === "request") return "request";
+    if (parent === "contents") return "content";
+    if (parent === "parts") return "part";
+    if (parent === "part" && key === "functionResponse") return "functionResponse";
+    if (parent === "responseParts") return "responsePart";
+    if ((parent === "part" || parent === "responsePart") && key === "inlineData") return "inlineData";
+  }
+  return "other";
+}
+
 export function antigravityRequestReader() {
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const metadataLimit = requestLimit(false);
   const prefix = "@cam-" + randomUUID() + "-";
   const payloads = new Map<string, Payload>();
-  const inline: boolean[] = [];
+  const scopes: Scope[] = [];
   let members = 0;
   let text = "", literal = "", key = "";
   let quoted = false, escaped = false, colon = false, data = false;
@@ -114,14 +136,15 @@ export function antigravityRequestReader() {
         if (payload || (data && literal.length >= BLOCK)) flush(true);
         else {
           text += '"' + literal + '"';
-          if (literal.length <= 60) key = literal.includes("\\") ? JSON.parse('"' + literal + '"') : literal;
+          // Each character of a key can use a six-character unicode escape.
+          if (literal.length <= "functionResponse".length * 6) key = literal.includes("\\") ? JSON.parse('"' + literal + '"') : literal;
         }
         literal = "";
         quoted = false;
         start = at;
       } else if (hit[0] === '"') {
         text += chunk.slice(start, hit.index);
-        data = colon && key === "data" && inline.at(-1) === true;
+        data = colon && key === "data" && scopes.at(-1) === "inlineData";
         quoted = true;
         colon = false;
         key = "";
@@ -130,8 +153,8 @@ export function antigravityRequestReader() {
         members++;
         colon = true;
       } else {
-        if (hit[0] === "{" || hit[0] === "[") inline.push(hit[0] === "{" && colon && key === "inlineData");
-        if (hit[0] === "}" || hit[0] === "]") inline.pop();
+        if (hit[0] === "{" || hit[0] === "[") scopes.push(scopeOf(scopes.at(-1), colon ? key : "", hit[0] === "["));
+        if (hit[0] === "}" || hit[0] === "]") scopes.pop();
         key = "";
         colon = false;
       }
@@ -178,7 +201,7 @@ export function antigravityRequestReader() {
     },
     finish() {
       scan(decoder.decode());
-      if (quoted || inline.length) throw new Error("incomplete Gemini request");
+      if (quoted || scopes.length) throw new Error("incomplete Gemini request");
       if (Buffer.byteLength(text) > metadataLimit) throw new BodyTooLarge(metadataLimit);
       if (hasUnsafeInteger(text)) throw new Error("unsafe integer");
       const json: Json = JSON.parse(text, (_key, value) => {

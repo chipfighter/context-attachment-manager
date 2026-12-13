@@ -20,8 +20,10 @@ test("Antigravity scanner handles split UTF-8, keys, quotes, escapes and base64 
   const example = JSON.stringify({ inlineData: { data: "keep me" } });
   const expected = {
     text: '🐧 "inlineData" \\ ' + example,
-    nested: [{ inlineData: { mimeType, data, extra: { data: "plain" } } }],
-    echo: { inlineData: { data, mimeType } },
+    contents: [{ parts: [
+      { inlineData: { mimeType, data, extra: { data: "plain" } } },
+      { functionResponse: { parts: [{ inlineData: { data, mimeType } }] } },
+    ] }],
     other: { data: "x".repeat(70_000) }, id: "9007199254740993",
   };
   const wire = JSON.stringify(expected, null, 2).replace('"inlineData": {', '"inline\\u0044ata": {')
@@ -30,7 +32,9 @@ test("Antigravity scanner handles split UTF-8, keys, quotes, escapes and base64 
     const { reader, parsed } = parse(Buffer.from(wire), step);
     assert.equal(reader.payloads.size, 1);
     assert.ok(!parsed.text.includes(data));
-    assert.deepEqual(imageDigest(parsed.json.echo, "", mimeType), imageDigest({}, data, mimeType));
+    for (const part of [parsed.json.contents[0].parts[0], parsed.json.contents[0].parts[1].functionResponse.parts[0]]) {
+      assert.deepEqual(imageDigest(part, "", mimeType), imageDigest({}, data, mimeType));
+    }
     for (const text of [parsed.text, JSON.stringify(parsed.json)]) {
       const out = reader.materialize(text, 1_000_000);
       assert.ok(isDeepStrictEqual(JSON.parse(out.toString()), expected));
@@ -62,10 +66,11 @@ test("Antigravity streamed and buffered rewrites agree across escaped rereads an
 });
 
 test("Antigravity never repairs corrupt data or forwards unsafe numbers from a streamed request", () => {
-  const prefix = '{"inlineData":{"data":"' + "A".repeat(70_000);
-  for (const suffix of ['\\u0021"}}', '!!"}}', 'AA=A"}}', '"},"id":9007199254740993}', '"},"id":1e999}', 'AA']) {
-    assert.throws(() => parse(Buffer.from(prefix + suffix)));
+  const prefix = '{"contents":[{"parts":[{"inlineData":{"data":"' + "A".repeat(70_000);
+  const end = '}]}]}';
+  for (const suffix of ['\\u0021"}', '!!"}', 'AA=A"}', '-_AA"}', '\\nAAA"}', '"},"id":9007199254740993', '"},"id":1e999', 'AA']) {
+    assert.throws(() => parse(Buffer.from(prefix + suffix + end)));
   }
-  assert.throws(() => parse(Buffer.concat([Buffer.from(prefix), Buffer.from([0xff]), Buffer.from('"}}')])));
-  assert.throws(() => parse(Buffer.from(prefix + '","d\\u0061ta":"AAAA"}}')), /ambiguous/);
+  assert.throws(() => parse(Buffer.concat([Buffer.from(prefix), Buffer.from([0xff]), Buffer.from('"}' + end)])));
+  assert.throws(() => parse(Buffer.from(prefix + '","d\\u0061ta":"AAAA"}' + end)), /ambiguous/);
 });
