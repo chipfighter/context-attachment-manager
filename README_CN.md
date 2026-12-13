@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>让 AI 智能体里图多的长对话，不再越聊越慢。</b><br>支持 Codex、Claude Code、Google Antigravity App、WorkBuddy、Gemini CLI、DeepSeek Harness、Hermes Agent 等平台。之前的图换成带编号的一行占位；模型要看哪张，按编号取回原图，对话压缩之后也一样。</p>
+<p align="center"><b>旧图不用反复上传，长对话也能保持流畅。</b><br>在 Codex、Claude Code、Google Antigravity App 等平台，CAM 自动把旧图换成简短的编号。模型需要时按编号取回原图，对话压缩后也一样。在 Antigravity 里，Gemini 还能按需重读本地 MP4 和 MP3。</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="版本"></a>
@@ -41,7 +41,7 @@
 帮我安装 Context Attachment Manager 插件，按这里的说明来：https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
 ```
 
-装好后重启 Agent。Claude 桌面版需要新建一个 Code 会话。使用 **[Google Antigravity App](INSTALL.md#google-antigravity-app)** 时，先完全退出应用，再用 CAM 给出的命令启动，照常用 Google 账号登录。
+装好后重启 Agent。Claude 桌面版需要新建一个 Code 会话。使用 **[Google Antigravity App](INSTALL.md#google-antigravity-app)** 时，先完全退出应用。macOS 用户打开 **Antigravity (CAM)**，Windows 和 Linux 用户按 CAM 给出的命令启动，照常用 Google 账号登录。
 
 手动操作请看[安装、更新和卸载说明](INSTALL.md)（英文）。Codex 和 Claude Code 会在后台自动更新插件，下次启动时生效。
 
@@ -77,6 +77,7 @@
 
 - **Codex**：一段有九张关键帧的对话涨到 42.4 MB，重启或压缩之后发不出去；装上插件，同样的请求是 0.12 MB。
 - **Claude Code（Sonnet 5.5）**：一段 16 轮的短片任务，图只在对话里，压缩之后再问这些图：装插件 20 题全对，不装插件对 8 题；最大一次请求是 41,859 个 token，不装是 110,671 个，花费差不多。
+- 在 **Google Antigravity App** 的[真机测试](docs/v0.16/plan.md)中，Gemini 看完视频后，下一轮文字追问的请求从 8.39 MB 降到 72 KB。问到画面颜色时，Gemini 自己重读了视频，答对了颜色顺序。
 
 结果和复现步骤见 [Codex 对比评测](eval/README_CN.md)、[Claude Code 压缩评测](eval/compaction/README_CN.md)和 [Claude Code 长任务评测](eval/long-task/README_CN.md)。
 
@@ -107,7 +108,9 @@ Agent 自带的压缩、API 侧清理旧工具结果（例如 Anthropic 的 cont
 
 ## 支持的平台
 
-**[Google Antigravity App](INSTALL.md#google-antigravity-app) 在 Windows、macOS 和 Linux 上都支持自动选图和按需重读 MP4、MP3。** 用 Google 账号登录即可，无需 API Key。CAM 在后台自动处理大请求。Gemini 用 `read_file` 读取的音视频会保留到本轮结束。后续追问时，CAM 省略重复上传的内容，Gemini 可以单独重读需要的文件。
+**[Google Antigravity App](INSTALL.md#google-antigravity-app) 在 Windows、macOS 和 Linux 上都支持自动选图和按需重读 MP4、MP3。** 用 Google 账号登录即可，无需 API Key。
+
+CAM 在后台自动处理大请求。Gemini 用 `read_file` 读取的 MP4 和 MP3 会保留到本轮结束。后续追问时，CAM 省略重复上传的内容，Gemini 可以单独重读需要的文件。请把原文件保留在原路径。直接上传的音视频附件仍会照常发送。
 
 Codex 和 Claude Code 已实测，桌面版还带面板。WorkBuddy、Gemini CLI、DeepSeek Harness 和 Hermes Agent 的自动选图也已实测跑通。其余平台按各自的代码和文档接入，尚未实测。欢迎[告诉我们用起来怎么样](https://github.com/chipfighter/context-attachment-manager/issues)。
 
@@ -150,7 +153,7 @@ Context Attachment Manager 只在图片出现的下一轮把它换成固定的�
 
 ### 电脑操作（computer use）、浏览器操作（browser use）的大量截图也能管吗？
 
-能。电脑操作或浏览器工具在同一轮里返回大量截图时，较早的截图会分批换成占位，最新的几张照常发送，避免上下文和 token 迅速膨胀；模型可以把相近的一串截图记成一行，需要时按编号取回任意一张原图。
+能。在 Codex 和 Claude Code 里，如果工具一次返回 18 张截图，模型第一次就能看到全部 18 张。随着任务推进，CAM 可以把较早的截图整批换成占位。需要再看哪一张，模型按编号取回原图即可。
 
 ### PDF 也能管吗？能减少 Claude Code 读 PDF 的 token 消耗吗？
 
@@ -162,10 +165,10 @@ Claude Code 里能。Claude Code 读进来的 PDF，默认每发一条消息都�
 
 ### 支持哪些 AI 智能体？多个会话能共用一个本地引擎吗？收费吗？
 
-Codex、Claude Code、WorkBuddy、Gemini CLI、DeepSeek Harness 和 Hermes Agent 已实测（OpenCode、pi、Qwen Code、Cline、Kilo Code、goose、Cherry Studio 也提供接入，尚未实测）。[Google Antigravity App](INSTALL.md#google-antigravity-app) 支持用 Google 账号登录后自动选图，无需 API Key。走本地代理的平台共用一个本地引擎和 MCP 服务（`cam_view_image`），并按会话隔离图片编号，多个会话同时跑也不会串图；DeepSeek Harness 和 Hermes Agent 则直接作为原生进程内插件运行。项目开源，使用 MIT 许可证，不收费。
+Codex、Claude Code、Google Antigravity App、WorkBuddy、Gemini CLI、DeepSeek Harness 和 Hermes Agent 已实测。各平台的功能和其他接入方式见[支持的平台](#支持的平台)。走本地代理的平台共用一个本地引擎和 MCP 服务（`cam_view_image`），图片编号按会话隔离，多个会话同时跑也不会串图。DeepSeek Harness 和 Hermes Agent 直接作为原生进程内插件运行。项目开源，使用 MIT 许可证，不收费。
 
 ### 怎么安装？要用终端吗？
 
-大多数 Agent 只要收到[上面的安装请求](#三步用起来)就能自己安装。Codex 也可以从插件页安装。使用 [Google Antigravity App](INSTALL.md#google-antigravity-app) 时，在 Windows 上打开 PowerShell，在 macOS 或 Linux 上打开终端，然后按提示启动 CAM 和应用。
+大多数 Agent 只要收到[上面的安装请求](#三步用起来)就能自己安装。Codex 也可以从插件页安装。[Google Antigravity App](INSTALL.md#google-antigravity-app) 初次配置需要终端。之后，macOS 用户在“应用程序”里打开 **Antigravity (CAM)** 即可。Windows 用户运行一条 PowerShell 命令就能启动，也可以选装快捷方式。Linux 用户在两个终端里分别运行提示的两条命令。
 
 <p align="center"><sub><a href="CHANGELOG.md">更新记录</a> · <a href="CONTRIBUTING.md">参与开发</a> · <a href="LICENSE">MIT 许可证</a></sub></p>

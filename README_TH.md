@@ -92,6 +92,8 @@ For the original, call cam_view_image with "IMG-004".
 
 ทดสอบแล้วกับ Codex และ Claude Code โดยแผงรูปภาพใช้ได้ในแอปเดสก์ท็อป Codex และ Claude ส่วน WorkBuddy, Gemini CLI, DeepSeek Harness และ Hermes Agent ทดสอบการใช้งานจริงแล้วสำหรับโหมดเลือกรูปอัตโนมัติ [Google Antigravity App](INSTALL.md#google-antigravity-app) รองรับการเลือกรูปภาพอัตโนมัติบน Windows, macOS และ Linux เมื่อลงชื่อเข้าใช้ด้วยบัญชี Google โดยไม่ต้องใช้คีย์ API เอเจนต์ที่เหลือรองรับการเลือกรูปอัตโนมัติผ่านตัวเชื่อมต่อที่ยังไม่ได้ทดสอบใช้งานจริง
 
+ใน Antigravity นั้น Gemini ใช้ไฟล์ MP4 และ MP3 ที่เปิดด้วย `read_file` ได้จนจบรอบ เมื่อคุณถามต่อ CAM จะไม่อัปโหลดไฟล์เดิมซ้ำ และ Gemini จะเปิดอ่านเฉพาะไฟล์ที่จำเป็นอีกครั้งได้ โปรดเก็บไฟล์ต้นฉบับไว้ที่พาธเดิม การจัดการวิดีโอและเสียงที่คุณอัปโหลดโดยตรงยังคงเหมือนเดิม
+
 [Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Google Antigravity App](https://antigravity.google/) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
 
 ดูวิธีตั้งค่าใน [INSTALL.md](INSTALL.md#other-agents) ถ้าลองใช้ตัวเชื่อมต่อเหล่านี้ [บอกผลให้เราทราบ](https://github.com/chipfighter/context-attachment-manager/issues) หากต้องการเชื่อมต่อเอเจนต์อื่น ดู [ADAPTERS.md](ADAPTERS.md)

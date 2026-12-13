@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>Keep long, image-heavy chats in AI agents fast.</b><br>Works with Codex, Claude Code, Google Antigravity App, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent, and more. Earlier images become one-line placeholders with an ID; when the model needs one again, it fetches the original by its ID, also after the chat is compacted.</p>
+<p align="center"><b>Keep long chats fast by skipping repeated image uploads.</b><br>In Codex, Claude Code, Google Antigravity App and other agents, CAM replaces earlier images with short IDs. The model can fetch the originals when needed, even after compaction. In Antigravity, Gemini can also reopen local MP4 and MP3 files on demand.</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="Release"></a>
@@ -41,7 +41,7 @@
 Install Context Attachment Manager for me, following https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
 ```
 
-Then restart the agent. In Claude Desktop, start a new Code session. In **[Google Antigravity App](INSTALL.md#google-antigravity-app)**, quit the app completely and use the launch command CAM prints. Sign in with your Google account as usual.
+Then restart the agent. In Claude Desktop, start a new Code session. For **[Google Antigravity App](INSTALL.md#google-antigravity-app)**, quit the app completely and reopen it with **Antigravity (CAM)** on macOS or the commands CAM prints on Windows and Linux. Sign in with your Google account as usual.
 
 For manual setup, see [installation, updates and uninstall](INSTALL.md). In Codex and Claude Code, updates install in the background and take effect the next time the agent starts.
 
@@ -77,6 +77,7 @@ In **Codex**, open **Context Assets** in the task's side panel. In **Claude Desk
 
 - **Codex**: a chat with nine keyframes grew to 42.4 MB and could not be sent after a restart or a compaction; with the plugin the same requests were 0.12 MB.
 - **Claude Code (Sonnet 5.5)**: in a 16-turn short-film task whose images exist only in the conversation, we compacted the chat and then asked about the images. With the plugin it answered 20 of 20 questions correctly; without it, 8 of 20. Its largest request was 41,859 tokens instead of 110,671, at about the same cost.
+- **Google Antigravity App** — In a [live Gemini test](docs/v0.16/plan.md), CAM reduced a text follow-up from 8.39 MB to 72 KB after Gemini watched a video. When we asked about the colors, Gemini reopened the video on its own and got the sequence right.
 
 See the [Codex comparison](eval/README.md), the [Claude Code compaction comparison](eval/compaction/README.md) and the [Claude Code long-task comparison](eval/long-task/README.md) for the results and reproduction steps.
 
@@ -107,7 +108,9 @@ An agent's own compaction, and clearing old tool results on the API side (Anthro
 
 ## Works with
 
-**[Google Antigravity App](INSTALL.md#google-antigravity-app) supports automatic image selection and on-demand MP4 and MP3 reads on Windows, macOS and Linux.** Sign in with your Google account. No API key is required. CAM handles large requests in the background. Gemini keeps the files it reads with `read_file` while it works. On follow-ups, CAM skips repeated uploads and Gemini can reopen just the file it needs.
+**[Google Antigravity App](INSTALL.md#google-antigravity-app) supports automatic image selection and on-demand MP4 and MP3 reads on Windows, macOS and Linux.** Sign in with your Google account. No API key is required.
+
+CAM handles large requests in the background. MP4 and MP3 files Gemini opens with `read_file` stay available for the entire turn. On follow-ups, CAM skips repeated uploads and Gemini can reopen just the file it needs. Keep the originals at the same paths. CAM leaves directly uploaded audio and video unchanged.
 
 Codex and Claude Code also have the panel on desktop. WorkBuddy, Gemini CLI, DeepSeek Harness and Hermes Agent are tested live with auto-select. The remaining agents below have adapters based on their code and documentation. If you use one of them, please [tell us how it went](https://github.com/chipfighter/context-attachment-manager/issues).
 
@@ -150,7 +153,7 @@ Yes. Every image has an ID such as `IMG-001`, and the model notes one line on ea
 
 ### Does it handle the many screenshots from computer use and browser use?
 
-Yes. When computer-use or browser-use tools return dozens of screenshots in one turn, older ones become placeholders in batches while the newest few stay in full, preventing rapid context and token bloat. The model can note a run of similar screenshots in one line and fetch any exact screenshot back by its ID.
+Yes. In Codex and Claude Code, if a tool returns 18 screenshots at once, the model sees all 18 together. As it works, CAM can replace older batches with placeholders. The model can fetch any screenshot again by ID.
 
 ### Does it reduce PDF token usage and handle large PDFs?
 
@@ -162,10 +165,10 @@ No. The plugin runs on your computer. Your original images and chat history stay
 
 ### Which AI agents does it work with, and does one shared proxy serve multiple sessions?
 
-Codex, Claude Code, WorkBuddy, Gemini CLI, DeepSeek Harness and Hermes Agent are tested live (OpenCode, pi, Qwen Code, Cline, Kilo Code, goose and Cherry Studio also have adapters that we have not tested live yet). [Google Antigravity App](INSTALL.md#google-antigravity-app) supports auto-select with your Google account. No API key is required. Proxy-based agents share one local engine and MCP server (`cam_view_image`) across concurrent sessions with session-bound image IDs so sessions never mix up images; DeepSeek Harness and Hermes Agent run as native in-process plugins. It is free and open source under the MIT license.
+We've tested Codex, Claude Code, Google Antigravity App, WorkBuddy, Gemini CLI, DeepSeek Harness and Hermes Agent live. See the [agent list](#works-with) for features and other adapters. Proxy-based agents share one local engine and MCP server (`cam_view_image`) across concurrent sessions. Image IDs are scoped to each session. DeepSeek Harness and Hermes Agent run as native in-process plugins. CAM is free and open source under the MIT license.
 
 ### How do I install it? Do I need a terminal?
 
-For most agents, just send the [installation request](#get-started-in-three-steps) above. In Codex you can also install from the Plugins page. For [Google Antigravity App](INSTALL.md#google-antigravity-app), use PowerShell on Windows or a terminal on macOS or Linux to start CAM and launch the app.
+For most agents, just send the [installation request](#get-started-in-three-steps) above. In Codex you can also install from the Plugins page. [Google Antigravity App](INSTALL.md#google-antigravity-app) needs a terminal for setup. After that, open **Antigravity (CAM)** from Applications on macOS, use one PowerShell command or an optional shortcut on Windows, or run the two printed commands in separate terminals on Linux.
 
 <p align="center"><sub><a href="CHANGELOG.md">Changelog</a> · <a href="CONTRIBUTING.md">Contributing</a> · <a href="LICENSE">MIT License</a></sub></p>
