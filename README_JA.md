@@ -107,12 +107,14 @@ For the original, call cam_view_image with "IMG-004".
 
 Codex と Claude Code は動作確認済みで、Codex と Claude Desktop にはパネルもあります。WorkBuddy、Gemini CLI、DeepSeek Harness、Hermes Agent も自動選択の動作を実機で確認済みです。[Google Antigravity App](INSTALL.md#google-antigravity-app) は Windows、macOS、Linux に対応しています。Google アカウントでログインすると画像の自動選択が使えます。API キーは不要です。残りのエージェントは各エージェントのコードとドキュメントをもとに接続層を書きましたが、まだ実機では試していません。お使いの方は、動いたかどうか[ぜひ教えてください](https://github.com/chipfighter/context-attachment-manager/issues)。
 
+Antigravity では、Gemini が `read_file` で開いた MP4 や MP3 をそのターンの最後まで参照できます。続けて質問すると、CAM が同じファイルの再送を省き、Gemini は必要なファイルだけを読み直せます。元のファイルは同じパスに残してください。直接アップロードした動画や音声の扱いは変わりません。
+
 | エージェント | 概要 | 対応状況 |
 |---|---|---|
 | [Codex](https://github.com/openai/codex) | OpenAI のコーディングエージェント（デスクトップ版・CLI） | 自動選択＋パネル、動作確認済み |
 | [Claude Code](https://github.com/anthropics/claude-code) | Anthropic のコーディングエージェント（デスクトップ版・CLI） | 自動選択＋パネル（デスクトップ版）、動作確認済み |
 | [WorkBuddy](https://www.workbuddy.cn) | Tencent のデスクトップ AI アシスタント（CodeBuddy 内蔵） | 自動選択、動作確認済み |
-| [Google Antigravity App](https://antigravity.google/) | Google アカウントでログインできるデスクトップエージェント | [画像の自動選択、動作確認済み](INSTALL.md#google-antigravity-app) |
+| [Google Antigravity App](https://antigravity.google/) | Google アカウントでログインできるデスクトップエージェント | [画像の自動選択と必要に応じた MP4・MP3 の再読み込み](INSTALL.md#google-antigravity-app) |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Google のオープンソースのターミナル型エージェント | 自動選択、動作確認済み |
 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | すべてがプラグインの DeepSeek のエージェント基盤 | 自動選択（dsh プラグイン）、動作確認済み |
 | [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Nous Research のターミナル・デスクトップ・ゲートウェイ向けオープンソースエージェント | 自動選択（Hermes プラグイン）、動作確認済み |
