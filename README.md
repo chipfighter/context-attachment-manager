@@ -107,7 +107,7 @@ An agent's own compaction, and clearing old tool results on the API side (Anthro
 
 ## Works with
 
-**[Google Antigravity App](INSTALL.md#google-antigravity-app) supports automatic image selection and on-demand MP4 and MP3 reads on Windows, macOS and Linux.** Sign in with your Google account. No API key is required. After Gemini reads a local video or audio file with `read_file`, CAM skips repeated uploads on follow-ups. Gemini can read the file again to check a detail.
+**[Google Antigravity App](INSTALL.md#google-antigravity-app) supports automatic image selection and on-demand MP4 and MP3 reads on Windows, macOS and Linux.** Sign in with your Google account. No API key is required. CAM handles large requests in the background. Gemini keeps the files it reads with `read_file` while it works. On follow-ups, CAM skips repeated uploads and Gemini can reopen just the file it needs.
 
 Codex and Claude Code also have the panel on desktop. WorkBuddy, Gemini CLI, DeepSeek Harness and Hermes Agent are tested live with auto-select. The remaining agents below have adapters based on their code and documentation. If you use one of them, please [tell us how it went](https://github.com/chipfighter/context-attachment-manager/issues).
 

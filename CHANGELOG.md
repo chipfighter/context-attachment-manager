@@ -2,6 +2,39 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.16.1] - 2026-12-13
+
+CAM now handles larger media collections in Antigravity chats and keeps tool images together in Codex and Claude Code.
+
+### New
+
+- CAM can process larger Antigravity requests in the background. If a follow-up used to hit the local size limit, try it again in the same chat.
+
+### Fixed
+
+- In Antigravity, Gemini keeps the video and audio available while it works, even if it lists files or runs a command. CAM waits until Gemini answers and you send a follow-up before skipping repeated uploads.
+- In Codex and Claude Code, automatic image selection could hide the first few frames of a long sequence before the model saw them. It now keeps each new batch together.
+- Claude Code now keeps the latest batch of images available after compaction even if the conversation summary appears twice.
+
+### After updating
+
+Quit Antigravity and stop its separate CAM engine. Repeat the [Antigravity setup](https://github.com/chipfighter/context-attachment-manager/blob/v0.16.1/INSTALL.md#google-antigravity-app) from the new release folder with the same data directory and port. If you use Codex or Claude Code, restart it after updating the plugin.
+
+### How we tested
+
+On Windows, we asked Gemini in Antigravity about the colors in a silent video and a locker number in a separate recording. It chose the right file to reopen each time and answered both questions correctly. In local tests, we replayed large requests and checked that outgoing requests included each new batch of images in full.
+
+<details>
+<summary>Technical details</summary>
+
+The default decoded request limit for Gemini in Antigravity rises from 128 MiB to 256 MiB. The limit includes Base64 data and applies before CAM removes eligible media. The remaining JSON has a 128 MiB default limit. An explicit [`CAM_MAX_BODY_MIB` setting](https://github.com/chipfighter/context-attachment-manager/blob/v0.16.1/INSTALL.md#long-screenshot-sessions) still takes precedence. Upstream limits still apply.
+
+In a Windows loopback test, the proxy reduced a 142,001,026-byte follow-up containing three previously read videos to 1,171 bytes. Plain and gzip requests produced identical decoded output. A 272,001,034-byte request was blocked locally. These tests used a simulated upstream and measured request sizes only. The live Gemini check used smaller files.
+
+Antigravity requested both frames and audio even for a silent MP4. CAM also recognizes full static MP4 reads that request frames alone. We tested that case offline.
+
+</details>
+
 ## [0.16.0] - 2026-12-13
 
 Google Antigravity App can now skip uploading the same MP4 and MP3 files on every follow-up and read them again when Gemini needs a closer look.

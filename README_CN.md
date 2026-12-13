@@ -107,7 +107,7 @@ Agent 自带的压缩、API 侧清理旧工具结果（例如 Anthropic 的 cont
 
 ## 支持的平台
 
-**[Google Antigravity App](INSTALL.md#google-antigravity-app) 在 Windows、macOS 和 Linux 上都支持自动选图和按需重读 MP4、MP3。** 用 Google 账号登录即可，无需 API Key。Gemini 用 `read_file` 读过本地视频或音频后，CAM 会在后续追问时省略重复上传的内容。需要核对画面或声音细节时，Gemini 可以单独重读对应文件。
+**[Google Antigravity App](INSTALL.md#google-antigravity-app) 在 Windows、macOS 和 Linux 上都支持自动选图和按需重读 MP4、MP3。** 用 Google 账号登录即可，无需 API Key。CAM 在后台自动处理大请求。Gemini 用 `read_file` 读取的音视频会保留到本轮结束。后续追问时，CAM 省略重复上传的内容，Gemini 可以单独重读需要的文件。
 
 Codex 和 Claude Code 已实测，桌面版还带面板。WorkBuddy、Gemini CLI、DeepSeek Harness 和 Hermes Agent 的自动选图也已实测跑通。其余平台按各自的代码和文档接入，尚未实测。欢迎[告诉我们用起来怎么样](https://github.com/chipfighter/context-attachment-manager/issues)。
 
