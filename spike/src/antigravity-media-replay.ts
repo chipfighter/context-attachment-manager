@@ -74,7 +74,8 @@ try {
 
   const sameTurn = send([...batch, call("inspect_metadata", {}), result("inspect_metadata", "2 s")],
     [fetchImage, { name: "inspect_metadata" }]);
-  check(sameTurn, [null, null]);
+  check(sameTurn, [clip, tone]);
+  assert.ok(sameTurn.body.equals(sameTurn.raw), "a later tool must not evict this turn's media");
   const messages = [...batch, { role: "model", parts: [{ text: "Reviewed both." }] }, user("Summarize your findings.")];
   const later = send(messages);
   check(later, [null, null]);

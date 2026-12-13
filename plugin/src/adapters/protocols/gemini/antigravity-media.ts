@@ -60,14 +60,15 @@ function mediaOf(part: Json, source: string): Read | null {
   const { data, mimeType: mime } = inline;
   if (mime === "video/mp4" ? !/\.mp4$/i.test(source)
     : !["audio/mpeg", "audio/mp3"].includes(mime) || !/\.mp3$/i.test(source)) return null;
-  // App 2.39 also describes the full MP4 as static frames plus audio. Do not drop ranges,
-  // named references, signatures, or unfamiliar metadata with the media.
+  // App 2.40 requests both layers even for a silent MP4. The requested layers don't
+  // describe the actual tracks. Keep ranges, references and unfamiliar metadata.
   if (Object.keys(only).length !== 1) {
     const meta = only.videoMetadata;
     const layers = meta?.contentLayers;
+    const knownLayers = Array.isArray(layers) && layers[0] === "FRAMES"
+      && (layers.length === 1 || (layers.length === 2 && layers[1] === "AUDIO"));
     if (mime !== "video/mp4" || Object.keys(only).length !== 3 || only.mediaProcessing !== "STATIC"
-      || !Array.isArray(layers) || layers.length !== 2 || layers[0] !== "FRAMES" || layers[1] !== "AUDIO"
-      || Object.keys(meta).length !== 1) return null;
+      || !knownLayers || Object.keys(meta).length !== 1) return null;
   }
   if (typeof data !== "string" || !data || data.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return null;
   return { part, source, data, mime };
@@ -104,16 +105,11 @@ export function foldReadMedia(contents: Json[], lang: Lang) {
       if (!parts.some(p => p?.functionResponse) && parts.some(p => !p?.thought && typeof p?.text === "string" && p.text.trim())) answered = true;
       continue;
     }
-    const matches = matchResults(calls, contents[index + 1]);
-    if (!calls.some(c => c.name === "read_file")) {
-      // A subsequent non-read action is evidence that the model has received the entire batch.
-      if (matches && calls.every(c => typeof c.name === "string" && c.name)) {
-        eligible.push(...pending);
-        pending = [];
-      }
-      continue;
-    }
+    // Text before another action was progress. Only a reply after the last tool
+    // followed by a new user prompt can retire the current turn's media.
     answered = false;
+    if (!calls.some(c => c.name === "read_file")) continue;
+    const matches = matchResults(calls, contents[index + 1]);
     for (const [i, call] of calls.entries()) {
       if (call.name !== "read_file") continue;
       const source = sourceOf(call);
