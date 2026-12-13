@@ -162,7 +162,7 @@ CAM adds its tool to `~/.gemini/config/mcp_config.json` (or `$GEMINI_HOME/config
 
 Keep the files in place. The app handles each new read. CAM can detect a missing or changed file only after a new read and can preserve the old bytes only if the app still includes them in its history. Direct uploads and ambiguous results pass through unchanged. Re-reading a file takes an extra tool call and can increase uncached input.
 
-Antigravity sends its history to CAM before CAM can reduce it. If you see HTTP 413, try fewer clips in a new chat or check the [request size limit](#long-screenshot-sessions). The default is 128 MiB including Base64 and other request content.
+Antigravity sends its history to CAM before CAM can reduce it. CAM automatically processes large Gemini requests in chunks. The default limit is **256 MiB** after decompression, including Base64 and other request content. If you see HTTP 413, try fewer clips in a new chat or check the [request size limit](#long-screenshot-sessions).
 
 The image selection test used real Google sign-in and model discovery with locally simulated model replies. The first turn included 28 distinct synthetic PNGs. CAM omitted all 28 on the next turn, retrieved images 1, 14 and 28 byte for byte when requested, and omitted all copies on the third turn. This test did not measure Google's model latency or quota use.
 
@@ -193,7 +193,9 @@ When reporting a failure, include the steps that reproduce it, the expected and 
 
 Codex sends its history to the local engine before CAM can apply your selection. For large Codex requests, CAM reads inline images one at a time and checks their contents against the local history. It can discard matching screenshots from memory and read back the ones you chose to send. It leaves the original history untouched.
 
-The default limit per managed request is **256 MiB for Codex** and **128 MiB for other agents**, measured after decompression. At the limit the request can still go through. Above it, CAM returns HTTP 413 locally and sends nothing to the provider. Start a new chat or reduce the number or resolution of screenshots. If CAM cannot safely finish processing a streamed request, it returns a local HTTP 400.
+For Gemini in Antigravity, CAM reads large inline images, videos and audio in chunks. It holds the original media in memory until it knows which files to send. This lets it keep earlier versions if a later read fails or returns different content. CAM uses its existing image cache for image retrieval. It does not save conversations or audio and video files to disk for this processing.
+
+The default limit per managed request is **256 MiB for Codex and for Gemini in Antigravity**, measured after decompression. Other agents and the JSON left after separating large inline media in Antigravity have a **128 MiB** default limit. At the limit the request can still go through. Above it, CAM returns HTTP 413 locally and sends nothing to the provider. Start a new chat or reduce the number or resolution of attachments. If CAM cannot safely finish processing a streamed request, it returns a local HTTP 400.
 
 To change the limit, set the environment variable `CAM_MAX_BODY_MIB` to a whole number from `1` to `512` in the environment that starts the engine. For example, `CAM_MAX_BODY_MIB=384` sets a 384 MiB limit. Quit all clients sharing that engine and relaunch them with the setting. Invalid values use the defaults. The setting applies to all managed requests in that engine. Raising it can increase memory use, especially for new or pinned images and simultaneous requests. Your provider may have a lower limit.
 

@@ -1,0 +1,174 @@
+// Real HTTP engine and synthetic Google route. The fixture redirects only the upstream TLS handshake to loopback.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import http from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
+import { gzipSync, gunzipSync } from "node:zlib";
+import { CORE_FETCH_REF_MARKER, referencedImage } from "../../plugin/src/core/request-index.ts";
+import { ANTIGRAVITY_GOOGLE_ENDPOINT, registerRoute, routeBaseUrl } from "../../plugin/src/core/routes.ts";
+import { fetchedLabel } from "../../plugin/src/core/words.ts";
+import { engineHealth } from "../../plugin/src/engine.ts";
+import { engineTestPort } from "./proxy-test-ports.ts";
+import { png } from "./testkit.ts";
+
+const MiB = 1024 ** 2;
+type Options = { gzip?: boolean; status?: number; endpoint?: string };
+
+async function fixture(t: TestContext) {
+  const port = await engineTestPort("antigravity");
+  const root = mkdtempSync(join(tmpdir(), "cam-ag-stream-"));
+  const route = registerRoute({ platform: "antigravity", baseUrl: ANTIGRAVITY_GOOGLE_ENDPOINT }, root);
+  const url = routeBaseUrl(port, route.id).replace("localhost", "127.0.0.1");
+  let calls = 0;
+  let encoding: string | undefined;
+  let raw: Buffer;
+  const upstream = http.createServer((req, res) => {
+    calls++;
+    encoding = req.headers["content-encoding"];
+    const chunks: Buffer[] = [];
+    req.on("data", chunk => chunks.push(chunk));
+    req.on("end", () => {
+      raw = Buffer.concat(chunks);
+      res.end("{}");
+    });
+  });
+  upstream.listen(0, "127.0.0.1");
+  await once(upstream, "listening");
+  const upstreamPort = (upstream.address() as { port: number }).port;
+  const child = spawn(process.execPath, [fileURLToPath(new URL("./proxy-http-fixture.ts", import.meta.url))], {
+    env: { ...process.env, CAM_DATA_DIR: root, CODEX_HOME: join(root, "codex"), CAM_LANG: "en", CAM_MAX_BODY_MIB: "8",
+      CAM_TEST_PROXY_PORT: String(port), CAM_TEST_UPSTREAM_PORT: String(upstreamPort), NO_PROXY: "*", no_proxy: "*" },
+    stdio: ["ignore", "ignore", "pipe"], windowsHide: true,
+  });
+  let errors = "";
+  child.stderr.on("data", chunk => { errors += chunk; });
+  const closed = once(child, "close");
+  t.after(async () => {
+    child.kill();
+    upstream.closeAllConnections();
+    await Promise.all([closed, new Promise<void>(resolve => upstream.close(() => resolve()))]);
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const deadline = Date.now() + 10000;
+  while ((await engineHealth(port, 300))?.pid !== child.pid) {
+    assert.ok(child.exitCode === null && Date.now() < deadline, errors || "test engine did not start");
+    await sleep(30);
+  }
+  const send = async (source: string | Buffer, { gzip, status = 200, endpoint = "/v1internal:streamGenerateContent" }: Options = {}) => {
+    const before = calls;
+    const response = await fetch(url + endpoint, {
+      method: "POST", headers: { "content-type": "application/json", ...(gzip && { "content-encoding": "gzip" }) },
+      body: gzip && typeof source === "string" ? gzipSync(source) : source, signal: AbortSignal.timeout(15000),
+    });
+    const reply = await response.text();
+    assert.equal(response.status, status, reply);
+    if (status !== 200) {
+      assert.equal(calls, before, "blocked request reached upstream");
+      assert.equal(JSON.parse(reply).error.code, status === 413 ? "cam_body_too_large" : "cam_body_processing_failed");
+      return "";
+    }
+    assert.equal(calls, before + 1);
+    assert.equal(encoding, gzip ? "gzip" : undefined);
+    return (gzip ? gunzipSync(raw) : raw).toString("utf8");
+  };
+  return { send, root };
+}
+
+const read = { name: "read_file" };
+const tools = [{ functionDeclarations: [read] }];
+const user = { role: "user", parts: [{ text: 'Review 🐧 "inlineData" and \\path.' }] };
+const reply = { role: "model", parts: [{ text: "Done." }] };
+const next = { role: "user", parts: [{ text: "Details?" }] };
+function pair(file: string, mimeType: string, data?: string) {
+  const video = mimeType === "video/mp4";
+  const media = { inlineData: { data, mimeType }, ...(video && { videoMetadata: { contentLayers: ["FRAMES"] }, mediaProcessing: "STATIC" }) };
+  return [
+    { role: "model", parts: [{ functionCall: { ...read, args: { Path: "/fixture/" + file } } }] },
+    { role: "user", parts: [{ functionResponse: { ...read, response: { output: data ? "Read." : "File missing." }, parts: data ? [media] : [] } }] },
+  ];
+}
+
+test("Antigravity streams large Gemini and Code Assist requests through the HTTP engine", async t => {
+  const { send, root } = await fixture(t);
+  const video = Buffer.alloc(1_700_000, 0xff).toString("base64");
+  const audio = Buffer.alloc(1_700_000, 5).toString("base64");
+  const clip = pair("clip.mp4", "video/mp4", video);
+  const history = [user, ...clip, ...pair("tone.mp3", "audio/mpeg", audio), reply, next];
+  const source = JSON.stringify({ request: { contents: [...history, ...clip], tools } });
+  assert.ok(Buffer.byteLength(source) > 4 * MiB && Buffer.byteLength(source) < 8 * MiB);
+
+  await t.test("gzip retries omit both old reads but deliver the new copy intact", async () => {
+    const first = await send(source, { gzip: true });
+    const contents = JSON.parse(first).request.contents;
+    assert.deepEqual(contents[0], user);
+    for (const i of [2, 4]) {
+      const fn = contents[i].parts[0].functionResponse;
+      assert.equal(fn.parts.length, 0);
+      assert.match(fn.response.output, /read_file/);
+    }
+    assert.ok(isDeepStrictEqual(contents.slice(-2), clip));
+    assert.ok(first === await send(source, { gzip: true }), "replayed gzip request changed");
+  });
+
+  await t.test("direct Gemini requests restore a changed or failed source independently", async () => {
+    const changed = video.slice(0, -4) + "AAA=";
+    for (const latest of [changed, undefined]) {
+      const reread = pair("clip.mp4", "video/mp4", latest);
+      const body = JSON.stringify({ contents: [...history, ...reread], tools });
+      const out = JSON.parse(await send(body, { endpoint: "/v1beta/models/test:generateContent" }));
+      assert.ok(isDeepStrictEqual(out.contents.slice(1, 3), clip));
+      assert.ok(isDeepStrictEqual(out.contents.slice(-2), reread));
+      assert.equal(out.contents[4].parts[0].functionResponse.parts.length, 0);
+    }
+  });
+
+  await t.test("without tools, inline media and unrelated data survive exactly", async () => {
+    const input = { request: { contents: history }, metadata: { data: audio, text: '📝 "data": "ABC"' } };
+    const escaped = JSON.stringify(input).replace("////", "\\/\\u002F//");
+    assert.ok(isDeepStrictEqual(JSON.parse(await send(escaped)), input));
+  });
+
+  await t.test("mixed requests keep an old image fetchable through the existing image index", async () => {
+    const image = Buffer.concat([png(4, 4, () => [120, 0, 90]), Buffer.alloc(300_000, 9)]).toString("base64");
+    const contents = [{ role: "user", parts: [...user.parts, { inlineData: { mimeType: "image/png", data: image } }] }, ...history.slice(1)];
+    const declarations = [read, { name: "cam_view_image", description: CORE_FETCH_REF_MARKER }];
+    const request = { contents, tools: [{ functionDeclarations: declarations }] };
+    const sent = await send(JSON.stringify({ request }), { gzip: true });
+    const match = sent.match(/(IMG-001)-([A-F0-9]{24})/);
+    assert.ok(match && !sent.includes(image) && !sent.includes(video) && !sent.includes(audio));
+    const stored = referencedImage("antigravity", match[1], match[2], root, null, null);
+    assert.ok(stored && stored.data === image);
+    const note = "[Resource offloaded to file:///fixture/media_0.png]";
+    const label = fetchedLabel({ ...stored.seen, id: match[0], name: null, label: null }, "en");
+    const output = label + "\n" + note;
+    const fetch = { role: "user", parts: [{ functionResponse: { name: "cam_view_image", response: { output } } }] };
+    const again = await send(JSON.stringify({ request: { ...request, contents: [...contents, fetch] } }));
+    const fn = JSON.parse(again).request.contents.at(-1).parts[0].functionResponse;
+    assert.ok(fn.parts?.length === 1 && fn.parts[0].inlineData.data === image);
+    assert.ok(!fn.response.output.includes(note));
+  });
+
+  await t.test("invalid streamed JSON fails locally", async () => {
+    await send(source.slice(0, -1), { status: 400 });
+  });
+  await t.test("unsafe streamed integers fail locally", async () => {
+    await send(source.slice(0, -1) + ',"id":9007199254740993}', { gzip: true, status: 400 });
+  });
+  await t.test("invalid gzip before, during and after a large upload fails locally", async () => {
+    await send(Buffer.alloc(5 * MiB, 0xff), { gzip: true, status: 400 });
+    await send(gzipSync(source).subarray(0, -8), { gzip: true, status: 400 });
+    await send(Buffer.concat([gzipSync(source), Buffer.from([0, 1])]), { gzip: true, status: 400 });
+  });
+  await t.test("decoded overflow fails locally, a small follow-up passes unchanged", async () => {
+    await send(source + " ".repeat(8 * MiB + 1 - Buffer.byteLength(source)), { gzip: true, status: 413 });
+    const small = JSON.stringify({ contents: [user], tools }, null, 2);
+    assert.equal(await send(small), small);
+  });
+});

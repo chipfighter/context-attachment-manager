@@ -2,6 +2,7 @@
 // A path is an opaque key from a tool call. Never open it, resolve it or include it in diagnostics.
 import type { Lang } from "../../../core/lang.ts";
 import { isGeminiPrompt } from "./rewrite.ts";
+import type { InlinePayloads } from "./request-reader.ts";
 
 type Json = Record<string, any>;
 type Read = { part: Json; source: string; data: string; mime: string };
@@ -49,7 +50,7 @@ function matchResults(calls: Json[], result: Json | undefined): Json[] | null {
   return ordered;
 }
 
-function mediaOf(part: Json, source: string): Read | null {
+function mediaOf(part: Json, source: string, payloads?: InlinePayloads): Read | null {
   const fn = part.functionResponse;
   const output = fn.response?.output;
   if (Object.keys(part).length !== 1 || typeof output !== "string" || Object.keys(fn.response).length !== 1
@@ -70,7 +71,11 @@ function mediaOf(part: Json, source: string): Read | null {
     if (mime !== "video/mp4" || Object.keys(only).length !== 3 || only.mediaProcessing !== "STATIC"
       || !knownLayers || Object.keys(meta).length !== 1) return null;
   }
-  if (typeof data !== "string" || !data || data.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return null;
+  // Streamed markers are keyed by the same base64 digest for the whole request.
+  // Only accept one if the reader holds its verified original.
+  const stored = payloads?.get(data);
+  if (typeof data !== "string" || !data || (stored?.length ?? data.length) % 4) return null;
+  if (!stored && !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return null;
   return { part, source, data, mime };
 }
 
@@ -83,7 +88,7 @@ function omit(part: Json, lang: Lang) {
   return { functionResponse: { ...fn, response: { output }, parts: [] } };
 }
 
-export function foldReadMedia(contents: Json[], lang: Lang) {
+export function foldReadMedia(contents: Json[], lang: Lang, payloads?: InlinePayloads) {
   const versions = new Map<string, Read>();
   const uncertain = new Set<string>();
   const eligible: Read[] = [];
@@ -116,7 +121,7 @@ export function foldReadMedia(contents: Json[], lang: Lang) {
       if (!source) continue;
       // Extra arguments may select only a range. Preserve the previous complete result too.
       const keys = Object.keys(call.args).filter(key => key !== "toolSummary" || typeof call.args[key] !== "string");
-      const read = matches && keys.length === 1 && mediaOf(matches[i], source);
+      const read = matches && keys.length === 1 && mediaOf(matches[i], source, payloads);
       const previous = versions.get(source);
       // A failed or changed re-read restores all originals still present for this source.
       if (!read || (previous && (previous.mime !== read.mime || previous.data !== read.data))) {
