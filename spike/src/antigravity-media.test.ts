@@ -79,6 +79,28 @@ for (const file of [clip, audio]) test("Antigravity Windows 2.39: read_file " + 
   assert.deepEqual(send([...old(...items), ...items]).sent.slice(-2), items);
 });
 
+test("Antigravity: full static MP4 reads accept frames with or without an audio layer", t => {
+  const send = fixture(t);
+  // App 2.40 on Windows sent both layers even for a video-only file. FRAMES alone
+  // is a synthetic compatibility case, not a way to detect the file's tracks.
+  for (const contentLayers of [["FRAMES", "AUDIO"], ["FRAMES"]]) {
+    const items = [appCall(clip), appResult(clip, { videoMetadata: { contentLayers } })];
+    send([prompt, ...items]).unchanged();
+    const out = send([...old(...items), ...items]);
+    assert.equal(out.report.omittedMedia, 1);
+    assert.deepEqual(out.sent[2].parts[0].functionResponse.parts, []);
+    assert.deepEqual(out.sent.slice(-2), items);
+  }
+  for (const contentLayers of [[], ["AUDIO"], ["FRAMES", "FRAMES"], ["AUDIO", "FRAMES"],
+    ["FRAMES", "TEXT"], ["FRAMES", "AUDIO", "TEXT"], "FRAMES", null]) {
+    send(old(appCall(clip), appResult(clip, { videoMetadata: { contentLayers } }))).unchanged();
+  }
+  for (const extra of [{ mediaProcessing: "OTHER" }, { videoMetadata: { contentLayers: ["FRAMES"], startOffset: "1s" } }]) {
+    const result = appResult(clip, { videoMetadata: { contentLayers: ["FRAMES"] }, ...extra });
+    send([...old(appCall(clip), appResult(clip)), appCall(clip), result]).unchanged();
+  }
+});
+
 test("Antigravity Windows: keep partial reads and unrecognized metadata", t => {
   const send = fixture(t);
   assert.equal(send(old(appCall(clip, { toolSummary: "Inspect clip" }), appResult(clip))).report.omittedMedia, 1);
@@ -139,7 +161,7 @@ test("Antigravity: keep consecutive reads and retries, then omit both on the nex
   }
 });
 
-test("Antigravity: same-turn reads stay until a different tool round trip completes", t => {
+test("Antigravity: completing other tools cannot retire this turn's media", t => {
   const send = fixture(t);
   const history = [prompt, ...pair(video)];
   const action = model({ functionCall: { name: "list_files", args: {} } });
@@ -148,10 +170,22 @@ test("Antigravity: same-turn reads stay until a different tool round trip comple
   send([...history, model({ text: "thinking", thought: true }), next]).unchanged();
   send([...history, action]).unchanged();
   send([...history, action, model({ functionResponse: { name: "other", response: {} } })]).unchanged();
-  const out = send([...history, action, done]);
-  assert.equal(out.report.omittedMedia, 1);
+  const listing = [...history, action, done];
+  send(listing).unchanged();
+  send([...listing, next]).unchanged("interrupted after a tool result");
+  const progress = model({ text: "Checking the rest." });
+  send([...history, progress, action, done, next]).unchanged("progress before a tool is not a final answer");
+  const command = model({ functionCall: { name: "run_command", args: {} } });
+  const result = { role: "user", parts: [{ functionResponse: { name: "run_command", response: { output: "done" } } }] };
+  const both = [...listing, appCall(audio), appResult(audio), command, result];
+  send(both).unchanged();
+  send([...both, reply]).unchanged();
+  const out = send([...both, reply, next]);
+  assert.equal(out.report.omittedMedia, 2);
   assert.deepEqual(out.sent[2].parts[0].functionResponse.parts, []);
-  assert.deepEqual(out.sent.slice(-2), [action, done]);
+  assert.deepEqual(out.sent[6].parts[0].functionResponse.parts, []);
+  assert.deepEqual(out.sent.slice(3, 5), [action, done]);
+  assert.deepEqual(out.sent.slice(-4), [command, result, reply, next]);
 });
 
 test("Antigravity: parallel reads match unique ids even out of order, ambiguous batches stay intact", t => {

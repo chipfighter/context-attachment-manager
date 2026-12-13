@@ -158,7 +158,7 @@ CAM_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/CAM-Antigravity" node ./plugi
 
 CAM adds its tool to `~/.gemini/config/mcp_config.json` (or `$GEMINI_HOME/config/mcp_config.json`). The launch command sets `CLOUD_CODE_URL` for this session. The local engine forwards requests to Google's Code Assist host. When Antigravity writes a fetched image to disk, CAM can restore the requested images from its session index.
 
-**MP4 and MP3.** Ask Gemini to read a local video or audio file with `read_file`. CAM sends the first batch in full. After Gemini answers and you send a follow-up, or a different tool finishes, CAM replaces eligible media in the outgoing history with a reminder to read the original path again. A text follow-up can then skip the upload. Checking what happened in the last frame can bring back just the video.
+**MP4 and MP3.** Ask Gemini to read a local video or audio file with `read_file`. CAM keeps the files in full while Gemini works, even when it calls other tools. After Gemini answers and you send a follow-up, CAM replaces eligible media in the outgoing history with a reminder to read the original path again. A text follow-up can then skip the upload. Checking what happened in the last frame can bring back just the video.
 
 Keep the files in place. The app handles each new read. CAM can detect a missing or changed file only after a new read and can preserve the old bytes only if the app still includes them in its history. Direct uploads and ambiguous results pass through unchanged. Re-reading a file takes an extra tool call and can increase uncached input.
 
