@@ -144,8 +144,8 @@ export function rewriteClaudeBody(original: Buffer, encoding: string | undefined
       actions: json.messages.map((message: Json) => message?.role === "assistant"),
       images: imageBlocks(json.messages).map(ref => ({ key: ref.key, item: ref.msg })),
     },
-    compacted: index.summary ? {
-      actions: index.chain.slice(0, index.chain.findLastIndex(record => record.isCompactSummary)).map(record => record.type === "assistant"),
+    compacted: index.summary && index.lastBoundary >= 0 ? {
+      actions: index.chain.slice(0, index.lastBoundary).map(record => record.type === "assistant"),
       images: index.images.filter(image => image.compacted),
     } : undefined,
   });

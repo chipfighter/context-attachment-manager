@@ -59,12 +59,16 @@ function batchSession(platform: "codex" | "claude") {
       return frames;
     });
   }
-  function send({ compact = false, omitLastRecord = false } = {}) {
+  function send({ compact = false, omitLastRecord = false, repeatSummary = false } = {}) {
     const summary = "The earlier results have been inspected.";
     const kept = [input[0], { type: "compaction", id: "cmp", encrypted_content: "opaque" }];
     if (compact) {
       t.boundary();
       t.summary(summary);
+      if (repeatSummary) {
+        t.assistant(text("Continuing."));
+        t.summary(summary);
+      }
     }
     const records = platform === "codex" ? [
       { type: "session_meta", payload: { id } },
@@ -146,6 +150,24 @@ for (const platform of ["codex", "claude"] as const) {
     assert.deepEqual(s.send({ compact: true }).sent, frames);
   });
 }
+
+test("claude: a summary without a compaction boundary leaves the chain intact", () => {
+  const { t } = screenshots(18);
+  t.summary();
+  const index = buildClaudeIndex("s", t.records);
+  assert.equal(index.lastBoundary, -1);
+  assert.equal(index.summary, null);
+  assert.ok(index.images.every(image => !image.compacted));
+});
+
+test("claude: a repeated summary cannot move a later action before the compaction boundary", ctx => {
+  const s = batchSession("claude");
+  ctx.after(s.close);
+  const frames = s.batch(18);
+  const compacted = s.send({ compact: true, repeatSummary: true });
+  assert.equal(compacted.report.compacted?.listed, frames.length);
+  assert.deepEqual(compacted.sent, frames);
+});
 
 // A turn of computer use: the user's message (with an upload), then `count` screenshots from an MCP tool, each a
 // different image; the model also reads one file with Read.
