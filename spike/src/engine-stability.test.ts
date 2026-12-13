@@ -1,12 +1,16 @@
 // v0.12: what keeps the engine up and its requests moving: telling a busy engine from a missing one, a connection
 // setup that cannot hang, and bookkeeping that never throws. Loopback servers and temporary folders only.
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { Readable } from "node:stream";
 import test, { type TestContext } from "node:test";
+import { promisify } from "node:util";
 import { buildOf, dataDirId, ENGINE_SERVICE, ensureEngine, probeEngine, watchForClients } from "../../plugin/src/engine.ts";
 import { connectUpstream, log } from "../../plugin/src/core/engine/transport.ts";
 import { recordRequest } from "../../plugin/src/core/request-stats.ts";
@@ -16,6 +20,46 @@ async function listening(server: net.Server): Promise<number> {
   return (server.address() as net.AddressInfo).port;
 }
 const closing = (server: net.Server) => new Promise<void>((resolve) => server.close(() => resolve()));
+
+test("engine health and retirement stay on loopback when Node uses an environment proxy", async (t) => {
+  let intercepted = 0;
+  const proxy = http.createServer((_req, res) => { intercepted++; res.writeHead(502).end(); });
+  proxy.on("connect", (_req, socket) => {
+    intercepted++;
+    socket.end("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
+  });
+  const proxyPort = await listening(proxy);
+  t.after(() => closing(proxy));
+  const calls: http.IncomingMessage[] = [];
+  const engine = http.createServer((req, res) => {
+    calls.push(req);
+    const body = req.url === "/__cam/health" ? health : { retiring: true, pid: health.pid };
+    res.end(JSON.stringify(body));
+  });
+  const port = await listening(engine);
+  t.after(() => closing(engine));
+  const health = { ok: true, service: ENGINE_SERVICE, pid: 4242, port, build: "old", dataDirId: dataDirId() };
+  // Node reads the proxy environment at process startup. Keep the trap local
+  // even when the surrounding shell defines lowercase proxy variables.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(http|https|all|no)_proxy$/i.test(key)));
+  const code = `
+    import { engineHealth, retireEngine } from ${JSON.stringify(new URL("../../plugin/src/engine.ts", import.meta.url).href)};
+    const health = await engineHealth(${port}, 2000, "antigravity");
+    const retired = await retireEngine(${port}, ${JSON.stringify(health)}, "new");
+    console.log(JSON.stringify({ health, retired }));
+  `;
+  const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", code], {
+    windowsHide: true, timeout: 10_000,
+    env: { ...env, NODE_USE_ENV_PROXY: "1", HTTP_PROXY: `http://127.0.0.1:${proxyPort}` },
+  });
+  assert.equal(intercepted, 0);
+  assert.deepEqual(JSON.parse(stdout), { health, retired: true });
+  assert.deepEqual(calls.map(req => [req.method, req.url]), [["GET", "/__cam/health"], ["POST", "/__cam/retire"]]);
+  for (const req of calls) assert.equal(req.headers["x-cam-data-dir-id"], health.dataDirId);
+  assert.equal(calls[0].headers["x-cam-client"], "antigravity");
+  assert.equal(calls[1].headers["x-cam-expected-pid"], String(health.pid));
+  assert.equal(calls[1].headers["x-cam-build"], "new");
+});
 
 test("the probe tells a missing engine, a busy one, a starting one and another program apart", async (t) => {
   // Accepts connections and never answers: an engine whose own work holds it up.
@@ -84,10 +128,20 @@ async function startupFixture(t: TestContext) {
   return { port, dir, lock: join(root, "state", "engine-start.lock"), startedPid, version };
 }
 
+// Startup race tests need the port to remain free between synthetic replies.
+function mockEngine(t: TestContext, respond: (path: string) => object) {
+  t.mock.method(http, "request", ({ path }: http.RequestOptions, send: (response: Readable) => void) => {
+    const reply = respond(path!);
+    return Object.assign(new EventEmitter(), {
+      end: () => send(Object.assign(Readable.from([JSON.stringify(reply)]), { statusCode: 200 })),
+    });
+  });
+}
+
 test("a custom data directory cannot reuse an engine of another or unknown directory", async (t) => {
   const { port, dir, startedPid, version } = await startupFixture(t);
   let advertisedId: string | undefined;
-  t.mock.method(globalThis, "fetch", async () => Response.json({
+  mockEngine(t, () => ({
     ok: true, service: ENGINE_SERVICE, pid: 4242, port, build: buildOf(dir), version, dataDirId: advertisedId,
   }));
 
@@ -106,10 +160,10 @@ test("an engine that appears before we take the start lock is reused", async (t)
   const { port, dir, lock, startedPid, version } = await startupFixture(t);
   const health = { ok: true, service: ENGINE_SERVICE, pid: 4242, port, build: buildOf(dir), version, dataDirId: dataDirId() };
   let probes = 0;
-  t.mock.method(globalThis, "fetch", async () => {
+  mockEngine(t, () => {
     if (++probes === 1) throw new Error("no engine yet");
     assert.ok(existsSync(lock), "the peer is discovered under the start lock");
-    return Response.json(health);
+    return health;
   });
 
   const result = await ensureEngine({ port, dir });
@@ -132,21 +186,21 @@ for (const waitForPeer of [false, true]) {
       mkdirSync(dirname(lock));
       writeFileSync(lock, String(process.pid));
     }
-    t.mock.method(globalThis, "fetch", async (input: string) => {
-      if (new URL(input).pathname === "/__cam/retire") {
+    mockEngine(t, path => {
+      if (path === "/__cam/retire") {
         assert.ok(existsSync(lock), "replacement is decided under the start lock");
         retired = true;
-        return Response.json({ retiring: true, pid: old.pid });
+        return { retiring: true, pid: old.pid };
       }
       if (++probes === 1) throw new Error("no engine yet");
       if (!retired) {
         if (waitForPeer && probes === 2) rmSync(lock);
-        return Response.json(old);
+        return old;
       }
       if (!existsSync(startedPid)) throw new Error("replacement not started yet");
       const pid = Number(readFileSync(startedPid, "utf8"));
       if (!pid) throw new Error("replacement not ready yet");
-      return Response.json({ ...old, pid, build });
+      return { ...old, pid, build };
     });
 
     const result = await ensureEngine({ port, dir, force: true });
@@ -169,10 +223,10 @@ test("an expired start lock still belongs to its live owner", async (t) => {
   const past = new Date(Date.now() - 60_000);
   utimesSync(lock, past, past);
   let probes = 0;
-  t.mock.method(globalThis, "fetch", async () => {
+  mockEngine(t, () => {
     if (++probes === 1) throw new Error("no engine yet");
     assert.equal(readFileSync(lock, "utf8"), owner);
-    return Response.json(health);
+    return health;
   });
 
   const result = await ensureEngine({ port, dir });
@@ -186,9 +240,9 @@ test("an unacknowledged retirement leaves the same live engine alone", async (t)
   const { port, dir, lock, startedPid, version } = await startupFixture(t);
   const old = { ok: true, service: ENGINE_SERVICE, pid: 123_456_789, port, build: "old-build", version, dataDirId: dataDirId() };
   const kill = t.mock.method(process, "kill", () => false);
-  t.mock.method(globalThis, "fetch", async (input: string) => {
-    if (new URL(input).pathname === "/__cam/retire") throw new Error("retirement acknowledgement lost");
-    return Response.json(old);
+  mockEngine(t, path => {
+    if (path === "/__cam/retire") throw new Error("retirement acknowledgement lost");
+    return old;
   });
 
   const [settled] = await Promise.allSettled([ensureEngine({ port, dir, force: true, waitMs: 100 })]);

@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { text } from "node:stream/consumers";
 import test, { type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -63,12 +64,17 @@ async function fixture(t: TestContext) {
   }
   const send = async (source: string | Buffer, { gzip, status = 200, endpoint = "/v1internal:streamGenerateContent" }: Options = {}) => {
     const before = calls;
-    const response = await fetch(url + endpoint, {
-      method: "POST", headers: { "content-type": "application/json", ...(gzip && { "content-encoding": "gzip" }) },
-      body: gzip && typeof source === "string" ? gzipSync(source) : source, signal: AbortSignal.timeout(15000),
+    // Keep synthetic uploads on loopback even with NODE_USE_ENV_PROXY=1.
+    const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
+      const req = http.request(url + endpoint, {
+        agent: false, method: "POST", signal: AbortSignal.timeout(15000),
+        headers: { "content-type": "application/json", ...(gzip && { "content-encoding": "gzip" }) },
+      }, resolve);
+      req.once("error", reject);
+      req.end(gzip && typeof source === "string" ? gzipSync(source) : source);
     });
-    const reply = await response.text();
-    assert.equal(response.status, status, reply);
+    const reply = await text(response);
+    assert.equal(response.statusCode, status, reply);
     if (status !== 200) {
       assert.equal(calls, before, "blocked request reached upstream");
       assert.equal(JSON.parse(reply).error.code, status === 413 ? "cam_body_too_large" : "cam_body_processing_failed");
@@ -133,6 +139,17 @@ test("Antigravity streams large Gemini and Code Assist requests through the HTTP
     const input = { request: { contents: history }, metadata: { data: audio, text: '📝 "data": "ABC"' } };
     const escaped = JSON.stringify(input).replace("////", "\\/\\u002F//");
     assert.ok(isDeepStrictEqual(JSON.parse(await send(escaped)), input));
+  });
+
+  await t.test("tool JSON can contain its own inlineData fields beside real media", async () => {
+    const value = { inlineData: { data: "ordinary text! ".repeat(5000) } };
+    const response = { ...value, contents: [{ parts: [value] }] };
+    const call = { role: "model", parts: [{ functionCall: { name: "lookup", args: value } }] };
+    const result = { role: "user", parts: [{ functionResponse: { name: "lookup", response } }] };
+    const contents = [...history, call, result];
+    const sent = JSON.parse(await send(JSON.stringify({ request: { contents, tools } }))).request.contents;
+    assert.ok(isDeepStrictEqual(sent.slice(-2), [call, result]));
+    for (const i of [2, 4]) assert.deepEqual(sent[i].parts[0].functionResponse.parts, []);
   });
 
   await t.test("mixed requests keep an old image fetchable through the existing image index", async () => {

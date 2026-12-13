@@ -15,6 +15,8 @@ CAM now handles larger media collections in Antigravity chats and keeps tool ima
 - In Antigravity, Gemini keeps the video and audio available while it works, even if it lists files or runs a command. CAM waits until Gemini answers and you send a follow-up before skipping repeated uploads.
 - In Codex and Claude Code, automatic image selection could hide the first few frames of a long sequence before the model saw them. It now keeps each new batch together.
 - Claude Code now keeps the latest batch of images available after compaction even if the conversation summary appears twice.
+- If Node.js uses an HTTP proxy, CAM can now check and restart its local engine without sending those requests through the proxy.
+- Large Antigravity chats can include tool results with fields named `inlineData` without CAM mistaking ordinary text for encoded media.
 
 ### After updating
 
@@ -29,7 +31,9 @@ On Windows, we asked Gemini in Antigravity about the colors in a silent video an
 
 The default decoded request limit for Gemini in Antigravity rises from 128 MiB to 256 MiB. The limit includes Base64 data and applies before CAM removes eligible media. The remaining JSON has a 128 MiB default limit. An explicit [`CAM_MAX_BODY_MIB` setting](https://github.com/chipfighter/context-attachment-manager/blob/v0.16.1/INSTALL.md#long-screenshot-sessions) still takes precedence. Upstream limits still apply.
 
-In a Windows loopback test, the proxy reduced a 142,001,026-byte follow-up containing three previously read videos to 1,171 bytes. Plain and gzip requests produced identical decoded output. A 272,001,034-byte request was blocked locally. These tests used a simulated upstream and measured request sizes only. The live Gemini check used smaller files.
+In a Windows loopback test, the proxy reduced a 142,001,026-byte follow-up containing three previously read videos to 1,171 bytes. Plain and gzip requests produced identical decoded output. A 272,001,034-byte request was blocked locally. These tests used a simulated upstream.
+
+With a 6.24 MB video and live Gemini, four requests crossed the streaming threshold. The text follow-up shrank from 8,386,926 to 72,354 bytes. Gemini then reopened the video on its own and reported the three colors in order. Both uploads matched the original byte for byte.
 
 Antigravity requested both frames and audio even for a silent MP4. CAM also recognizes full static MP4 reads that request frames alone. We tested that case offline.
 
