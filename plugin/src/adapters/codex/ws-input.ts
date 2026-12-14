@@ -82,6 +82,52 @@ function screens(index: ThreadIndex, input: Json[], pinned: Record<string, unkno
   return { screenshots, retired };
 }
 
+// The request index ends at the last message or call. Codex may also send a
+// reasoning change after the prompt, or announce newly available tools after
+// a result. Count only records present in BOTH the wire input and the rollout.
+function effortOf(item: Json): string | undefined {
+  const value = item.reasoning?.effort;
+  if (item.type === "configuration_update" && Object.keys(item).length === 2 &&
+      typeof value === "string" && /^[a-z0-9_-]{1,32}$/.test(value) && Object.keys(item.reasoning).length === 1) return value;
+}
+
+function toolNotice(item: Json): string | undefined {
+  if (item.type !== "message" || item.role !== "developer" || !Array.isArray(item.content) || item.content.length !== 1) return;
+  const part = item.content[0];
+  if (part?.type === "input_text" && typeof part.text === "string" && part.text.startsWith("<tools>")) return part.text;
+}
+
+function deferredNotice(item: Json, turnId: string): boolean {
+  const meta = item.internal_chat_message_metadata_passthrough;
+  const kinds = meta?.content_item_kinds;
+  return meta?.turn_id === turnId && Array.isArray(kinds) && kinds.length === 1 && kinds[0] === "tools.deferred_namespaces";
+}
+
+function suffixEnd(history: Parsed[], through: number, input: Json[], start: number, turnId: string): number {
+  if (through <= 0) return through;
+  for (let i = start; i < input.length; i++) {
+    const sent = input[i];
+    while (history[through]?.type === "event_msg" && ["item_completed", "token_count"].includes(history[through].payload.type)) through++;
+    const next = history[through];
+    if (!next) return 0;
+    if (next.type !== "response_item") return -1;
+    const stored = next.payload;
+    if (sent.type === "configuration_update") {
+      const effort = effortOf(sent);
+      if (!effort || effortOf(stored) !== effort) return -1;
+    } else {
+      const text = toolNotice(sent);
+      // The wire may omit the id and internal metadata. The rollout must
+      // identify this as a deferred tool notice in this exact turn.
+      if (!text || toolNotice(stored) !== text || (sent.id != null && sent.id !== stored.id) ||
+          !deferredNotice(stored, turnId) ||
+          (sent.internal_chat_message_metadata_passthrough != null && !deferredNotice(sent, turnId))) return -1;
+    }
+    through++;
+  }
+  return through;
+}
+
 // Only one complete group can extend an upstream response. The call itself
 // belongs to the server's previous output and is absent from the delta.
 function deltaEnd(history: Parsed[], offset: number, input: Json[], calls?: readonly string[]): number {
@@ -205,7 +251,11 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
       const index = requestIndex(threadId, history, input, turnId);
       if (!index.requestTurn || index.requestAmbiguous) return pending();
       const last = index.items!.at(-1);
-      const through = history.findLastIndex(r => r.type === "response_item" && r.payload === last) + 1;
+      const anchor = history.findLastIndex(r => r.type === "response_item" && r.payload === last) + 1;
+      let end = input.length;
+      while (end && (input[end - 1].type === "configuration_update" || toolNotice(input[end - 1]))) end--;
+      const through = suffixEnd(history, anchor, input, end, turnId);
+      if (through < 0) return reject("unverified request suffix");
       if (!through || index.turnNumbers.get(turnId) !== index.turns) return pending();
       const next = { ...json };
       const { changed, report } = rewriteIndexedInput(next, index, saved, sessionsDir, turnId, null, { featureAfterTools: ctx.featureAfterTools });
@@ -224,7 +274,10 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
     if (history.length < prior.through || prior.pages.some(({ at, record }) => record.deref() !== history[at])) {
       return reject("history changed");
     }
-    const through = deltaEnd(history, prior.through, input, ctx.calls);
+    let end = input.length;
+    while (end && toolNotice(input[end - 1])) end--;
+    const group = end === input.length ? input : input.slice(0, end);
+    const through = suffixEnd(history, deltaEnd(history, prior.through, group, ctx.calls), input, end, turnId);
     if (!through) return pending();
     if (through < 0) return reject("unverified tool group");
     const pages = pagesThrough(history, through, prior);
@@ -243,13 +296,10 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
     if (refs.some(ref => (index.byKey.get(ref.key) ?? index.copies.get(ref.key))?.turn !== index.turns)) return reject("image mismatch");
     if (ctx.generated && previewEnabled(history, through, turnId)) markGenerated(ctx.generated, index, input, pinned, true);
     const { items, report } = rewriteItems(input, ref => index.byKey.get(ref.key) ?? currentAlias(index, ref, index.turns),
-      new Set(), () => null, { features: true, lang: currentLang(), auto: { currentTurn: index.turns } });
+      new Set(), () => null, { features: true, featureAfterTools: true, lang: currentLang(), auto: { currentTurn: index.turns } });
     const at = report.featureAt;
-    if (at !== undefined) {
-      const [note] = items.splice(at, 1);
-      if (!prior.features) items.push(note);
-    }
-    const featureAt = at !== undefined && !prior.features ? items.length - 1 : undefined;
+    if (at !== undefined && prior.features) items.splice(at, 1);
+    const featureAt = prior.features ? undefined : at;
     const summary = { auto: true, images: report.images, replaced: [], locked: [], labeled: report.labeled ?? 0,
       sentImageHashes: report.sentContentIds.map(id => id.slice(0, 16)), ...(featureAt !== undefined ? { featureAt } : {}) };
     return { ok: true, changed: at !== undefined, json: at === undefined ? json : { ...json, input: items }, report: summary,

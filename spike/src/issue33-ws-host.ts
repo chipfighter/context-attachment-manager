@@ -2,6 +2,7 @@
 // Run: node spike/src/issue33-ws-host.ts [--builtin | --managed [--steps=52] [--guard | --uniform | --groups | --production] [--fallback] [--rebase]] [--deflate] [--large]
 // --builtin selects Codex's OpenAI provider with a dummy key and both URLs pinned to loopback.
 // --rebase checks a managed reconnect at the first image-producing tool of the long turn.
+// --production --effort-change starts at high and requests low for the first turn.
 // Reports describe the client protocol only. No real model or cache is involved.
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -35,6 +36,8 @@ Object.assign(env, {
 const model = "gpt-6.2-sol";
 const rebase = process.argv.includes("--rebase");
 const production = process.argv.includes("--production");
+const effortChange = process.argv.includes("--effort-change");
+if (effortChange && !production) throw Error("--effort-change requires --production");
 if (production && rebase) throw Error("production cannot force a rebase");
 const grouped = production || process.argv.includes("--groups");
 const uniform = process.argv.includes("--uniform");
@@ -159,6 +162,7 @@ function respond(wire: string, bytes: Buffer, headers: IncomingHttpHeaders, emit
   const images = samples.flatMap((sample, i) => Array(raw.split(sample).length - 1).fill(i + 1));
   if (expectedPreview) images.push(...Array(raw.split(expectedPreview).length - 1).fill("2+"));
   track({ wire, step, event: req.type, bytes: bytes.length, prev: req.previous_response_id, generate: req.generate,
+    ...(effortChange ? { effortUpdate: req.input?.findLast((i: Json) => i.type === "configuration_update")?.reasoning?.effort } : {}),
     cache: label(req.prompt_cache_key), tools: label(req.tools), meta: metadata(meta), input, images,
     additional: req.input?.filter((i: Json) => i.type === "additional_tools").length,
     declared: req.input?.some((i: Json) => i.role === "developer" && JSON.stringify(i).includes(tool)),
@@ -304,6 +308,7 @@ const url = "http://127.0.0.1:" + (managed ? await listen(bridge) : port);
 if (builtin) env.OPENAI_API_KEY = "sk-test-only-not-a-real-key";
 const args = [
   'model_provider="' + provider + '"', 'model="' + model + '"',
+  ...(effortChange ? ['model_reasoning_effort="high"'] : []),
   'openai_base_url="' + url + '/backend-api/codex"', 'chatgpt_base_url="' + url + '"',
   ...(builtin ? [] : [
     'model_providers.fixture.name="fixture"', 'model_providers.fixture.wire_api="responses"',
@@ -418,6 +423,10 @@ async function managedTurns() {
     lists: [1, 2].every(n => actions.some(e => e.phase === "postCompact" + n && e.listed === n + 3)
       && actions.some(e => e.phase === "postCompact" + n && !e.prev && e.ids?.join() === index.images.slice(0, n + 3).map(i => i.id).join())),
   };
+  if (effortChange) {
+    const [initial, ...deltas] = uploads.filter(e => e.generate !== false);
+    checks.effortChange = initial?.effortUpdate === "low" && deltas.every(e => !e.effortUpdate);
+  }
   if (rebase) {
     const [start, restart, ...deltas] = uploads.filter(e => e.generate !== false);
     const ended = actions.find(e => e.event === "peer-close" && e.wire === start.wire);
