@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**
 
-另两份评测分别记录了 [Codex 音视频前缀缓存](media-cache/README_CN.md)（2026-12-12）和 [Claude Code 里一段长任务，压缩两次再分叉](long-task/README_CN.md)（2026-11-01）。
+相关评测还有 [Codex 长任务原图增量传输](issue33/production_CN.md)（2026-12-14）、[Codex 音视频前缀缓存](media-cache/README_CN.md)（2026-12-12）和 [Claude Code 里一段长任务，压缩两次再分叉](long-task/README_CN.md)（2026-11-01）。
 
 2026-10-24 测试。插件 0.9.0，另拿 0.7.1 作对照。Codex 用的是 Codex 桌面版自带的 app-server（`codex-cli 0.163.0-alpha.11`），模型 `gpt-6-sol`，推理强度 low，系统 Windows 11。这是一次小测试：只有一个场景，每组正式跑了一次，前面另有两次试跑，场景就是靠它们改出来的。
 

@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README_CN.md)
 
-Related evaluations include [media history and prompt caching in Codex](media-cache/README.md) (2026-12-12) and [a long task in Claude Code, compacted twice and then forked](long-task/README.md) (2026-11-01).
+Related evaluations include [incremental image delivery in long Codex tasks](issue33/production_CN.md) (2026-12-14, in Chinese), [media history and prompt caching in Codex](media-cache/README.md) (2026-12-12) and [a long task in Claude Code, compacted twice and then forked](long-task/README.md) (2026-11-01).
 
 Run on 2026-10-24. Plugin 0.9.0, plus 0.7.1 for comparison. Codex app-server from Codex desktop (`codex-cli 0.163.0-alpha.11`), model `gpt-6-sol` at low reasoning effort, Windows 11. This is a small test: one scenario, one final run per setup, plus two pilot runs that shaped it.
 

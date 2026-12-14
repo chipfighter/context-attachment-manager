@@ -2,6 +2,39 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.17.0] - 2026-12-14
+
+Codex can now keep working with full-size images during a long task without uploading them again at every step.
+
+### New
+
+- With **Auto-select** on, CAM can use Codex's existing connection to send just the new tool results as a task progresses. This works in the main task when you sign in with ChatGPT and Codex uses its official WebSocket connection. There is no new setting.
+- If a tool returns several different images of the same dimensions together, CAM lets Codex send the full request over HTTP so the model can compare them. Images can be uploaded again on that path.
+
+### Fixed
+
+- A retry of an earlier Codex request could pick up a filename, note or compaction from later in the conversation. CAM now uses the history that belongs to the request.
+- If part of a Codex conversation is missing, CAM now reports that it cannot verify the requested image instead of returning a different image under the same ID.
+
+### After updating
+
+Restart Codex and start a new task. To update manually, rerun the [Codex install command](https://github.com/chipfighter/context-attachment-manager/blob/v0.17.0/INSTALL.md#one-command) first. If you also use Claude Code, keep both plugin copies up to date.
+
+### How we tested
+
+On Windows, we asked Codex to read small details from similar images after dozens of tool calls. It got the same answers with both connections. We also checked that it could retrieve the original image after a disconnect, a restart and two rounds of compaction.
+
+<details>
+<summary>Technical details</summary>
+
+In [three paired Codex CLI runs](https://github.com/chipfighter/context-attachment-manager/blob/v0.17.0/eval/issue33/production_CN.md) with 50, 60 and 70 tool calls, the model received six synthetic PNGs per task in separate results. Compared with forced HTTP, image transmissions fell from 717 to 18 and measured upstream bytes fell by 96.22%. Both paths scored 72/72 on visual checks. The share of input tokens served from cache was 96.12% over HTTP and 97.14% with incremental delivery. Cache reuse and elapsed time varied between runs.
+
+In a separate local simulation of [#33](https://github.com/chipfighter/context-attachment-manager/issues/33), eight images appeared in 427 requests. HTTP sent them 2,152 times in total. WebSocket sent them eight times with a continuous connection and 16 times with one late reconnect. This replay used a simulated server. We have yet to reproduce the reporter's macOS desktop workload.
+
+CAM preserves image bytes, dimensions, order and detail settings. Changes to image selection, an unverifiable history or unsupported media can require a full request. Native audio and video still use HTTP. Retrieving an original depends on Codex retaining its history.
+
+</details>
+
 ## [0.16.1] - 2026-12-13
 
 CAM now handles larger media collections in Antigravity chats and keeps tool images together in Codex and Claude Code.
