@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -141,6 +141,8 @@ test("a stdio session lists the tools and answers calls", async () => {
   });
   child.stdin.end();
   assert.deepEqual(replies[1].result.capabilities, { tools: {}, resources: {} });
+  const manifest = JSON.parse(readFileSync(join(here, "../../plugin/.codex-plugin/plugin.json"), "utf8"));
+  assert.equal(replies[1].result.serverInfo.version, manifest.version);
   assert.deepEqual(replies[1].result.serverInfo.icons.map((icon: any) => [icon.theme, icon.src.slice(0, 26)]), [["light", "data:image/svg+xml;base64,"], ["dark", "data:image/svg+xml;base64,"]]);
   assert.deepEqual(replies[2].result.tools.map((tool: any) => tool.name), ["cam_panel", "cam_set_selection", "cam_image", "cam_setup", "cam_bind", "cam_update", "cam_view_image"]);
   assert.equal(replies[3].result.structuredContent.images.length, 3);

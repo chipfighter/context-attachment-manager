@@ -57,6 +57,97 @@ test("a managed full request matches HTTP for older, pinned and new images", () 
   assert(!delta.text.includes(image(blue).image_url));
 });
 
+const effortUpdate = (effort: string) => ({ type: "configuration_update", reasoning: { effort } });
+
+test("an effort change at the end of the full request belongs to its prefix, not the next tool group", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const { ctx, file, send, append } = fixture(tmp.path);
+  const low = effortUpdate("low");
+  const input = [first, low];
+  assert.deepEqual(rewriteWsInput(frame(input), ctx), { ok: false, reason: "rollout pending" });
+  appendFileSync(file, line("event_msg", { type: "item_completed" }));
+  append({ reasoning: { effort: "low" }, type: "configuration_update" });
+  const base = send(input);
+  assert.equal(base.text, frame(input));
+  append(call("a"), output("a"), call("b"), output("b", "done"));
+  const a = send([output("a")], base.prefix, ["a"]);
+  assert.deepEqual(a.input[0].output.at(-1), image(red));
+  assert.equal(send([output("b", "done")], a.prefix, ["b"]).text, frame([output("b", "done")], true));
+  assert.deepEqual(send(input), base);
+  assert.equal(rewriteWsInput(frame([output("a")], true), { ...ctx, calls: ["other"] }, base.prefix).ok, false);
+  const earlier = send([first]);
+  assert.equal(rewriteWsInput(frame([output("a")], true), ctx, earlier.prefix).ok, false);
+});
+
+test("an effort marker cannot skip unrelated history, unverified settings or a compaction", () => {
+  const low = effortUpdate("low");
+  for (const gap of [
+    items(effortUpdate("high")), items({ ...low, tools: [] }), items({ ...low, reasoning: { effort: "low", extra: true } }),
+    items(call("hidden"), output("hidden")), items({ type: "message", role: "developer", content: [] }),
+    line("compacted", { replacement_history: [] }), turn("later"),
+  ]) {
+    using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+    const { ctx, file, append } = fixture(tmp.path);
+    appendFileSync(file, gap);
+    append(low, call("a"), output("a"));
+    assert.equal(rewriteWsInput(frame([first, low]), ctx).ok, false);
+  }
+});
+
+test("unknown configuration changes are never treated as verified reasoning metadata", () => {
+  for (const update of [
+    { type: "configuration_update", tools: [] }, { ...effortUpdate("low"), extra: "other" },
+    { type: "configuration_update", reasoning: { effort: null } },
+  ]) {
+    using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+    const { ctx, append } = fixture(tmp.path);
+    append(update);
+    assert.equal(rewriteWsInput(frame([first, update]), ctx).ok, false);
+  }
+});
+
+test("a deferred namespace notice after a complete group survives delta and replay with the same image boundary", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const { ctx, file, send, append } = fixture(tmp.path);
+  const update = effortUpdate("low");
+  append(update);
+  const base = send([first, update]);
+  const notice = { type: "message", role: "developer", content: [{ type: "input_text", text: "<tools>new namespace</tools>" }] };
+  const meta = { turn_id: "t", content_item_kinds: ["tools.deferred_namespaces"] };
+  append(call("a"), output("a"));
+  appendFileSync(file, line("event_msg", { type: "token_count" }));
+  append({ ...notice, id: "ns", internal_chat_message_metadata_passthrough: meta });
+  const delta = send([output("a"), notice], base.prefix, ["a"]);
+  assert.equal(delta.report.featureAt, 1);
+  assert.deepEqual(delta.input[2], notice);
+  const replay = rewriteWsInput(frame([first, update, call("a"), output("a"), notice]), { ...ctx, featureAfterTools: true });
+  assert(replay.ok);
+  assert.deepEqual(JSON.parse(replay.text).input.slice(-3), delta.input);
+  append(call("b"), output("b", "ok"));
+  const next = send([output("b", "ok")], delta.prefix);
+  const replayNext = send([output("b", "ok")], replay.prefix);
+  assert.equal(replayNext.text, next.text);
+  assert.equal(replayNext.prefix.through, next.prefix.through);
+  for (const invalid of [
+    [notice], [notice, output("a")], [output("a"), { ...notice, id: "unrelated" }],
+    [output("a"), { ...notice, internal_chat_message_metadata_passthrough: { ...meta, turn_id: "other" } }],
+    [output("a"), { ...notice, content: [{ type: "input_text", text: "different" }] }],
+    [output("a"), { ...notice, content: [...notice.content, image(blue)] }],
+  ]) assert.equal(rewriteWsInput(frame(invalid, true), ctx, base.prefix).ok, false);
+});
+
+test("unrelated developer messages and other turns cannot extend a tool group", () => {
+  for (const [turn_id, kind] of [["other", "tools.deferred_namespaces"], ["t", "unrelated"]]) {
+    using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+    const { ctx, send, append } = fixture(tmp.path);
+    const base = send([first]);
+    const notice = { type: "message", role: "developer", content: [{ type: "input_text", text: "<tools>notice</tools>" }],
+      internal_chat_message_metadata_passthrough: { turn_id, content_item_kinds: [kind] } };
+    append(call("a"), output("a"), notice);
+    assert.equal(rewriteWsInput(frame([output("a"), notice], true), ctx, base.prefix).ok, false);
+  }
+});
+
 test("the first delta labels both parallel outputs before appending the only feature note", () => {
   using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
   const { send, append } = fixture(tmp.path);

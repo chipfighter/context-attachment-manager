@@ -2,6 +2,32 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.17.1] - 2026-12-14
+
+Codex can keep sending just the new results in a long task when you change reasoning effort or more tools become available.
+
+### Fixed
+
+- Changing reasoning effort or loading more tools could make Codex start uploading earlier images again. CAM now recognizes these updates when they match the task history.
+- Codex and Claude Code now show the installed CAM version when they connect to its tools.
+
+### After updating
+
+Wait for active tasks to finish, fully quit Codex, then reopen it and resume your task. This lets Codex try the faster connection again. If you also use Claude Code, update its plugin and restart it when convenient.
+
+### How we tested
+
+On Windows, we resumed a long Codex desktop task after a restart. Codex sent a test image once and left it out of the next five requests. We also checked that both plugins reported the correct version.
+
+<details>
+<summary>Technical details</summary>
+
+CAM verifies reasoning updates and deferred tool notices against the Codex rollout before extending the WebSocket prefix. A full replay places the image note at the same point as incremental delivery. The HTTP fallback for multiple distinct images of the same dimensions in one tool result is unchanged.
+
+In a separate 52-step test with the Codex CLI and a simulated upstream, CAM handled a reasoning effort change and two rounds of compaction. All five retrieved images matched their originals byte for byte. The MCP server now reads its version from the plugin manifest.
+
+</details>
+
 ## [0.17.0] - 2026-12-14
 
 Codex can now keep working with full-size images during a long task without uploading them again at every step.
