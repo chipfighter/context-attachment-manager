@@ -155,6 +155,8 @@ Yes. Every image has an ID such as `IMG-001`, and the model notes one line on ea
 
 With **Auto-select** on, a main task using ChatGPT sign-in can reuse Codex's WebSocket connection. If tools return images one at a time, CAM sends each at its original size and can send just the new results on later steps. If a tool returns different images of the same dimensions together, Codex switches to a full HTTP request to preserve visual detail. Images can then be uploaded again.
 
+If an existing task keeps using HTTP after you update CAM, wait for active tasks to finish, fully quit Codex, then reopen it and resume the same task. This lets Codex try WebSocket again.
+
 ### Does it handle the many screenshots from computer use and browser use?
 
 Yes. In Codex and Claude Code, if a tool returns 18 screenshots at once, the model sees all 18 together. As it works, CAM can replace older batches with placeholders. The model can fetch any screenshot again by ID.
