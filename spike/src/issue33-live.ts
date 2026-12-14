@@ -73,7 +73,12 @@ if (flag === "--cards") {
     } else {
       result = { content: [{ type: "text", text: "No other cards available." }], isError: true };
     }
-    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
+    // A pipe on macOS or Linux may still have PNG bytes queued when stdin closes.
+    // Finish each response before the fixture can exit on EOF.
+    await new Promise<void>((done, fail) => {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n",
+        error => error ? fail(error) : done());
+    });
   }
   process.exit(0);
 }
