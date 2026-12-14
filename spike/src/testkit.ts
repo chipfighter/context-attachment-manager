@@ -9,10 +9,18 @@ type Json = Record<string, any>;
 type Rgb = [number, number, number];
 
 export function png(width: number, height: number, pixel: (x: number, y: number) => Rgb): Buffer {
-  const raw = Buffer.alloc((width * 3 + 1) * height);
+  return encodePng(width, height, 3, pixel);
+}
+
+export function rgbaPng(width: number, height: number, pixel: (x: number, y: number) => [number, number, number, number]): Buffer {
+  return encodePng(width, height, 4, pixel);
+}
+
+function encodePng(width: number, height: number, channels: 3 | 4, pixel: (x: number, y: number) => number[]): Buffer {
+  const raw = Buffer.alloc((width * channels + 1) * height);
   for (let y = 0; y < height; y++) {
-    const row = y * (width * 3 + 1);
-    for (let x = 0; x < width; x++) raw.set(pixel(x, y), row + 1 + x * 3);
+    const row = y * (width * channels + 1);
+    for (let x = 0; x < width; x++) raw.set(pixel(x, y), row + 1 + x * channels);
   }
   const chunk = (type: string, data: Buffer) => {
     const length = Buffer.alloc(4);
@@ -25,7 +33,7 @@ export function png(width: number, height: number, pixel: (x: number, y: number)
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
   header[8] = 8;
-  header[9] = 2;
+  header[9] = channels === 4 ? 6 : 2;
   return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", header), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
 }
 

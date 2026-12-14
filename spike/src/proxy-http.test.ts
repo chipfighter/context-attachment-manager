@@ -2,14 +2,19 @@
 // The child fixture replaces only the outbound TLS handshake; no remote service or model is contacted.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Duplex } from "node:stream";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { WsDecoder, wsFrame } from "../../plugin/src/core/engine/ws-frames.ts";
+import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { engineTestPort } from "./proxy-test-ports.ts";
+import { blue, line, red, startThread, THREAD, turn } from "./testfixtures.ts";
+import { png } from "./testkit.ts";
 
 async function bounded<T>(promise: Promise<T>, message: string, ms = 2000): Promise<T> {
   let timer: NodeJS.Timeout;
@@ -21,11 +26,16 @@ async function bounded<T>(promise: Promise<T>, message: string, ms = 2000): Prom
 async function fixture(t: TestContext, handler: http.RequestListener, connectDelay = 0, engineArgs: string[] = []) {
   const root = mkdtempSync(join(tmpdir(), "cam-http-lifecycle-"));
   const upstream = http.createServer(handler);
+  const sockets = new Set<net.Socket>();
+  upstream.on("connection", socket => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+  });
   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
   const upstreamPort = (upstream.address() as { port: number }).port;
   const port = await engineTestPort("http");
   const child = spawn(process.execPath, [fileURLToPath(new URL("./proxy-http-fixture.ts", import.meta.url))], {
-    env: { ...process.env, CAM_DATA_DIR: root, CAM_TEST_PROXY_PORT: String(port), CAM_TEST_UPSTREAM_PORT: String(upstreamPort), CAM_TEST_CONNECT_DELAY: String(connectDelay), CAM_TEST_ENGINE_ARGS: engineArgs.join(" "), NO_PROXY: "*", no_proxy: "*" },
+    env: { ...process.env, CAM_DATA_DIR: root, CODEX_HOME: root, CODEX_SQLITE_HOME: root, CAM_TEST_PROXY_PORT: String(port), CAM_TEST_UPSTREAM_PORT: String(upstreamPort), CAM_TEST_CONNECT_DELAY: String(connectDelay), CAM_TEST_ENGINE_ARGS: engineArgs.join(" "), NO_PROXY: "*", no_proxy: "*" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
@@ -34,6 +44,7 @@ async function fixture(t: TestContext, handler: http.RequestListener, connectDel
   t.after(async () => {
     child.kill();
     await bounded(exited, "synthetic engine did not exit");
+    for (const socket of sockets) socket.destroy(); // closeAllConnections excludes upgraded sockets.
     upstream.closeAllConnections();
     await new Promise<void>((resolve) => upstream.close(() => resolve()));
     rmSync(root, { recursive: true, force: true });
@@ -46,7 +57,7 @@ async function fixture(t: TestContext, handler: http.RequestListener, connectDel
       if (output.includes(`http://127.0.0.1:${port}/`)) resolve();
     });
   }), "synthetic engine did not start", 10000);
-  return { port, upstream };
+  return { port, upstream, root };
 }
 
 function request(port: number) {
@@ -129,13 +140,17 @@ test("a complete HTTP response keeps its status, headers, and bytes", async (t) 
 // 2026-10-19: Node leaves an upgraded socket without an 'error' listener of its own. Codex resetting the connection
 // the engine had just declined with 426 threw there and stopped the engine (four probe engines at once).
 test("a declined WebSocket upgrade that the client resets leaves the engine running", async (t) => {
-  const { port } = await fixture(t, () => assert.fail("a declined upgrade must not reach the upstream"), 0, ["--force-http"]);
+  const { port, root } = await fixture(t, () => assert.fail("a declined upgrade must not reach the upstream"), 0, ["--force-http"]);
+  startThread(join(root, "sessions"), THREAD, { source: "cli" });
+  writeSelection({ threadId: THREAD, auto: true, autoSince: new Date().toISOString(), unchecked: {} }, join(root, "selection"));
+  const identity = "X-Codex-Turn-Metadata: " + JSON.stringify({ thread_id: THREAD, turn_id: "t1" });
   for (let i = 0; i < 5; i++) {
     const socket = net.connect(port, "127.0.0.1");
     socket.on("error", () => {});
     const answer = await bounded(new Promise<string>((resolve) => {
       socket.once("data", (chunk) => { resolve(String(chunk)); socket.resetAndDestroy(); });
-      socket.write(["GET /backend-api/codex/responses HTTP/1.1", `Host: 127.0.0.1:${port}`, "Connection: Upgrade", "Upgrade: websocket", "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "", ""].join("\r\n"));
+      socket.write(["GET /backend-api/codex/responses HTTP/1.1", `Host: 127.0.0.1:${port}`, ...(i ? [identity] : []),
+        "Connection: Upgrade", "Upgrade: websocket", "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "", ""].join("\r\n"));
     }), `upgrade ${i + 1} got no answer`);
     assert.match(answer, /^HTTP\/1\.1 426 /);
   }
@@ -144,6 +159,164 @@ test("a declined WebSocket upgrade that the client resets leaves the engine runn
     http.get({ hostname: "127.0.0.1", port, path: "/__cam/health" }, (response) => { response.resume(); resolve(response.statusCode ?? 0); }).on("error", reject);
   }), "the engine did not answer after the resets");
   assert.equal(status, 200);
+});
+
+test("the normal engine refuses conflicting thread identities before a managed upgrade", async t => {
+  const { port, root } = await fixture(t, () => assert.fail("upgrade unexpectedly reached upstream"));
+  startThread(join(root, "sessions"), THREAD, { source: "cli" });
+  writeSelection({ threadId: THREAD, auto: true, autoSince: new Date().toISOString(), unchecked: {} }, join(root, "selection"));
+  const status = await bounded(new Promise<number>((resolve, reject) => {
+    const req = http.get({ hostname: "127.0.0.1", port, path: "/backend-api/codex/responses", headers: {
+      "x-codex-turn-metadata": JSON.stringify({ thread_id: THREAD, turn_id: "t" }),
+      "thread-id": THREAD.slice(0,-1)+"e",
+      connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13",
+      "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+    } }, res => { res.resume(); resolve(res.statusCode!); });
+    req.once("error", reject);
+    req.once("upgrade", (_, socket) => { socket.destroy(); resolve(101); });
+  }), "default engine did not decline the automatic task");
+  assert.equal(status, 426);
+});
+
+// Exercise the actual proxy routing, with two fresh TCP upgrades and the
+// selection file shared between the fixture and the engine child process.
+test("managed ChatGPT sockets reapply automatic selection on reconnect and refuse a stale delta before HTTP fallback", async t => {
+  type Json = Record<string, any>;
+  const path = "/backend-api/codex/responses";
+  const posted: Json[] = [], sent: Json[] = [], destinations: string[] = [];
+  const { port, upstream, root } = await fixture(t, async (req, res) => {
+    const data = Buffer.concat(await Array.fromAsync(req));
+    posted.push(JSON.parse(data.toString("utf8")));
+    res.writeHead(200, { "content-type": "application/json" }).end("{}");
+  });
+  const user = (text: string) => ({ type: "message", role: "user", content: [{ type: "input_text", text }] });
+  const call = (call_id: string) => ({ type: "function_call", name: "read_stage", call_id, arguments: "{}" });
+  const result = (call_id: string, bytes: Buffer) => ({ type: "function_call_output", call_id,
+    output: [{ type: "input_image", image_url: "data:image/png;base64," + bytes.toString("base64") }] });
+  const answer = { type: "message", role: "assistant", content: [{ type: "output_text", text: "Done" }] };
+  const record = (...values: Json[]) => values.map(v => line("response_item", v)).join("");
+  const initial = { type: "input_image", image_url: "data:image/png;base64," + png(2, 2, () => [0, 255, 0]).toString("base64") };
+  const prompt = user("First");
+  const first = { ...prompt, id: "upload", content: [...prompt.content, initial] };
+  const next = user("Next"), a = result("a", red), b = result("b", blue);
+  const file = startThread(join(root, "sessions"), THREAD, { source: "vscode" }, 0, turn("t1") + record(first));
+  const dir = join(root, "selection"), at = new Date().toISOString();
+  const selection = { threadId: THREAD, auto: true, autoSince: at, unchecked: {} };
+  writeSelection(selection, dir);
+  const frame = (obj: Json, masked: boolean) => wsFrame(1, Buffer.from(JSON.stringify(obj)), { masked, deflate: true });
+  upstream.on("upgrade", (req, socket) => {
+    destinations.push(req.headers.host + req.url!);
+    socket.on("error", () => {});
+    socket.write(["HTTP/1.1 101 Switching Protocols", "Connection: Upgrade", "Upgrade: websocket",
+      "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", "Sec-WebSocket-Extensions: permessage-deflate", "", ""].join("\r\n"));
+    const read = new WsDecoder({ masked: true, deflate: true, maxBytes: 1024 * 1024 });
+    socket.on("data", chunk => {
+      for (const msg of read.push(chunk)) {
+        if (msg.opcode === 8) { socket.end(); return; }
+        sent.push(JSON.parse(msg.data.toString("utf8")));
+        const item = sent.length === 1 ? call("a") : sent.length === 3 ? call("b") : answer;
+        socket.write(frame({ type: "response.completed", response: { id: "r" + sent.length, status: "completed", output: [item] } }, false));
+      }
+    });
+  });
+  const headers = (turn_id: string, thread_id = THREAD) => ({ authorization: "Bearer eyJ.synthetic.token", "chatgpt-account-id": "acct",
+    "x-codex-turn-metadata": JSON.stringify({ thread_id, turn_id }) });
+  const open = (turnId: string, thread = THREAD) => bounded(new Promise<Duplex | number>((resolve, reject) => {
+    const req = http.request({ hostname: "127.0.0.1", port, path, agent: false, headers: { ...headers(turnId, thread), connection: "Upgrade",
+      upgrade: "websocket", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==", "sec-websocket-version": "13",
+      "sec-websocket-extensions": "permessage-deflate; client_max_window_bits" } });
+    req.once("upgrade", (res, socket) => {
+      assert.equal(res.statusCode, 101);
+      socket.on("error", () => {});
+      t.after(() => socket.destroy());
+      resolve(socket);
+    });
+    req.once("response", res => { res.resume(); resolve(res.statusCode!); });
+    req.once("error", reject);
+    req.end();
+  }), "upgrade timeout", 5000);
+  async function connect(turn_id: string) {
+    const socket = await open(turn_id);
+    assert(typeof socket !== "number", "expected a managed upgrade, got " + socket);
+    const read = new WsDecoder({ masked: false, deflate: true, maxBytes: 1024 * 1024 });
+    const closed = new Promise<void>(resolve => socket.once("close", () => resolve()));
+    const codes: number[] = [];
+    socket.on("data", chunk => {
+      for (const msg of read.push(chunk)) {
+        if (msg.opcode === 8) codes.push(msg.data.readUInt16BE());
+        else socket.emit("reply", JSON.parse(msg.data.toString("utf8")).response.id);
+      }
+    });
+    const send = (input: Json[], previous_response_id?: string) => {
+      socket.write(frame({ type: "response.create", input, previous_response_id, client_metadata: { thread_id: THREAD, turn_id } }, true));
+    };
+    const exchange = (input: Json[], previous?: string) => bounded(new Promise<string>(resolve => {
+      socket.once("reply", resolve);
+      send(input, previous);
+    }), "missing response", 5000);
+    return { send, exchange, codes, closed };
+  }
+  const one = await connect("t1");
+  const r1 = await one.exchange([first]);
+  appendFileSync(file, record(call("a"), a));
+  assert.equal(await one.exchange([a], r1), "r2");
+  await bounded(one.closed, "completed turn did not close", 5000);
+  assert.deepEqual(one.codes, [1000]);
+  assert.equal(sent[0].input[0].role, "developer");
+  assert.match(sent[0].input[1].content.at(-2).text, /IMG-001/);
+  assert.deepEqual(sent[0].input[1].content.at(-1), initial);
+  assert.equal(sent[1].previous_response_id, "r1");
+  assert.equal(sent[1].input.length, 2);
+  assert.deepEqual(sent[1].input[1],{type:"message",role:"developer",content:[{type:"input_text",text:""}]});
+  assert.equal(sent[1].input[0].call_id, "a");
+  assert.match(sent[1].input[0].output[0].text, /IMG-002/);
+  assert.deepEqual(sent[1].input[0].output[1], a.output[0]);
+  appendFileSync(file, record(answer) + turn("t2") + record(next));
+  const full = [first, call("a"), a, answer, next];
+  const two = await connect("t2");
+  const r3 = await two.exchange(full);
+  assert.equal(r3, "r3");
+  assert.equal(sent[2].previous_response_id, undefined);
+  assert(!JSON.stringify(sent[2]).includes(initial.image_url));
+  assert(!JSON.stringify(sent[2]).includes(a.output[0].image_url));
+  assert.match(sent[2].input.find((item: Json) => item.id === first.id).content.at(-1).text, /IMG-001/);
+  assert.match(sent[2].input.find((item: Json) => item.type === a.type).output[0].text, /IMG-002/);
+  appendFileSync(file, record(call("b"), b));
+  writeSelection({ ...selection, auto: false, unchecked: { "function_call_output:b#0": { id: "IMG-003", at } } }, dir);
+  two.send([b], r3);
+  await bounded(two.closed, "stale connection stayed open", 5000);
+  assert.equal(sent.length, 3, "unchecked bytes reached the WS provider");
+  assert.equal(await open("t2"), 426);
+  assert.deepEqual(destinations, ["chatgpt.com" + path, "chatgpt.com" + path]);
+  const status = await bounded(new Promise<number>((resolve, reject) => {
+    const req = http.request({ hostname: "127.0.0.1", port, path, agent: false, method: "POST",
+      headers: { ...headers("t2"), "content-type": "application/json" } }, res => { res.resume(); resolve(res.statusCode!); });
+    req.once("error", reject);
+    req.end(JSON.stringify({ input: [...full, call("b"), b] }));
+  }), "HTTP retry timeout", 5000);
+  assert.equal(status, 200);
+  assert.equal(posted.length, 1);
+  assert(JSON.stringify(posted[0]).includes(initial.image_url));
+  assert(JSON.stringify(posted[0]).includes(a.output[0].image_url));
+  assert(!JSON.stringify(posted[0]).includes(b.output[0].image_url));
+  assert.match(posted[0].input.at(-1).output[0].text, /IMG-003/);
+  // Restoring automatic mode cannot bypass this thread's fallback interval.
+  writeSelection(selection, dir);
+  assert.equal(await open("t2"), 426);
+  assert.equal(destinations.length, 2);
+  // The fallback interval is local to THREAD. A valid upgrade for a second
+  // task cannot carry a payload still bound to the first one.
+  const other = THREAD.slice(0, -1) + "e";
+  startThread(join(root, "sessions"), other, { source: "cli" }, 0, turn("t2") + record(next));
+  writeSelection({ ...selection, threadId: other }, dir);
+  const socket = await open("t2", other);
+  assert(typeof socket !== "number");
+  const closed = new Promise<void>(resolve => socket.once("close", () => resolve()));
+  socket.resume();
+  socket.write(frame({ type: "response.create", input: full, client_metadata: { thread_id: THREAD, turn_id: "t2" } }, true));
+  await bounded(closed, "foreign request did not close the upgraded socket", 5000);
+  assert.equal(destinations.length, 3);
+  assert.equal(sent.length, 3, "another task's request reached the provider");
 });
 
 // 2026-10-22: Codex logged in with an API key sends its key through the plugin's base URL; the engine passes it on

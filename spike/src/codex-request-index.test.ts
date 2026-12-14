@@ -1,0 +1,215 @@
+// #33 — synthetic rollouts only. The proxy can see a later history than the caller.
+import assert from "node:assert/strict";
+import { appendFileSync, mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { rewriteBody } from "../../plugin/src/adapters/codex/engine.ts";
+import { loadRequestIndex } from "../../plugin/src/adapters/codex/request-index.ts";
+import { loadThreadIndex } from "../../plugin/src/adapters/codex/thread-index.ts";
+import { notesBy } from "../../plugin/src/core/notes.ts";
+import { writeSelection } from "../../plugin/src/core/selection.ts";
+import { blue, line, red, THREAD, turn } from "./testfixtures.ts";
+
+type Json = Record<string, any>;
+const first = { type: "message", role: "user", content: [{ type: "input_text", text: "generate" }] };
+const output = (bytes: Buffer) => ({ type: "input_image", image_url: "data:image/png;base64," + bytes.toString("base64") });
+const generate = (id: string, bytes: Buffer) => [
+  { type: "custom_tool_call", name: "exec", call_id: id, input: "generatedImage(await tools.image_gen__imagegen({}))" },
+  { type: "custom_tool_call_output", call_id: id, output: [output(bytes)] },
+];
+const assistant = (text: string) => ({ type: "message", role: "assistant", content: [{ type: "output_text", text }] });
+const record = (...items: Json[]) => items.map(item => line("response_item", item)).join("");
+const marker = (id: string) => ({ type: "compaction", id, encrypted_content: "opaque-" + id });
+const compact = (...items: Json[]) => line("compacted", { replacement_history: items });
+const context = (turn_id: string, disabled_plugin_ids: unknown) => line("turn_context", { turn_id, disabled_plugin_ids });
+const a = generate("a", red);
+const b = generate("b", blue);
+const c1 = marker("1"), c2 = marker("2");
+
+function task(t: TestContext, data: string) {
+  const scratch = mkdtempDisposableSync(join(tmpdir(), "cam-request-index-"));
+  t.after(() => scratch.remove());
+  const sessions = join(scratch.path, "sessions");
+  mkdirSync(sessions);
+  const file = join(sessions, "rollout-2026-12-14T00-00-00-" + THREAD + ".jsonl");
+  writeFileSync(file, line("session_meta", { id: THREAD, source: "cli" }) + turn("t1") + data);
+  writeSelection({ threadId: THREAD, unchecked: {}, auto: true, autoSince: "2026-12-14T00:00:00Z" }, scratch.path);
+  return {
+    full: () => loadThreadIndex(sessions, THREAD),
+    request: (input: Json[], id: string | null = "t1") => loadRequestIndex(sessions, THREAD, input, id),
+    add: (extra: string) => appendFileSync(file, extra),
+    send: (input: Json[], id = "t1") => rewriteBody(Buffer.from(JSON.stringify({ input })), undefined, THREAD,
+      sessions, scratch.path, id),
+  };
+}
+
+test("a pre-compaction retry and a C1 retry keep their own serialized request after C2", t => {
+  const start = [first, ...a];
+  const s = task(t, record(...start));
+  const original = s.send(start);
+  assert.equal(original.report.labeled, 1);
+  const line1 = assistant("[//]: # (cam IMG-001 left)");
+  s.add(record(line1) + compact(first, c1));
+  const old = s.send([first, c1]);
+  assert.deepEqual(old.report.compacted?.resent, ["IMG-001"]);
+  const line2 = assistant("[//]: # (cam IMG-001 corrected: right)");
+  s.add(record(...b, line2) + compact(first, c1, c2));
+  assert.ok(s.send(start).body.equals(original.body));
+  assert.ok(s.send([first, c1]).body.equals(old.body));
+  const before = s.request(start);
+  assert.equal(before.compaction, undefined);
+  assert.equal(before.notes.size, 0);
+  const oldIndex = s.request([first, c1]);
+  assert.deepEqual(oldIndex.requestTurn?.compactions, [4]);
+  assert.equal(oldIndex.compaction?.notes.get("IMG-001")?.line, "left");
+  assert.equal(oldIndex.images.length, 1);
+  const between = s.request([first, c1, ...b]);
+  assert.deepEqual(between.images.map(i => !!i.compacted), [true, false]);
+  assert.equal(between.notes.get("IMG-001")?.line, "left");
+  const current = s.request([first, c1, c2]);
+  assert.deepEqual(current.requestTurn?.compactions, [4, 7]);
+  assert.equal(current.compaction?.notes.get("IMG-001")?.line, "right");
+});
+
+test("unmatched, conflicting or repeated opaque boundaries cannot select another manifest", t => {
+  const s = task(t, record(first, ...a) + compact(first, c1));
+  assert.equal(s.request([first, { type: "compaction", encrypted_content: c1.encrypted_content }]).compaction?.before, 3);
+  assert.equal(s.request([first, { type: "compaction", id: c1.id }]).compaction?.before, 3);
+  for (const bad of [c2, { ...c1, encrypted_content: "other" }, { ...c1, id: "bad" }, { type: "compaction" }]) {
+    const index = s.request([first, bad]);
+    assert.equal(index.requestAmbiguous, true);
+    assert.equal(index.compaction, undefined);
+  }
+  s.add(record(...b) + compact(first, c1));
+  assert.equal(s.request([first, c1]).requestAmbiguous, true);
+  assert.equal(s.send([first, c1]).report.compacted, undefined);
+});
+
+test("an unnamed occurrence cannot borrow a later filename on retry or normal append", t => {
+  const start = [first, ...a];
+  const s = task(t, record(...start));
+  const old = s.send(start);
+  const view = [
+    { ...b[0], input: 'image(await tools.view_image({path:"later.png"}))' },
+    { ...b[1], output: [output(red)] },
+  ];
+  s.add(record(...view));
+  assert.ok(s.send(start).body.equals(old.body));
+  assert.deepEqual(s.request([...start, ...view]).images.map(i => i.name), [null, "later.png"]);
+  assert.deepEqual(s.full().images.map(i => i.name), ["later.png", "later.png"]);
+  const more = generate("c", red);
+  s.add(record(...more));
+  assert.deepEqual(s.request([...start, ...view, ...more]).images.map(i => i.name), [null, "later.png", "later.png"]);
+});
+
+test("feature lines, runs and ratings can be replayed at the exact same-turn cutoff", t => {
+  const old = assistant("[//]: # (cam IMG-001~IMG-002 first)\n[//]: # (cam IMG-001 rated: good)");
+  const edited = assistant("[//]: # (cam IMG-001 更正：second)\n[//]: # (cam IMG-001 评价：later)");
+  const late = assistant("[//]: # (cam IMG-001 corrected: final)");
+  const trace = [first, ...a, ...b, old, edited];
+  const s = task(t, record(...trace) + turn("t2") + record(first, late));
+  const index = s.request([...trace, first, late], "t2");
+  const notes = index.notes.get("IMG-001");
+  assert.equal(notes?.line, "final");
+  assert.equal(notesBy(notes, 1, 5), undefined);
+  assert.deepEqual(notesBy(notes, 1, 6), { line: "first", run: "IMG-001~IMG-002", ratings: [{ turn: 1, text: "good" }] });
+  assert.deepEqual(notesBy(notes, 1), { line: "second", ratings: [{ turn: 1, text: "good" }, { turn: 1, text: "later" }] });
+  assert.equal(s.request(trace.slice(0, 6)).notes.get("IMG-001")?.line, "first");
+});
+
+test("an old turn can never use the later turn's disabled list, images or identical reply", t => {
+  const reply = assistant("ok");
+  const start = [first, ...a, reply];
+  const s = task(t, context("t1", ["off"]) + record(...start) + turn("t2") + context("t2", []) +
+    record(first, ...b, reply) + context("t1", []));
+  const old = s.request(start);
+  assert.deepEqual(old.requestTurn, { start: 0, disabled: ["off"] });
+  assert.equal(old.items?.length, 4);
+  assert.equal(old.requestAmbiguous, undefined);
+  const next = s.request([...start, first, ...b, reply], "t2");
+  assert.deepEqual(next.requestTurn, { start: 4, disabled: [] });
+  assert.equal(next.items?.length, 8);
+  assert.equal(next.requestAmbiguous, undefined);
+  const future = s.request([...start, ...b]);
+  assert.equal(future.requestAmbiguous, true);
+  assert.equal(future.images.length, 1);
+  assert.equal(s.request(start, null).requestTurn, undefined);
+  assert.equal(s.request(start, "missing").requestAmbiguous, true);
+});
+
+test("foreign, malformed and late context records never grant a tool capability", t => {
+  const s = task(t, context("foreign", []) + context("t1", [null]) + record(first, ...a) +
+    record(...b) + context("t1", []));
+  assert.deepEqual(s.request([first, ...a]).requestTurn, { start: 0, disabled: null });
+});
+
+test("optional message ids align by content while conflicting ids and reordered calls are ambiguous", t => {
+  const item = { ...first, id: "msg_1" };
+  const s = task(t, record(item, ...a, ...b));
+  const old = s.request([first, ...a]);
+  assert.deepEqual(old.requestTurn, { start: 0, disabled: null });
+  assert.equal(old.requestAmbiguous, undefined);
+  assert.equal(old.images.length, 1);
+  assert.equal(s.request([{ ...first, id: "other" }, ...a]).requestAmbiguous, true);
+  assert.equal(s.request([first, ...b, ...a]).requestAmbiguous, true);
+  assert.equal(s.request([first, ...a, ...b]).requestAmbiguous, undefined);
+});
+
+test("a conflicting occurrence beyond the request prefix invalidates only the new request", t => {
+  const start = [first, ...a];
+  const s = task(t, record(...start));
+  const body = s.send(start).body;
+  const conflict = generate("a", blue);
+  s.add(record(...conflict));
+  assert.ok(s.send(start).body.equals(body));
+  assert.throws(() => s.request([...start, ...conflict]), /conflicting rollout image occurrence/);
+  assert.equal(s.send([...start, ...conflict]).report.historyUnavailable, true);
+});
+
+test("an unmatched client message repeated after an old result cannot extend the retry backwards in request order", t => {
+  const client = { type: "message", role: "user", content: [{ type: "input_text", text: "retry" }] };
+  const s = task(t, record(first, ...a));
+  const old = [client, first, ...a];
+  const sent = s.send(old).body;
+  s.add(record(...b, assistant("[//]: # (cam IMG-001 corrected: future)"), client));
+  const retried = s.request(old);
+  assert.equal(retried.requestAmbiguous, true);
+  assert.equal(retried.images.length, 1);
+  assert.equal(retried.notes.size, 0);
+  assert.ok(s.send(old).body.equals(sent));
+});
+
+test("a marker-free retry cannot absorb a matching client suffix from after the next compaction", t => {
+  const client = { type: "message", role: "user", content: [{ type: "input_text", text: "summary" }] };
+  const s = task(t, record(first, ...a));
+  const old = [first, ...a, client];
+  s.add(compact(first, c1) + record(...b, assistant("[//]: # (cam IMG-001 corrected: future)"), client));
+  const retried = s.request(old);
+  assert.equal(retried.requestAmbiguous, true);
+  assert.equal(retried.images.length, 1);
+  assert.equal(retried.notes.size, 0);
+  assert.equal(retried.compaction, undefined);
+  assert.equal(s.request([first, c1, ...b]).images.length, 2);
+});
+
+test("a text-only client suffix cannot skip over an unseen tool result in the same turn", t => {
+  const client = assistant("ack");
+  const s = task(t, record(first, ...a));
+  const old = [first, ...a, client];
+  s.add(record(...b, assistant("[//]: # (cam IMG-001 corrected: future)"), client));
+  const retried = s.request(old);
+  assert.equal(retried.requestAmbiguous, true);
+  assert.equal(retried.images.length, 1);
+  assert.equal(retried.notes.size, 0);
+  assert.equal(s.request([first, ...a, ...b]).images.length, 2);
+});
+
+test("a hosted generation at the end of the request still has its own occurrence and remains nonreplaceable", t => {
+  const hosted = { type: "image_generation_call", id: "hosted", result: red.toString("base64") };
+  const s = task(t, record(first, hosted, ...b));
+  const index = s.request([first, hosted]);
+  assert.equal(index.images.length, 1);
+  assert.equal(index.images[0].replaceable, false);
+  assert.deepEqual(s.send([first, hosted]).report.replaced, []);
+});

@@ -109,6 +109,37 @@ test("the size baseline: images the last request carried, images added since, an
   });
 });
 
+test("a managed WebSocket full input replaces a stale HTTP baseline; tool deltas and closing do not", () => {
+  const options = sampleSessions(turn("t3") + upload("new", "t3", [["fresh.png", red]]));
+  const dir = requestStatsDirOf(options.dataRoot);
+  const file = join(dir, THREAD + ".json");
+  const prior = { at: "t1", transport: "http", decodedBytes: 900, imageSizes: { "msg_1#0": 100 } };
+  recordRequest(THREAD, prior, dir);
+  const full = { at: "t2", transport: "websocket", managed: true, frame: "input", delta: false, turnId: "t2",
+    decodedBytes: 4500, imageSizes: { "msg_1#1": 100, "msg_1#2": 100 }, images: 2,
+    rewrite: { decodedAfter: 4100, replaced: [{ id: "IMG-003" }], compacted: { resent: ["IMG-001"] } } };
+  for (const bad of [{ managed: false }, { delta: undefined }, { imageSizes: null }, { decodedBytes: -1 },
+    { frame: "warmup" }, { rewrite: { blocked: true } }]) {
+    recordRequest(THREAD, { ...full, ...bad }, dir);
+    assert.deepEqual(loadPanelState(THREAD, options).send.baseline, { at: "t1", bytes: 900 });
+  }
+  recordRequest(THREAD, full, dir);
+  const before = readFileSync(file, "utf8");
+  recordRequest(THREAD, { ...full, at: "t3", delta: true, decodedBytes: 700, imageSizes: { "new#0": 80 } }, dir);
+  assert.equal(readFileSync(file, "utf8"), before);
+  recordRequest(THREAD, { at: "t4", transport: "websocket", event: "close" }, dir);
+  const state = loadPanelState(THREAD, options);
+  assert.deepEqual(state.send, {
+    baseline: { at: "t2", bytes: 4500 },
+    last: { at: "t2", bytesBefore: 4500, bytesAfter: 4100, replaced: 1, resent: 1, skipped: false },
+    notice: null,
+  });
+  assert.deepEqual(state.images.map(image => [image.inLastRequest, image.inNextRequest]),
+    [[false, false], [true, true], [true, true], [false, true]]);
+  recordRequest(THREAD, { ...prior, at: "t5" }, dir);
+  assert.deepEqual(loadPanelState(THREAD, options).send.baseline, { at: "t5", bytes: 900 });
+});
+
 test("the panel is told when the engine could not rewrite, or a WebSocket turn kept the unchecked images", () => {
   const http = { at: "t1", transport: "http", decodedBytes: 900, rewrite: { skipped: "thread index: Error: boom" } };
   assert.deepEqual(sendInfo({ latest: http, lastHttp: http }).notice, { kind: "skipped", at: "t1", reason: "index" });
