@@ -1,0 +1,328 @@
+// Synthetic Responses messages and rollouts only. No server or credentials.
+import assert from "node:assert/strict";
+import { appendFileSync, mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { rewriteCodexInput } from "../../plugin/src/adapters/codex/engine.ts";
+import { rewriteWsInput, type WsContext, type WsPrefix } from "../../plugin/src/adapters/codex/ws-input.ts";
+import { writeSelection } from "../../plugin/src/core/selection.ts";
+import { featureNote } from "../../plugin/src/core/words.ts";
+import { blue, line, red, startThread, THREAD, turn, upload } from "./testfixtures.ts";
+
+type Json = Record<string, any>;
+const now = "2026-09-24T11:20:30Z";
+const active = { threadId: THREAD, auto: true, autoSince: now, unchecked: {} };
+const first = { type: "message", role: "user", content: [{ type: "input_text", text: "Draw a landscape" }] };
+const image = (bytes: Buffer) => ({ type: "input_image", image_url: "data:image/png;base64," + bytes.toString("base64") });
+const call = (call_id: string, input = "generatedImage(await tools.image_gen__imagegen({}))") =>
+  ({ type: "custom_tool_call", namespace: "functions", name: "exec", call_id, input });
+const output = (call_id: string, output: Json[] | string = [image(red)]) => ({ type: "custom_tool_call_output", call_id, output });
+const items = (...items: Json[]) => items.map(item => line("response_item", item)).join("");
+const frame = (input: Json[], previous = false) => JSON.stringify({ type: "response.create", model: "synthetic",
+  tools: [{ type: "custom", name: "exec" }], client_metadata: { arbitrary: "kept" },
+  ...(previous ? { previous_response_id: "resp-test" } : {}), input });
+
+function fixture(root: string, prior = "", meta: Json = {}) {
+  const ctx: WsContext = { threadId: THREAD, turnId: "t", sessionsDir: join(root, "sessions"), dir: join(root, "selection") };
+  const file = startThread(ctx.sessionsDir, THREAD, { source: "cli", ...meta }, 0, prior + turn("t") + items(first));
+  writeSelection(active, ctx.dir);
+  const append = (...values: Json[]) => appendFileSync(file, items(...values));
+  const send = (input: Json[], previous?: WsPrefix, calls?: string[]) => {
+    const result = rewriteWsInput(frame(input, !!previous), { ...ctx, calls }, previous);
+    assert(result.ok, result.ok ? "" : result.reason);
+    return { ...result, input: JSON.parse(result.text).input as Json[] };
+  };
+  return { ctx, file, append, send };
+}
+
+test("a managed full request matches HTTP for older, pinned and new images", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const record = upload("m", "a", [["a.png", red], ["b.png", blue]]);
+  const { ctx, send, append } = fixture(tmp.path, turn("a") + record);
+  writeSelection({ ...active, pinned: { "m#1": { id: "IMG-002", at: now } } }, ctx.dir);
+  const input = [JSON.parse(record).payload, first];
+  const text = frame(input), json = JSON.parse(text);
+  const expected = rewriteCodexInput({ json, text }, THREAD, ctx.sessionsDir, ctx.dir, ctx.turnId, null);
+  const result = send(input);
+  assert.deepEqual(JSON.parse(result.text), json);
+  assert.deepEqual(result.report, expected.report);
+  assert.equal(result.report.replaced[0].id, "IMG-001");
+  assert(!result.text.includes(image(red).image_url));
+  assert(result.text.includes(image(blue).image_url));
+  append(call("new"), output("new"));
+  const delta = send([output("new")], result.prefix);
+  assert.equal(delta.input.length, 1);
+  assert.match(delta.input[0].output[0].text, /IMG-003/);
+  assert(!delta.text.includes(image(blue).image_url));
+});
+
+test("the first delta labels both parallel outputs before appending the only feature note", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const { send, append } = fixture(tmp.path);
+  const base = send([first]);
+  assert.equal(base.text, frame([first]));
+  const view = { type: "function_call", name: "view_image", call_id: "b", arguments: JSON.stringify({ path: "/tmp/b.png" }) };
+  const viewed = { type: "function_call_output", call_id: "b", output: [image(blue)] };
+  const outputs = [output("a"), viewed];
+  append(call("a"), view, ...outputs);
+  const d = send(outputs, base.prefix, ["a", "b"]);
+  assert.equal(d.report.featureAt, 2);
+  assert.equal(d.report.labeled, 2);
+  assert.deepEqual(d.input.slice(0, 2).map(item => item.call_id), ["a", "b"]);
+  assert.match(d.input[0].output[0].text, /IMG-001/);
+  assert.match(d.input[1].output[0].text, /IMG-002.*b\.png/);
+  assert.deepEqual(d.input[0].output[1], image(red));
+  assert.deepEqual(d.input[1].output[1], image(blue));
+  assert.equal(d.input[2].role, "developer");
+  assert([featureNote("zh"), featureNote("en")].includes(d.input[2].content[0].text));
+  assert.equal(JSON.parse(d.text).previous_response_id, "resp-test");
+  assert(!JSON.stringify(d.prefix).includes("data:image"));
+  append(call("c"), output("c"));
+  assert.deepEqual(send(outputs, base.prefix, ["a", "b"]), d);
+  const c = send([output("c")], d.prefix);
+  assert.equal(c.input.length, 1);
+  assert.match(c.input[0].output[0].text, /IMG-003/);
+  assert.equal(c.report.featureAt, undefined);
+  assert(!c.text.includes("b.png"));
+});
+
+test("late images wait for disk and mismatches, missing calls and partial groups never pass through", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const { ctx, send, append } = fixture(tmp.path);
+  const { prefix } = send([first]);
+  const request = frame([output("a")], true);
+  append(call("a"));
+  assert.deepEqual(rewriteWsInput(request, ctx, prefix), { ok: false, reason: "rollout pending" });
+  append(call("b"), output("a"), output("b", "done"));
+  assert.equal(rewriteWsInput(request, ctx, prefix).ok, false);
+  const group = [output("a"), output("b", "done")];
+  assert.equal(rewriteWsInput(frame(group, true), { ...ctx, calls: ["a"] }, prefix).ok, false);
+  for (const malformed of [
+    [output("a"), output("a")], [output("a", [image(blue)]), group[1]], [group[1], group[0]],
+    [output("unknown")], [first], [{ type: "compaction", id: "C1" }],
+  ]) assert.equal(rewriteWsInput(frame(malformed, true), ctx, prefix).ok, false);
+  assert.equal(send(group, prefix).report.featureAt, 2);
+});
+
+test("selection changes, lost prefixes, manual exclusions and unrecognized frames return no payload", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const { ctx, append, send } = fixture(tmp.path);
+  const { prefix } = send([first]);
+  append(call("a"), output("a"));
+  const text = frame([output("a")], true);
+  const failure = (text: string, context: WsContext, previous?: WsPrefix) => {
+    const result = rewriteWsInput(text, context, previous);
+    assert.equal(result.ok, false);
+    assert(!("text" in result));
+  };
+  failure(text, ctx);
+  failure(text, { ...ctx, turnId: "other" }, prefix);
+  failure(text, { ...ctx, threadId: "other" }, prefix);
+  for (const invalid of ["{", "null", '{"type":"response.create","input":false}', '{"type":"unknown","input":[]}',
+    text.replace('"model":"synthetic"', '"number":9007199254740993')]) failure(invalid, ctx, prefix);
+  const mark = { "custom_tool_call_output:a#0": { id: "IMG-001", at: now } };
+  writeSelection({ ...active, pinned: mark }, ctx.dir);
+  failure(text, ctx, prefix);
+  writeSelection({ ...active, auto: false, unchecked: mark }, ctx.dir);
+  failure(text, ctx, prefix);
+  failure(frame([first, call("a"), output("a")]), ctx);
+});
+
+test("a matched compaction is applied once, and the delta cannot cross a new boundary", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const c1 = { type: "compaction", id: "C1", encrypted_content: "opaque" };
+  const { ctx, file, send, append } = fixture(tmp.path, turn("old") + upload("old", "old", [["one.png", red]]) +
+    line("compacted", { replacement_history: [c1] }));
+  const base = send([c1, first]);
+  assert.equal(base.report.compacted.listed, 1);
+  assert.equal(rewriteWsInput(frame([{ ...c1, id: "unknown" }, first]), ctx).ok, false);
+  append(call("a"), output("a", [image(blue)]));
+  const d = send([output("a", [image(blue)])], base.prefix);
+  assert.match(d.input[0].output[0].text, /IMG-002/);
+  assert(!d.text.includes("C1"));
+  assert(!d.text.includes("IMG-001"));
+  appendFileSync(file, line("compacted", { replacement_history: [{ type: "compaction", id: "C2" }] }));
+  append(call("b"), output("b"));
+  assert.equal(rewriteWsInput(frame([output("b")], true), ctx, d.prefix).ok, false);
+});
+
+test("screenshots roll over to full replay exactly when HTTP retires the first ten", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const { send, append, ctx } = fixture(tmp.path);
+  let { prefix } = send([first]);
+  const all: Json[] = [first];
+  for (let i = 1; i <= 16; i++) {
+    const id = "s" + i, pair = [call(id, "image(await tools.screenshot({}))"), output(id)];
+    append(...pair);
+    all.push(...pair);
+    if (i === 15) {
+      assert.deepEqual(rewriteWsInput(frame([output(id)], true), ctx, prefix), { ok: false, reason: "screenshot batch due" });
+      const replay = send(all);
+      assert.equal(replay.report.replaced.length, 10);
+      prefix = replay.prefix;
+    } else prefix = send([output(id)], prefix).prefix;
+  }
+  assert.equal(prefix.retired, 10);
+});
+
+test("a single tool returning eighteen screenshots does not retire part of its own output", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const { send, append } = fixture(tmp.path);
+  const { prefix } = send([first]);
+  const screenshots = output("many", Array.from({ length: 18 }, () => image(red)));
+  append(call("many", "image(await tools.screenshot({}))"), screenshots);
+  const result = send([screenshots], prefix);
+  assert.equal(result.prefix.retired, 0);
+  assert.equal(result.report.labeled, 18);
+});
+
+test("a forwarded fetch keeps its original number, even after reconnecting with full history", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const { send, append } = fixture(tmp.path);
+  const { prefix } = send([first]);
+  append(call("a"), output("a"));
+  const a = send([output("a")], prefix);
+  const fetch = call("b", 'const r=await tools.mcp__codex_attachment_manager__cam_view_image({ids:["IMG-001"]});for(const p of r.content)if(p.type==="image")image(p);');
+  append(fetch, output("b"));
+  const b = send([output("b")], a.prefix);
+  assert.match(b.input[0].output[0].text, /IMG-001/);
+  assert.equal(b.input.length, 1);
+  const replay = send([first, call("a"), output("a"), fetch, output("b")]);
+  assert(!replay.text.includes("IMG-002"));
+  assert.deepEqual(replay.input.at(-1), b.input[0]);
+  assert.equal(replay.report.unknown, undefined);
+  append(call("c"), output("c"));
+  assert.match(send([output("c")], replay.prefix).input[0].output[0].text, /IMG-003/);
+});
+
+test("a code-mode recall leaves the old placeholder intact and replays the same labelled result", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const record = upload("m", "a", [["one.png", red]]);
+  const { ctx, send, append } = fixture(tmp.path, turn("a") + record);
+  const before = [JSON.parse(record).payload, first];
+  const base = send(before);
+  const fetch = call("b", 'const r=await tools.cam_view_image({ids:["IMG-001"]});for(const p of r.content)if(p.type==="image")image(p);');
+  const reply = output("b");
+  append(fetch, reply);
+  const delta = send([reply], base.prefix);
+  assert.match(delta.input[0].output[0].text, /IMG-001.*one\.png/);
+  const full = [...before, fetch, reply];
+  const expected = [...base.input, fetch, ...delta.input];
+  assert.deepEqual(send(full).input, expected);
+  const text = frame(full), json = JSON.parse(text);
+  rewriteCodexInput({ json, text }, THREAD, ctx.sessionsDir, ctx.dir, ctx.turnId, null);
+  assert.deepEqual(json.input, expected);
+  for (const replacement of [image(blue), { ...image(red), image_url: image(red).image_url.replace("png", "jpeg") }]) {
+    const input = [...before, fetch, output("b", [replacement])];
+    assert.equal(rewriteWsInput(frame(input), ctx).ok, false);
+    const text = frame(input), json = JSON.parse(text);
+    rewriteCodexInput({ json, text }, THREAD, ctx.sessionsDir, ctx.dir, ctx.turnId, null);
+    assert.deepEqual(json.input.at(-1), input.at(-1));
+  }
+});
+
+test("the first image after compaction can be an unlabelled recall and still replay the exact WS prefix", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const marker = { type: "compaction", id: "C1", encrypted_content: "opaque" };
+  const { ctx, send, append } = fixture(tmp.path, turn("a") + upload("m", "a", [["one.png", red]]) +
+    line("compacted", { replacement_history: [marker] }));
+  ctx.featureAfterTools = true;
+  const base = send([marker, first]);
+  assert.equal(base.report.featureAt, undefined);
+  const fetch = call("b", 'const r=await tools.cam_view_image({ids:["IMG-001"]});for(const p of r.content)if(p.type==="image")image(p);');
+  const reply = output("b");
+  append(fetch, reply);
+  const delta = send([reply], base.prefix);
+  assert.equal(delta.report.featureAt, 1);
+  assert.match(delta.input[0].output[0].text, /IMG-001.*one\.png/);
+  assert.deepEqual(delta.input[0].output[1], image(red));
+  const replay = send([marker, first, fetch, reply]);
+  assert.deepEqual(replay.input, [...base.input, fetch, ...delta.input]);
+});
+
+test("full HTTP and WS snapshots never automatically omit a file-only image without local bytes", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const part = { type: "input_image", file_id: "file-only", detail: "original" };
+  const prior = { ...first, id: "prior", content: [part, image(red)] };
+  const { ctx, send } = fixture(tmp.path, turn("a") + items(prior));
+  const input = [prior, first], text = frame(input), json = JSON.parse(text);
+  const replay = send(input);
+  assert.deepEqual(replay.report.replaced.map((r: Json) => r.id), ["IMG-002"]);
+  assert.deepEqual(replay.input.find(i => i.id === prior.id)!.content.filter((p: Json) => p.type === "input_image"), [part]);
+  rewriteCodexInput({ json, text }, THREAD, ctx.sessionsDir, ctx.dir, ctx.turnId, null);
+  assert.deepEqual(json.input, replay.input);
+  writeSelection({ ...active, auto: false, unchecked: { "prior#0": { id: "IMG-001", at: now } } }, ctx.dir);
+  const manual = JSON.parse(text);
+  rewriteCodexInput({ json: manual, text }, THREAD, ctx.sessionsDir, ctx.dir, ctx.turnId, null);
+  assert(!JSON.stringify(manual.input).includes(part.file_id));
+});
+
+test("unmapped image shapes, missing image parts and conflicting fetch labels fail closed", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const { send, append, ctx } = fixture(tmp.path);
+  const { prefix } = send([first]);
+  append(call("a"), output("a"));
+  for (const parts of [[], [{ type: "input_image", image_url: "https://example.invalid/image" }],
+    [{ type: "input_text", text: "[Image IMG-005 fetched original | unrelated]" }, image(red)]]) {
+    assert.equal(rewriteWsInput(frame([output("a", parts)], true), ctx, prefix).ok, false);
+  }
+});
+
+test("rollout replacement and empty deltas cannot reuse a prior page or its image numbers", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const { send, append, ctx, file } = fixture(tmp.path);
+  const { prefix } = send([first]);
+  assert.equal(rewriteWsInput(frame([], true), ctx, prefix).ok, false);
+  const content = readFileSync(file, "utf8");
+  writeFileSync(file, content.replace("Draw a landscape", "New"));
+  // Force a read after truncation, before appending. An old offset could point to the wrong label.
+  assert.equal(rewriteWsInput(frame([output("a")], true), ctx, prefix).ok, false);
+  append(call("a"), output("a"));
+  assert.deepEqual(rewriteWsInput(frame([output("a")], true), ctx, prefix), { ok: false, reason: "history changed" });
+});
+
+test("explicitly disabled CAM keeps incoming originals on both transports, respecting manual exclusions", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const record = upload("m", "a", [["a.png", red]]);
+  const { ctx, file, send } = fixture(tmp.path, turn("a") + record);
+  const original = readFileSync(file, "utf8");
+  writeFileSync(file, original.replace(turn("t"), turn("t") +
+    line("turn_context", { turn_id: "t", disabled_plugin_ids: ["codex-attachment-manager@codex-attachment-manager"] })));
+  const input = [JSON.parse(record).payload, first];
+  const result = send(input);
+  assert.deepEqual(result.report.replaced, []);
+  assert(result.text.includes(image(red).image_url));
+  for (const auto of [true, false]) {
+    writeSelection({ ...active, auto, unchecked: auto ? {} : { "m#0": { id: "IMG-001", at: now } } }, ctx.dir);
+    const text = frame(input), json = JSON.parse(text);
+    rewriteCodexInput({ json, text }, THREAD, ctx.sessionsDir, ctx.dir, ctx.turnId, null);
+    assert.equal(JSON.stringify(json).includes(image(red).image_url), auto);
+  }
+});
+
+test("text-only continuations are byte-preserving, including escaped content", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const { send, append, ctx } = fixture(tmp.path);
+  const { prefix } = send([first]);
+  const result = output("a", "no \"img\"\n9007199254740993");
+  append(call("a"), result);
+  const text = "   " + frame([result], true) + "\n";
+  const out = rewriteWsInput(text, ctx, prefix);
+  assert(out.ok);
+  assert.equal(out.text, text);
+  append(call("b"), output("b"));
+  assert.equal(send([output("b")], out.prefix).report.featureAt, 1);
+});
+
+test("manual tasks, background work and missing threads cannot receive rewritten frames", () => {
+  for (const meta of [
+    { source: "exec" }, { source: { subagent: { thread_spawn: {} } } }, { source: "cli", parent_thread_id: "p" },
+    { source: "cli", forked_from_id: "f" }, { source: "cli", thread_source: "internal" },
+  ]) {
+    using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+    const { ctx } = fixture(tmp.path, "", meta);
+    assert.equal(rewriteWsInput(frame([first]), ctx).ok, false);
+    assert.equal(rewriteWsInput(frame([first]), { ...ctx, sessionsDir: join(tmp.path, "missing") }).ok, false);
+  }
+});
