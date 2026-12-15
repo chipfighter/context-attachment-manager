@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildIndex, type Parsed, type ThreadIndex } from "../../plugin/src/adapters/codex/thread-index.ts";
 import { groupedManifest, screenshotGroups } from "./screenshot-groups.ts";
+import { addCodexCompacted } from "../../plugin/src/adapters/protocols/openai-responses/rewrite.ts";
 import { png, rgbaPng } from "./testkit.ts";
 
 type Item = Record<string, any>;
@@ -137,6 +138,26 @@ test("a non-grouped row keeps the production field escaping intact", () => {
   const { original, grouped } = groupedManifest(index, index.images, "en");
   assert.equal(grouped, original);
   assert.match(grouped, /rated: "a +¦ +b" \(turn 1\)$/);
+});
+
+test("a duplicate ID in the last column is not a group, and manual mode keeps individual rows", () => {
+  const idx = fixture(...shot(1), ...shot(2), ...shot(3), ...shot(4, "capture_screen", [part(3)]), marker);
+  const grouped = groups(idx);
+  assert.deepEqual(grouped, [["IMG-001","IMG-002"]]);
+  for (const lang of ["zh","en"] as const) {
+    const list = (auto: boolean) => addCodexCompacted([{type:"compaction"}], idx.images, [],
+      {lang,auto,groups:grouped}).items[1].content[0].text as string;
+    const text = list(true);
+    assert.match(text, lang === "zh" ? /首列/ : /first column/);
+    assert.match(text, /^IMG-001 IMG-002[ ｜]/m);
+    assert.match(text, /^IMG-004.*(?:同 |same as )IMG-003$/m);
+    assert.doesNotMatch(list(false), /IMG-001 IMG-002|首列|first column/);
+  }
+});
+
+test("unbounded shared notes do not enter the grouping parser", () => {
+  const index = fixture(...shot(1), ...shot(2), notes("IMG-001~IMG-002 screen:app | " + "x".repeat(500)), marker);
+  assert.deepEqual(groups(index), []);
 });
 
 test("an old alias pin protects its original, without introducing an extra row", () => {

@@ -61,7 +61,7 @@ type Words = {
   compacted: (count: number, range: string, missing: number, auto: boolean) => string;
   compactHeader: (count: number) => string;
   // v0.10, Codex: the images its compaction did not keep, put back after it: how many, how many sent as originals.
-  codexCompacted: (count: number, resent: number, auto: boolean) => string;
+  codexCompacted: (count: number, resent: number, auto: boolean, grouped: boolean) => string;
   // v0.8: how to write feature lines and note ratings; the placeholder's line with them; how long each may be shown.
   featureNote: string; notes: (line: string | null, ratings: Rating[]) => string;
   claudeFetch: ClaudeFetchWords; pdf: PdfWords;
@@ -136,10 +136,10 @@ const WORDS: Record<Lang, Words> = {
       ]),
     ].join("\n"),
     compactHeader: (count) => `[压缩之前的图片，这次没有附原图的 ${count} 张：编号｜名称｜来源｜轮次｜特征和评价]`,
-    codexCompacted: (count, resent, auto) => [
+    codexCompacted: (count, resent, auto, grouped) => [
       `上下文管理说明（来自用户安装的上下文素材管理工具）：这个任务压缩过对话。压缩时，之前各轮里工具查看、生成或返回的 ${count} 张图片没有保留下来，这个工具把它们放回了这里。`,
       resent ? `其中用户${auto ? "固定发送" : "勾选要发送"}的 ${resent} 张，原图就在后面，前面标着“[图片 IMG-xxx 已提供…]”：它们现在就在你面前，被问到时直接看图回答，不要说看不到。` : null,
-      count > resent ? `${resent ? "其余" : "这"} ${count - resent} 张这次没有附原图（${auto ? "自动选图开着，之前各轮的图默认不发" : "用户取消了勾选"}，为了节省上下文），在下面的清单里一张一行，写着编号、名称和你当时记下的特征与评价。` : null,
+      count > resent ? `${resent ? "其余" : "这"} ${count - resent} 张这次没有附原图（${auto ? "自动选图开着，之前各轮的图默认不发" : "用户取消了勾选"}，为了节省上下文）${grouped ? "。清单首列并列的编号各代表一张独立截图，共用后面的字段。" : "，在下面的清单里一张一行，写着编号、名称和你当时记下的特征与评价。"}` : null,
       "这些图片在它们出现的那一轮真实存在，你当时看过；你之前对它们的描述，以及据此做出的判断，都是看着原图做出的，仍然有效，不要收回，也不要说成是猜测或编造。现在看不到原图的，不要补充之前没说过的细节。",
       count > resent
         ? auto
@@ -271,10 +271,10 @@ const WORDS: Record<Lang, Words> = {
       ]),
     ].join("\n"),
     compactHeader: (count) => `[Images from before the compaction, the ${count} not included as originals this time: id | name | source | turn | features and ratings]`,
-    codexCompacted: (count, resent, auto) => [
+    codexCompacted: (count, resent, auto, grouped) => [
       `Context management note (from the context asset manager the user installed): this task's conversation was compacted. The compaction did not keep ${count} images that tools viewed, generated or returned in earlier turns; this tool put them back here.`,
       resent ? `Of them, the ${resent} the user ${auto ? "pinned" : "checked to send"} follow with their originals, each marked "[Image IMG-xxx included…]": they are in front of you now; when asked about one, look at it and answer from it, and do not say you cannot see it.` : null,
-      count > resent ? `${resent ? "The other" : "These"} ${count - resent} are not included as originals this time (${auto ? "automatic image selection is on, so images from earlier turns are left out by default" : "the user unchecked them"}, to save context): they are in the list below, one line each, with the id, name, and the features and ratings you noted.` : null,
+      count > resent ? `${resent ? "The other" : "These"} ${count - resent} are not included as originals this time (${auto ? "automatic image selection is on, so images from earlier turns are left out by default" : "the user unchecked them"}, to save context)${grouped ? ". IDs grouped in the first column refer to separate screenshots and share the remaining fields." : ": they are in the list below, one line each, with the id, name, and the features and ratings you noted."}` : null,
       "These images really existed in the turn where they appeared, and you looked at them then; what you said about them, and the judgments you based on it, were made looking at the original images and remain valid; do not take them back or call them guesses or made up. Do not add details you did not mention before about images you cannot see now.",
       count > resent
         ? auto
@@ -454,13 +454,17 @@ export function compactLine(image: Described, lang: Lang = "zh", same: string | 
 // The images carry what the indexes know of their content (thread-index.ts, IndexedImage): the same digest or pixels
 // is the same picture.
 type Listed = Described & { contentId?: string; pixelSha256?: string | null };
-export function compactList(images: Listed[], lang: Lang = "zh"): string {
+export function compactRows(images: Listed[], lang: Lang): string[] {
   const sameAs = (image: Listed, at: number) => images.slice(0, at).find((other) => (image.contentId !== undefined && other.contentId === image.contentId) || (image.pixelSha256 && other.pixelSha256 === image.pixelSha256))?.id ?? null;
-  return [WORDS[lang].compactHeader(images.length), ...images.map((image, at) => compactLine(image, lang, sameAs(image, at)))].join("\n");
+  return [WORDS[lang].compactHeader(images.length), ...images.map((image, at) => compactLine(image, lang, sameAs(image, at)))];
+}
+
+export function compactList(images: Listed[], lang: Lang = "zh"): string {
+  return compactRows(images, lang).join("\n");
 }
 
 // v0.10, Codex: the note before the images its compaction did not keep (addCodexCompacted).
-export const codexCompactedNote = (count: number, resent: number, auto: boolean, lang: Lang) => WORDS[lang].codexCompacted(count, resent, auto);
+export const codexCompactedNote = (count: number, resent: number, auto: boolean, lang: Lang, grouped = false) => WORDS[lang].codexCompacted(count, resent, auto, grouped);
 
 export function autoPlaceholder(image: Described, lang: Lang = "zh"): string {
   const words = WORDS[lang];

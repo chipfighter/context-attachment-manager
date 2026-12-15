@@ -238,34 +238,110 @@ test("a matched compaction is applied once, and the delta cannot cross a new bou
   assert.equal(rewriteWsInput(frame([output("b")], true), ctx, d.prefix).ok, false);
 });
 
-test("screenshots roll over to full replay exactly when HTTP retires the first ten", () => {
+const capture = (i: number) => [call("s" + i, "image(await tools.screenshot({}))"), output("s" + i)];
+
+test("only a full rollover reorders the feature note, consistently through two batches and the next WS turn", () => {
   using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
-  const { send, append, ctx } = fixture(tmp.path);
+  const { send, append, ctx, file } = fixture(tmp.path);
+  ctx.featureAfterTools = true;
   let { prefix } = send([first]);
   const all: Json[] = [first];
-  for (let i = 1; i <= 16; i++) {
-    const id = "s" + i, pair = [call(id, "image(await tools.screenshot({}))"), output(id)];
-    append(...pair);
-    all.push(...pair);
-    if (i === 15) {
-      assert.deepEqual(rewriteWsInput(frame([output(id)], true), ctx, prefix), { ok: false, reason: "screenshot batch due" });
+  let sent = [first] as Json[];
+  for (let i = 1; i <= 26; i++) {
+    const [action, result] = capture(i);
+    append(action, result);
+    all.push(action, result);
+    if (i === 15 || i === 25) {
+      assert.deepEqual(rewriteWsInput(frame([result], true), ctx, prefix), { ok: false, reason: "screenshot batch due" });
       const replay = send(all);
-      assert.equal(replay.report.replaced.length, 10);
+      assert.equal(replay.report.replaced.length, i - 5);
+      assert.equal(replay.report.featureAt, 0);
+      assert.deepEqual(replay.input[2], first);
+      if (i === 25) {
+        // Do not move either instruction or the first ten placeholders.
+        const end = sent.findIndex(item => item.call_id === "s11");
+        assert(end > 0);
+        assert.deepEqual(replay.input.slice(0, end), sent.slice(0, end));
+      }
       prefix = replay.prefix;
-    } else prefix = send([output(id)], prefix).prefix;
+      sent = replay.input;
+    } else {
+      const delta = send([result], prefix);
+      assert.equal(delta.report.featureAt, i === 1 ? 1 : undefined);
+      prefix = delta.prefix;
+      sent.push(action, ...delta.input);
+      if ([14, 16, 26].includes(i)) assert.deepEqual(send(all).input, sent);
+    }
   }
-  assert.equal(prefix.retired, 10);
+  assert.equal(prefix.retired, 20);
+  const followup = { ...first, content: [{ type: "input_text", text: "Continue." }] };
+  ctx.turnId = "next";
+  appendFileSync(file, turn(ctx.turnId) + items(followup));
+  const next = send([...all, followup]);
+  assert.deepEqual(next.input.slice(0, 4), sent.slice(0, 4));
+  assert.notDeepEqual(next.input[4], sent[4]); // The "this turn" heading is now historical.
+});
+
+test("a new batch cannot move a note anchored to an earlier short turn", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const old = [{ ...first, content: [{ type: "input_text", text: "Earlier." }] }, ...capture(0)];
+  const { send, append, ctx } = fixture(tmp.path, turn("old") + items(...old));
+  ctx.featureAfterTools = true;
+  const base = send([...old, first]);
+  assert.equal(base.report.featureAt, 4);
+  const screens = Array.from({ length: 15 }, (_, i) => capture(i + 1)).flat();
+  append(...screens);
+  const replay = send([...old, first, ...screens]);
+  assert.equal(replay.prefix.retired, 10);
+  assert.deepEqual(replay.input.slice(0, base.input.length), base.input);
+});
+
+test("retired screenshots behind a compaction cannot move the next appended note on a full replay", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const { send, append, ctx, file } = fixture(tmp.path);
+  ctx.featureAfterTools = true;
+  append(...Array.from({ length: 15 }, (_, i) => capture(i + 1)).flat());
+  const marker = { type: "compaction", id: "C1", encrypted_content: "opaque" };
+  appendFileSync(file, line("compacted", { replacement_history: [first, marker] }));
+  const resumed = [call("status", "text(1)"), output("status", "ok")];
+  append(...resumed);
+  const full = [first, marker, ...resumed];
+  const [action, result] = capture(16);
+  const base = send(full);
+  assert.equal(base.prefix.retired, 10);
+  assert.equal(base.report.featureAt, undefined);
+  append(action, result);
+  const delta = send([result], base.prefix);
+  assert.equal(delta.report.featureAt, 1);
+  const replay = send([...full, action, result]);
+  assert.deepEqual(replay.input, [...base.input, action, ...delta.input]);
 });
 
 test("a single tool returning eighteen screenshots does not retire part of its own output", () => {
   using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
-  const { send, append } = fixture(tmp.path);
+  const { send, append, ctx } = fixture(tmp.path);
+  ctx.featureAfterTools = true;
   const { prefix } = send([first]);
   const screenshots = output("many", Array.from({ length: 18 }, () => image(red)));
-  append(call("many", "image(await tools.screenshot({}))"), screenshots);
+  const action = call("many", "image(await tools.screenshot({}))");
+  append(action, screenshots);
   const result = send([screenshots], prefix);
   assert.equal(result.prefix.retired, 0);
   assert.equal(result.report.labeled, 18);
+  assert.deepEqual(send([first, action, screenshots]).input, [first, action, ...result.input]);
+});
+
+test("a pin postpones both retirement and the note move until fifteen screenshots are eligible", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const { send, append, ctx } = fixture(tmp.path);
+  ctx.featureAfterTools = true;
+  writeSelection({ ...active, pinned: { "custom_tool_call_output:s1#0": { id: "IMG-001", at: now } } }, ctx.dir);
+  const screens = Array.from({ length: 16 }, (_, i) => capture(i + 1)).flat();
+  append(...screens);
+  const before = send([first, ...screens.slice(0, -2)]), after = send([first, ...screens]);
+  assert.deepEqual([before.prefix.retired, before.report.featureAt], [0, 3]);
+  assert.deepEqual([after.prefix.retired, after.report.featureAt], [10, 0]);
+  assert.equal(after.report.replaced[0].id, "IMG-002");
 });
 
 test("a forwarded fetch keeps its original number, even after reconnecting with full history", () => {

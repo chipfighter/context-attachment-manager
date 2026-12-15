@@ -20,7 +20,7 @@ const records = (...items: Item[]) => items.map(item => line("response_item", it
 const marker = { type: "compaction", id: "cmp", encrypted_content: "synthetic" };
 const ask = user("Compare the first twenty screens.");
 const prior = turn("screens") + records(user("Inspect these screens.")) +
-  originals.map((data, i) => records(call("screen" + i, `image(screen(${i}))`), result("screen" + i, [image(data)]))).join("") +
+  originals.map((data, i) => records(call("screen" + i, "image(await tools.screenshot({}))"), result("screen" + i, [image(data)]))).join("") +
   records(done) + line("compacted", { replacement_history: [marker] }) + turn("recall") + records(ask);
 
 test("two batches of ten after compaction distinguish CAM copies from fresh screenshots", async t => {
@@ -43,10 +43,16 @@ test("two batches of ten after compaction distinguish CAM copies from fresh scre
     const sessions = join(tmp.path, mode, "sessions");
     const file = startThread(sessions, THREAD, {}, 0, prior);
     const input: Item[] = [marker, ask];
+    let manifest: string | undefined;
     const replay = (turnId: string, expected: string[]) => {
       const json = { input: structuredClone(input) };
       const { report } = rewriteCodexInput({ json, text: JSON.stringify(json) }, THREAD, sessions, dir, turnId, null);
       assert.deepEqual(report.compacted, { at: 0, listed: 30, resent: [] });
+      const list = json.input[1].content[0].text;
+      assert.ok(list.includes(ids.slice(0, 30).join(" ") + " | - | tool | turn 1"));
+      assert.doesNotMatch(list, /one line each/);
+      assert.match(list, /separate screenshots/i);
+      assert.equal(list, manifest ??= list);
       assert.deepEqual(findImages(json.input).map(ref => imageData(json.input, ref)), expected);
       return report;
     };
