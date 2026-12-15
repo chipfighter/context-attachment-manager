@@ -8,6 +8,8 @@ import { Duplex } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
 import { manageSocket, negotiation, WsTurn } from "../../plugin/src/adapters/codex/ws.ts";
+import { WsRecovery, type WsAttempt } from "../../plugin/src/adapters/codex/ws-recovery.ts";
+import { SAME_SIZE } from "../../plugin/src/adapters/codex/ws-images.ts";
 import { rewriteCodexInput } from "../../plugin/src/adapters/codex/engine.ts";
 import { WsDecoder, wsFrame } from "../../plugin/src/core/engine/ws-frames.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
@@ -248,11 +250,12 @@ function stream() {
   const io = new Duplex({ read() {}, write(chunk, _, callback) { captured.push(chunk); callback(); } });
   return { io, send: (chunk:Buffer) => io.push(chunk), read: () => Buffer.concat(captured.splice(0)) };
 }
-async function bridge(t: TestContext, head = Buffer.alloc(0) as Buffer) {
-  const {ctx,file} = fixture(t), client = stream(), server = stream(), logs: Json[] = [];
+async function bridge(t: TestContext, head = Buffer.alloc(0) as Buffer,
+    source = fixture(t), recovery?: WsAttempt) {
+  const {ctx,file} = source, client = stream(), server = stream(), logs: Json[] = [];
   let fallback = 0;
   t.after(() => { client.io.destroy(); server.io.destroy(); });
-  const busy=manageSocket(client.io,server.io,head,{ ...ctx, key, offer, log: entry => logs.push(entry), fallback() { fallback++; } });
+  const busy=manageSocket(client.io,server.io,head,{ ...ctx, key, offer, log: entry => logs.push(entry), fallback() { fallback++; }, ...recovery });
   server.send(handshake.subarray(0, 19));
   await setImmediate();
   assert.equal(client.read().length,0);
@@ -262,6 +265,133 @@ async function bridge(t: TestContext, head = Buffer.alloc(0) as Buffer) {
   const decoder = new WsDecoder({masked:true,deflate:true,maxBytes:1000000});
   return {ctx, file, client, server, logs, busy, count:()=>fallback, upstream:()=>decoder.push(server.read())};
 }
+
+// The first fourteen captures are already in the provider's prefix. The next
+// tool output must never reach that connection, even when replay is allowed.
+async function atBatch(t: TestContext, recovery: WsAttempt, extra?: "collision" | "pinned") {
+  const source = fixture(t);
+  if (extra === "pinned") {
+    const at = new Date().toISOString();
+    writeSelection({ threadId: THREAD, auto: true, autoSince: at, unchecked: {},
+      pinned: { "custom_tool_call_output:page-15#1": { id: "IMG-016", at } } }, source.ctx.dir);
+  }
+  const input: Json[] = [user];
+  for (let i = 1; i <= 15; i++) {
+    const action = { ...call, call_id: "page-" + i, input: "image(await browser.screenshot())" };
+    const screen = version(action.call_id, i);
+    if (extra && i === 15) screen.output.push(...version(action.call_id, 90, extra === "pinned" ? 33 : 32).output);
+    appendFileSync(source.file, line("response_item", action) + line("response_item", screen));
+    input.push(action, screen);
+  }
+  const old = input.slice(0, -2);
+  const b = await bridge(t, compose(request(old)), source, recovery);
+  assert.equal(b.upstream().length, 1);
+  b.server.send(compose(done("prior", [input.at(-2)!]), false));
+  await setImmediate();
+  b.client.send(compose(request(input.slice(-1), "prior")));
+  await setImmediate();
+  assert.equal(b.server.read().length, 0);
+  assert.equal(b.client.io.destroyed, true);
+  return { source, input, old, reason: b.logs.at(-1)?.reason };
+}
+
+test("one verified rollover permits a fresh full request and resumes deltas only after completion", async t => {
+  const gate = new WsRecovery();
+  const { source, input, reason } = await atBatch(t, gate.open(THREAD)!);
+  assert.equal(reason, "screenshot batch due");
+  const retry = gate.open(THREAD);
+  assert.ok(retry?.expectedBatch);
+  assert.equal(gate.open(THREAD), undefined);
+  const b = await bridge(t, compose(warm), source, retry);
+  assert.equal(b.upstream().length, 1);
+  b.server.send(compose(done("warm"), false));
+  await setImmediate();
+  assert.equal(gate.open(THREAD), undefined);
+  b.client.send(compose(request(input, "warm")));
+  await setImmediate();
+  const [replay] = b.upstream();
+  const urls = (items: Json[]) => items.flatMap(i => i.type === "custom_tool_call_output"
+    ? i.output.filter((p: Json) => p.type === "input_image").map((p: Json) => p.image_url) : []);
+  assert.deepEqual(urls(JSON.parse(replay.data.toString()).input), urls(input).slice(-5));
+  assert.equal(gate.open(THREAD), undefined);
+  const action = { ...input.at(-2), call_id: "page-16" };
+  const next = version(action.call_id, 16);
+  b.server.send(compose(done("rebuilt", [action]), false));
+  await setImmediate();
+  assert.ok(gate.open(THREAD));
+  appendFileSync(source.file, line("response_item", action) + line("response_item", next));
+  b.client.send(compose(request([next], "rebuilt")));
+  await setImmediate();
+  const [delta] = b.upstream();
+  const sent = JSON.parse(delta.data.toString());
+  assert.equal(sent.previous_response_id, "rebuilt");
+  assert.deepEqual(urls(sent.input), urls([next]));
+});
+
+test("a stale prefix, previous response id or changed selection cannot consume a replay successfully", async t => {
+  for (const mode of ["old", "id", "selection"]) {
+    const gate = new WsRecovery();
+    const { source, input, old } = await atBatch(t, gate.open(THREAD)!);
+    const retry = gate.open(THREAD);
+    assert.ok(retry?.expectedBatch);
+    if (mode === "selection") writeSelection({
+      threadId: THREAD, auto: true, autoSince: "2025-01-01T00:00:00.000Z", unchecked: {},
+    }, source.ctx.dir);
+    const payload = request(mode === "old" ? old : input, mode === "id" ? "prior" : undefined);
+    const b = await bridge(t, compose(payload), source, retry);
+    assert.equal(b.server.read().length, 0, mode);
+    assert.equal(b.client.io.destroyed, true, mode);
+    if (mode !== "id") assert.equal(b.logs.at(-1)?.reason, "screenshot replay mismatch", mode);
+    assert.equal(gate.open(THREAD), undefined, mode);
+  }
+});
+
+test("a rollover replay must retain every original, including MIME and pinned companions", async t => {
+  for (const mode of ["intact", "omit", "mime"]) {
+    const gate = new WsRecovery();
+    const { source, input, reason } = await atBatch(t, gate.open(THREAD)!, "pinned");
+    assert.equal(reason, "screenshot batch due");
+    const parts = input.at(-1)!.output;
+    if (mode === "omit") parts.pop();
+    if (mode === "mime") parts[0].image_url = parts[0].image_url.replace("image/png", "image/jpeg");
+    const retry = gate.open(THREAD);
+    assert.ok(retry?.expectedBatch);
+    const b = await bridge(t, compose(request(input)), source, retry);
+    if (mode === "intact") {
+      const [replay] = b.upstream();
+      assert.equal(b.logs.at(-1)?.wireImages, 6);
+      assert.ok(replay.data.includes(parts[1].image_url));
+      continue;
+    }
+    assert.equal(b.server.read().length, 0, mode);
+    assert.equal(b.logs.at(-1)?.reason, "screenshot replay mismatch", mode);
+    assert.equal(gate.open(THREAD), undefined);
+  }
+});
+
+test("a same-size collision at rollover still uses grouped HTTP replay", async t => {
+  const gate = new WsRecovery();
+  const { reason } = await atBatch(t, gate.open(THREAD)!, "collision");
+  assert.equal(reason, SAME_SIZE);
+  assert.equal(gate.imageTurn(THREAD), "t");
+  assert.equal(gate.open(THREAD), undefined);
+});
+
+test("a lost retry stays blocked and late callbacks cannot clear a newer fallback", () => {
+  const gate = new WsRecovery();
+  const first = gate.open(THREAD)!, parallel = gate.open(THREAD)!;
+  first.fallback(undefined, "batch");
+  const retry = gate.open(THREAD)!;
+  assert.equal(retry.expectedBatch, "batch");
+  assert.ok(gate.open("independent"));
+  assert.equal(gate.open(THREAD), undefined);
+  parallel.fallback("newer");
+  retry.recovered!();
+  retry.fallback(undefined, "late");
+  assert.equal(gate.imageTurn(THREAD), "newer");
+  assert.equal(gate.open(THREAD), undefined);
+  assert.ok(gate.open(THREAD, Date.now() + 61_000));
+});
 
 test("engine handoff releases idle prewarm but protects partial frames and active tool turns",async t=>{
   const {busy,client,server,upstream}=await bridge(t);

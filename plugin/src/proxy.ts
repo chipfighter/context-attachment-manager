@@ -35,6 +35,7 @@ import { CODEX_BASE, imageSizesOf, needsRewrite, OPENAI_API_HOST, requestIdentit
 import { codexRequestReader } from "./adapters/codex/request-reader.ts";
 import { manageSocket, type WsPreview } from "./adapters/codex/ws.ts";
 import { managedThread } from "./adapters/codex/ws-input.ts";
+import { WsRecovery, type WsAttempt } from "./adapters/codex/ws-recovery.ts";
 import { effectiveSelection } from "./adapters/codex/selection.ts";
 import { knownImageDigest } from "./core/images.ts";
 import { connectDirectlyIfGone, keepRouted, pluginGone, usesEngine } from "./adapters/codex/setup.ts";
@@ -193,9 +194,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
   }
   // --force-http answers every Responses WebSocket upgrade with 426, Codex's own signal to use HTTP for the session.
   const forceHttp = process.argv.includes("--force-http");
-  // Suppress upgrade loops per thread. A turn id, never its content,
-  // lets HTTP reconstruct the same grouped prefix throughout that turn.
-  const wsFallback = new Map<string, { until: number; imageTurn?: string }>();
+  const wsRecovery = new WsRecovery();
   const dumpDir = process.argv.includes("--dump-requests") ? join(dataDir(), "p2", "requests") : null;
   const sessionsDir = join(codexHome(), "sessions");
   setPixelCache(pixelCacheDirOf());
@@ -450,7 +449,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     const rewrite = platform === "codex" && req.method === "POST" && /\/responses(\/compact)?$/.test(path) && needsRewrite(identity.threadId, selectionDir, sessionsDir, identity.forkedFrom);
     const resumeGroups = rewrite && !!identity.threadId && !!identity.turnId && !identity.forkedFrom &&
       route.host === UPSTREAM_HOST && !route.platform && path === CODEX_BASE + "responses" &&
-      wsFallback.get(identity.threadId)?.imageTurn === identity.turnId;
+      wsRecovery.imageTurn(identity.threadId) === identity.turnId;
     // v0.4: a Claude Code request of a session's main conversation (a subagent's loop has its own); rewritten like a
     // Codex thread's once something is unchecked there.
     const claude = platform === "claude" ? claudeIdentity(req.headers) : null;
@@ -808,20 +807,21 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     if (formatOf(path) !== null) lastClient = Date.now();
     const thread = identity.threadId;
     const required = /\/responses$/.test(path) && needsRewrite(thread, selectionDir, sessionsDir, identity.forkedFrom);
-    let managed = false;
+    let attempt: WsAttempt | undefined;
     if (required && !forceHttp && thread && route.host === UPSTREAM_HOST && !route.platform &&
         req.method === "GET" && req.headers["sec-websocket-version"] === "13" && req.headers.upgrade?.toLowerCase() === "websocket" &&
         path === CODEX_BASE + "responses" && !identity.parentThreadId && !identity.forkedFrom && !identity.subagentKind &&
-        typeof req.headers["sec-websocket-key"] === "string" && (wsFallback.get(thread)?.until ?? 0) < started) {
+        typeof req.headers["sec-websocket-key"] === "string") {
       try {
         // Prewarm can precede session_meta. Confirm the main thread again on
         // the first non-empty request, before sending any conversation data.
         const meta = JSON.parse(String(req.headers["x-codex-turn-metadata"]));
         const consistent = [meta.session_id, req.headers["thread-id"]].every(v => v == null || v === thread);
-        managed = consistent && managedThread(sessionsDir, thread) !== false &&
-          effectiveSelection(thread, sessionsDir, selectionDir).auto === true;
+        if (consistent && managedThread(sessionsDir, thread) !== false &&
+            effectiveSelection(thread, sessionsDir, selectionDir).auto === true) attempt = wsRecovery.open(thread, started);
       } catch { /* no proof */ }
     }
+    const managed = !!attempt;
     if (/\/responses$/.test(path) && (forceHttp || (required && !managed))) {
       client.end("HTTP/1.1 426 Upgrade Required\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       log({ at: new Date(started).toISOString(), id, transport: "websocket", path, declined: 426, reason: forceHttp ? "--force-http" : "thread needs its requests rewritten", ...identity });
@@ -857,16 +857,11 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       if (head.length && !managed) socket.write(head);
       socket.once("data", (chunk: Buffer) => { upstreamStatus = chunk.toString("latin1", 0, Math.min(chunk.length, 40)).split("\r\n")[0]; });
       socket.on("data", (chunk: Buffer) => { down += chunk.length; connection.last = Date.now(); });
-      if (managed && thread) {
+      if (attempt && thread) {
         connection.busy = manageSocket(client, socket, head, {
           key: String(req.headers["sec-websocket-key"]), offer: String(req.headers["sec-websocket-extensions"] ?? ""),
           threadId: thread, sessionsDir, dir: selectionDir,
-          ...trial, observeInput,
-          fallback(imageTurn) {
-            wsFallback.delete(thread);
-            wsFallback.set(thread, { until: Date.now() + 60_000, imageTurn });
-            if (wsFallback.size > 128) wsFallback.delete(wsFallback.keys().next().value!);
-          },
+          ...trial, observeInput, ...attempt,
           log({ imageSizes, ...stats }) {
             up += stats.upBytes ?? 0;
             connection.last = Date.now();
