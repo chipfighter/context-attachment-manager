@@ -21,6 +21,7 @@ import { notesBy, type Notes } from "../../core/notes.ts";
 import { autoChoice, earlierCopies, inTurnOut } from "../../core/session.ts";
 import { loadVerifiedThreadIndex, pixelHashOf, sessionMetaOf, sideChatOrigin, verifiedImages, writesNotes, type IndexedImage, type ThreadIndex } from "./thread-index.ts";
 import { canonicalSelection, compactedImages } from "./recalled.ts";
+import { screenshotGroups } from "./screenshot-groups.ts";
 import { loadRequestIndex } from "./request-index.ts";
 import { generatedOmissions, type Access } from "./generated.ts";
 
@@ -153,7 +154,7 @@ export function rewriteCodexInput({ json, text }: Pick<ParsedBody, "json" | "tex
 export function rewriteIndexedInput(json: Json, index: ThreadIndex, saved: Selection, sessionsDir: string,
   turnId: string | null, origin: string | null, options: { access?: Access; featureAfterTools?: boolean } = {}
 ): { changed: boolean; report: Json } {
-  const { access, featureAfterTools } = options;
+  const { access } = options;
   const threadId = saved.threadId;
   const selection = canonicalSelection(index, saved);
   // v0.8: feature lines in a task's own requests, not a side chat's or a subagent's.
@@ -226,6 +227,19 @@ export function rewriteIndexedInput(json: Json, index: ThreadIndex, saved: Selec
     // A cached null also counts. Rereading a deferred JPEG for every comparison cannot produce a PNG hash.
     return known?.contentId === ref.contentId ? known.pixelSha256 : pixelHashOf(json.input, ref);
   };
+  // The first screenshot rollover already rebuilds the full input. Use the
+  // regular HTTP note order there and on later replays, including a new WS
+  // turn. Only the first known image's own turn can move its note. A batch
+  // now wholly behind a compaction cannot justify moving a new delta's note.
+  let featureAfterTools = options.featureAfterTools;
+  if (featureAfterTools && features && chosen && leaveOut.size) {
+    const first = requestImages.find(ref => describe(ref));
+    const turn = first && describe(first)?.turn;
+    if (turn != null) {
+      const retired = new Set(inTurnOut(index, turn, selection.pinned ?? {}, batches));
+      if (requestImages.some(ref => retired.has(ref.key) && leaveOut.has(ref.key))) featureAfterTools = false;
+    }
+  }
   const rewritten = rewriteItems(json.input, describe, leaveOut, pixels, { lang: currentLang(), copies, features, featureAfterTools,
     generated: generated && { anchors: generated.anchors,
       earlierTools: end => new Set(inTurnOut(index, current, selection.pinned ?? {}, () => batches(end))) },
@@ -234,7 +248,7 @@ export function rewriteIndexedInput(json: Json, index: ThreadIndex, saved: Selec
   const { report } = rewritten;
   let items = rewritten.items;
   // v0.10: after Codex compacted the task, the images its compaction did not keep (thread-index.ts), right after its
-  // compaction item: pinned ones (in manual mode, checked ones) as originals, the others one line each.
+  // compaction item: pinned ones (in manual mode, checked ones) as originals, the others by ID.
   let compacted: Json | null = null;
   if (features && index.compaction) {
     const needed = compactedImages(index, current, !!selection.auto, requestImages, report.replaced, leaveOut);
@@ -244,7 +258,12 @@ export function rewriteIndexedInput(json: Json, index: ThreadIndex, saved: Selec
       const data = originals.data(image);
       return data ? [{ image: describe(image)!, url: `data:${image.mime ?? "image/png"};base64,${data}` }] : [];
     });
-    const added = addCodexCompacted(items, listed, resend, { lang: currentLang(), auto: !!selection.auto });
+    // Exclude every intended resend, even if its original is currently unavailable.
+    const allowed = new Set(listed.map(image => image.id));
+    for (const image of needed.resend) allowed.delete(image.id);
+    const groups = selection.auto && !origin ? screenshotGroups(index, allowed,
+      new Set(Object.values(selection.pinned ?? {}).map(pin => pin.id))).map(group => group.map(image => image.id)) : [];
+    const added = addCodexCompacted(items, listed, resend, { lang: currentLang(), auto: !!selection.auto, groups });
     if (added.at !== null) {
       items = added.items;
       compacted = { at: added.at, listed: listed.length, resent: resend.map(({ image }) => image.id) };

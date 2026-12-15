@@ -13,6 +13,7 @@ import { SAME_SIZE } from "../../plugin/src/adapters/codex/ws-images.ts";
 import { rewriteCodexInput } from "../../plugin/src/adapters/codex/engine.ts";
 import { WsDecoder, wsFrame } from "../../plugin/src/core/engine/ws-frames.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
+import { featureNote } from "../../plugin/src/core/words.ts";
 import { png } from "./testkit.ts";
 import { wholeGroups } from "./issue33-groups.ts";
 import { line, red, startThread, THREAD, turn } from "./testfixtures.ts";
@@ -312,7 +313,10 @@ test("one verified rollover permits a fresh full request and resumes deltas only
   const [replay] = b.upstream();
   const urls = (items: Json[]) => items.flatMap(i => i.type === "custom_tool_call_output"
     ? i.output.filter((p: Json) => p.type === "input_image").map((p: Json) => p.image_url) : []);
-  assert.deepEqual(urls(JSON.parse(replay.data.toString()).input), urls(input).slice(-5));
+  const rebuilt = JSON.parse(replay.data.toString()).input;
+  assert.deepEqual(urls(rebuilt), urls(input).slice(-5));
+  assert([featureNote("zh"), featureNote("en")].includes(rebuilt[0].content[0].text));
+  assert.deepEqual(rebuilt[2], user);
   assert.equal(gate.open(THREAD), undefined);
   const action = { ...input.at(-2), call_id: "page-16" };
   const next = version(action.call_id, 16);
@@ -326,6 +330,21 @@ test("one verified rollover permits a fresh full request and resumes deltas only
   const sent = JSON.parse(delta.data.toString());
   assert.equal(sent.previous_response_id, "rebuilt");
   assert.deepEqual(urls(sent.input), urls([next]));
+  const appended = [...rebuilt, action, ...sent.input];
+  const full = [...input, action, next];
+  const { ctx, file } = source;
+  const resend = await new WsTurn(ctx).prepare(request(full));
+  assert.deepEqual(JSON.parse(resend.data.toString()).input, appended);
+  // Same-size results switch to HTTP. Preserve the already accepted groups
+  // and the note position, including on subsequent retries.
+  const conflict = { ...action, call_id: "mixed" };
+  const pair = { ...result, call_id: "mixed", output: [...version("mixed", 41).output, ...version("mixed", 42).output] };
+  appendFileSync(file, line("response_item", conflict) + line("response_item", pair));
+  const json = { input: [...full, conflict, pair] };
+  const text = JSON.stringify(json);
+  rewriteCodexInput({ json, text }, THREAD, ctx.sessionsDir, ctx.dir, "t", null, undefined, true);
+  assert.deepEqual(json.input.slice(0, appended.length), appended);
+  assert.equal(json.input.length, appended.length + 2);
 });
 
 test("a stale prefix, previous response id or changed selection cannot consume a replay successfully", async t => {

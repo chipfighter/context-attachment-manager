@@ -13,6 +13,7 @@ process.env.CAM_DATA_DIR = join(tmp.path, "data");
 process.env.CODEX_HOME = join(tmp.path, "codex");
 process.env.CAM_LANG = "en";
 const { rewriteCodexInput } = await import("../../plugin/src/adapters/codex/engine.ts");
+const { WsTurn } = await import("../../plugin/src/adapters/codex/ws.ts");
 const { findImages } = await import("../../plugin/src/adapters/protocols/openai-responses/images.ts");
 const { writeSelection } = await import("../../plugin/src/core/selection.ts");
 const { autoNote, autoPlaceholder, featureNote, fetchedLabel } = await import("../../plugin/src/core/words.ts");
@@ -54,7 +55,7 @@ function compare(first: Item[], next: Item[]) {
     firstDifference: [kind(first[i]), kind(next[i])] };
 }
 
-function run(refetch: boolean, noteStart: 1 | 21) {
+async function run(refetch: boolean, noteStart: 1 | 21) {
   const sessions = join(tmp.path, `sessions-${refetch}-${noteStart}`);
   const dir = join(tmp.path, "selection");
   const last = refetch ? [...initial, ...fetchPair] : initial;
@@ -64,8 +65,8 @@ function run(refetch: boolean, noteStart: 1 | 21) {
   startThread(sessions, THREAD, {}, 0, turn("first") + history([...last, answer]) + turn("second") + history([followup]));
   writeSelection({ threadId: THREAD, unchecked: {}, auto: true, autoSince: "2026-09-24T10:00:00Z" }, dir);
 
-  // resumeGroups enables both featureAfterTools and replay of WS result boundaries.
-  // On the next turn no images remain, so only the feature instruction can move.
+  // HTTP can replay the WS boundaries of a partially sent turn. After a
+  // rollover it must still agree with ordinary HTTP on both instructions.
   function replay(second: boolean, resumeGroups: boolean) {
     const source = second ? next : last;
     const json = { input: structuredClone(source) };
@@ -88,17 +89,37 @@ function run(refetch: boolean, noteStart: 1 | 21) {
     return items;
   }
 
+  async function ws(input: Item[], turn_id: string) {
+    const flow = new WsTurn({ threadId: THREAD, sessionsDir: sessions, dir });
+    const { data } = await flow.prepare(Buffer.from(JSON.stringify({ type: "response.create",
+      client_metadata: { thread_id: THREAD, turn_id }, input })));
+    return JSON.parse(data.toString()).input as Item[];
+  }
   const before = replay(false, true), http = replay(false, false);
-  const moved = replay(true, false), kept = replay(true, true);
-  const payload = (items: Item[]) => items.filter(i => !["featureNote", "empty"].includes(kind(i)));
-  assert.deepEqual(payload(moved), payload(kept));
-  assert.deepEqual(payload(before), payload(http));
-  const changed = compare(before, moved), stable = compare(before, kept), ordinary = compare(http, moved);
+  const kept = replay(true, false);
+  assert.deepEqual(replay(true, true), kept);
+  assert.deepEqual(before.filter(i => kind(i) !== "empty"), http);
+  assert.deepEqual(await ws(next, "second"), kept);
+  // Refetching twenty equal-sized originals requires HTTP for that group.
+  const prior = await ws(initial, "first");
+  assert.deepEqual(before.slice(0, prior.length), prior);
+  assert.equal(before.length - prior.length, refetch ? 2 : 0);
+  // Recreate the two former arrangements for comparison only. The current
+  // engine emits neither arrangement on a turn with a visible retired batch.
+  const screen = "custom_tool_call_output/IMG-001";
+  function afterTools(items: Item[]) {
+    const result = items.slice();
+    const [feature] = result.splice(items.findIndex(i => kind(i) === "featureNote"), 1);
+    result.splice(result.findIndex(i => kind(i) === screen) + 1, 0, feature);
+    return result;
+  }
+  const previous = afterTools(before);
+  const changed = compare(previous, kept), stable = compare(previous, afterTools(kept)), current = compare(before, kept);
+  assert.deepEqual(current, compare(http, kept));
   assert.deepEqual(changed.firstDifference, ["autoNote", "featureNote"]);
   // Even without a new annotation the same-turn heading becomes a numbered turn.
-  const screen = "custom_tool_call_output/IMG-001";
-  for (const result of [stable, ordinary]) assert.deepEqual(result.firstDifference, [screen, screen]);
-  assert.deepEqual([changed, stable, ordinary].map(r => r.includesFeature), [false, false, true]);
+  for (const result of [stable, current]) assert.deepEqual(result.firstDifference, [screen, screen]);
+  assert.deepEqual([changed, stable, current].map(r => r.includesFeature), [false, false, true]);
   const heading = (items: Item[]) => items.find(i => kind(i) === screen)!.output[0].text.split("\n")[0];
   assert.equal(heading(before), autoPlaceholder({ ...screenInfo(0), now: true }, "en").split("\n")[0]);
   assert.equal(heading(kept), autoPlaceholder(screenInfo(0), "en").split("\n")[0]);
@@ -107,8 +128,10 @@ function run(refetch: boolean, noteStart: 1 | 21) {
     item.output[0].text.includes("screen | blue")).length;
   assert.equal(annotated, 31 - noteStart);
   return { refetched: refetch ? 20 : 0, annotated,
-    trueToFalse: changed, trueToTrue: stable, falseToFalse: ordinary };
+    simulatedAfterToBefore: changed, simulatedAfterToAfter: stable, current };
 }
 
 // Cross refetch and annotation coverage independently to isolate the heading change.
-console.log(JSON.stringify([false, true].flatMap(refetch => [run(refetch, 21), run(refetch, 1)]), null, 2));
+const runs = [];
+for (const refetch of [false, true]) runs.push(await run(refetch, 21), await run(refetch, 1));
+console.log(JSON.stringify(runs, null, 2));
