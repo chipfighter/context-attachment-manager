@@ -83,7 +83,7 @@ Open **Context Assets** in Codex desktop or enter `/cam` in Claude Desktop’s C
 
 **Did my agent open the original?** In the desktop panel, expand the request card and look for the image ID under **Fetched by the model last turn**.
 
-**Which image comes back after compaction?** Codex and Claude Code rely on local chat history to retrieve the image as it entered the conversation. CAM leaves the chat and original files intact. It appends the retrieved image to the current turn, keeping earlier IDs in place.
+**Which image comes back after compaction?** Codex and Claude Code rely on local chat history to retrieve the image as it entered the conversation. CAM leaves the chat and original files intact.
 
 **Can requests still fail with a 413?** Yes. New or pinned images can still exceed [request limits](https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md#long-screenshot-sessions). Codex may [resend history](https://github.com/chipfighter/context-attachment-manager/releases/tag/v0.17.0) after reconnecting or when a tool returns different images of the same dimensions in one batch. CAM can’t recover a chat the app can’t open.
 
@@ -93,18 +93,28 @@ Open **Context Assets** in Codex desktop or enter `/cam` in Claude Desktop’s C
 
 </details>
 
+<a name="developers"></a>
+
+## Why CAM keeps image IDs in place
+
+Shrink a screenshot and an error code can become unreadable. A summary might skip it entirely. CAM replaces the image with a stable ID on follow-ups. When the agent calls `cam_view_image`, CAM returns the original **at the end of the current turn** and leaves the ID in place.
+
+**Prompt caching** depends on an unchanged prefix. The earlier a request changes, the more the provider may need to process again. The chart compares four ways to resend a full conversation. Blue marks the reusable prefix.
+
+![Resending every image preserves the prefix but repeats the upload. Rewriting the first image or dropping early turns changes the prefix. CAM keeps earlier IDs stable and replaces only the previous turn’s images in this example.](docs/images/cache-compare.svg)
+
+The [platform adapter](https://github.com/chipfighter/context-attachment-manager/tree/main/plugin/src/adapters) identifies the session, the [protocol adapter](https://github.com/chipfighter/context-attachment-manager/tree/main/plugin/src/adapters/protocols) locates images in the request, and the [shared core](https://github.com/chipfighter/context-attachment-manager/blob/main/plugin/src/core/session.ts) decides which originals to send.
+
 <details>
-<summary>How prompt caching works</summary>
+<summary>What changes when the agent fetches IMG-001?</summary>
 
-![How changes to older images affect prompt caching](docs/images/cache-compare.svg)
+![The agent fetches IMG-001 in a tool result. Its ID stays in turn one. On the next turn, a short note replaces the fetched copy.](docs/images/cache-fetch.svg)
 
-![A retrieved image appears at the end of the current turn](docs/images/cache-fetch.svg)
+Codex can also send just the new input over WebSocket. That reduces upload traffic. Whether the provider reuses cached input is a separate question. [See the cache measurements](https://github.com/chipfighter/context-attachment-manager/blob/main/eval/long-task/README.md).
 
 </details>
 
-<a name="developers"></a>
-
-**For developers** · [Build and test an adapter for your agent](https://github.com/chipfighter/context-attachment-manager/blob/main/ADAPTERS.md) · [Report an issue](https://github.com/chipfighter/context-attachment-manager/issues)
+[Build and test an adapter for your agent](https://github.com/chipfighter/context-attachment-manager/blob/main/ADAPTERS.md)
 
 <a name="results"></a>
 
@@ -115,5 +125,9 @@ Open **Context Assets** in Codex desktop or enter `/cam` in Claude Desktop’s C
 - [Antigravity App](https://github.com/chipfighter/context-attachment-manager/releases/tag/v0.16.1) · After Gemini watched a local MP4, CAM reduced the request body for one text follow-up from **8.39 MB** to **72 KB**.
 
 Each test ran separately. Smaller requests don’t guarantee fewer tokens or lower bills.
+
+<p align="center"><b>Which screenshot did you ask your agent to revisit?</b><br>
+  <a href="https://github.com/chipfighter/context-attachment-manager/discussions/34">Join the discussion</a> · <a href="https://github.com/chipfighter/context-attachment-manager/issues/new/choose">Report a bug</a>
+</p>
 
 <p align="center"><sub><a href="https://github.com/chipfighter/context-attachment-manager/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/CONTRIBUTING.md">Contributing</a> · <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/LICENSE">MIT License</a></sub></p>

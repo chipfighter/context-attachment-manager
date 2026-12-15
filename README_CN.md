@@ -83,7 +83,7 @@ CAM 免费开源，支持 Windows、macOS 和 Linux。新会话默认开启“�
 
 **怎么确认 Agent 看了原图？** 展开桌面面板的请求卡片，在“最近一轮模型取回”下查看图片编号。
 
-**压缩后取回的是哪张图？** Codex 和 Claude Code 依赖本地历史，取回最初进入对话的那份图。CAM 不改原始对话和素材。取回的图追加到本轮末尾，前面的编号保持不变。
+**压缩后取回的是哪张图？** Codex 和 Claude Code 依赖本地历史，取回最初进入对话的那份图。CAM 不改原始对话和素材。
 
 **还会重复上传或报 413 吗？** 会。新图和固定图仍可能[超出请求限制](https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md#long-screenshot-sessions)。Codex 重连或一次收到多张尺寸相同、内容不同的图片时，可能[重发历史](https://github.com/chipfighter/context-attachment-manager/blob/main/eval/issue33/production_CN.md)。CAM 无法恢复应用已打不开的对话。
 
@@ -93,18 +93,28 @@ CAM 免费开源，支持 Windows、macOS 和 Linux。新会话默认开启“�
 
 </details>
 
+<a name="developers"></a>
+
+## 为什么取回原图时要保留旧编号？
+
+缩小截图可能让报错代码变得模糊，摘要也可能漏掉这行字。CAM 在后续请求里用固定编号代替旧图。Agent 需要核对细节时，调用 `cam_view_image` 从本机取回原图，追加到**当前轮次的末尾**，旧编号留在原处。
+
+这样做是为了尽量复用**提示缓存**。越早改动对话内容，后面可能要重新处理的部分就越多。下图比较重发完整对话时的四种做法，蓝色表示模型服务可以复用的前缀。
+
+![全部照发会重复上传原图。重新压缩旧图或删减早期历史会改变对话开头。图中的 CAM 保持早期编号不变，只替换上一轮的图片。](docs/images/cache-compare-zh.svg)
+
+[平台适配器](https://github.com/chipfighter/context-attachment-manager/tree/main/plugin/src/adapters)识别会话，[协议适配器](https://github.com/chipfighter/context-attachment-manager/tree/main/plugin/src/adapters/protocols)定位请求中的图片，[共享核心](https://github.com/chipfighter/context-attachment-manager/blob/main/plugin/src/core/session.ts)决定哪些保留原图、哪些换成编号。
+
 <details>
-<summary>查看提示缓存示意图</summary>
+<summary>Agent 取回 IMG-001 后，请求会怎么变？</summary>
 
-![不同处理方式对提示缓存的影响](docs/images/cache-compare-zh.svg)
+![工具在当前轮返回 IMG-001 原图，第一轮的编号保持原样。下一轮，取回的副本换成一句说明。](docs/images/cache-fetch-zh.svg)
 
-![取回的图片追加到当前轮次末尾](docs/images/cache-fetch-zh.svg)
+Codex 还可以通过 WebSocket 只发送新增内容，减少上传量。模型服务能否复用缓存需要另外验证。[查看缓存实测](https://github.com/chipfighter/context-attachment-manager/blob/main/eval/long-task/README_CN.md)。
 
 </details>
 
-<a name="developers"></a>
-
-**开发者接入**　[为自己的 Agent 编写和测试适配器](https://github.com/chipfighter/context-attachment-manager/blob/main/ADAPTERS.md) · [反馈问题](https://github.com/chipfighter/context-attachment-manager/issues)
+[为自己的 Agent 编写和测试适配器](https://github.com/chipfighter/context-attachment-manager/blob/main/ADAPTERS.md)
 
 <a name="results"></a>
 
@@ -115,5 +125,9 @@ CAM 免费开源，支持 Windows、macOS 和 Linux。新会话默认开启“�
 - [Antigravity App](https://github.com/chipfighter/context-attachment-manager/blob/main/docs/v0.16/plan.md#v0161-大请求)　Gemini 看完本地 MP4 后，同一次文字追问的请求正文从 **8.39 MB** 降至 **72 KB**。
 
 三项测试独立进行。请求变小不代表 token 用量或费用会同比下降。
+
+<p align="center"><b>你上次让 Agent 回看的是哪张截图？</b><br>
+  <a href="https://github.com/chipfighter/context-attachment-manager/discussions/34">参与讨论</a> · <a href="https://github.com/chipfighter/context-attachment-manager/issues/new/choose">报告问题</a>
+</p>
 
 <p align="center"><sub><a href="https://github.com/chipfighter/context-attachment-manager/blob/main/CHANGELOG.md">更新记录</a> · <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/CONTRIBUTING.md">参与开发</a> · <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/LICENSE">MIT 许可证</a></sub></p>
