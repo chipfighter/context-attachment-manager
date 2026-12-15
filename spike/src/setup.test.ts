@@ -4,13 +4,17 @@
 // Input: a temporary Codex home and data folder; output: Node test assertions only.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { callTool, resetSetupBaseline } from "../../plugin/src/mcp-codex.ts";
 import { connectDirectly, pluginGone, useEngine, usesEngine } from "../../plugin/src/adapters/codex/setup.ts";
 import * as setup from "../../plugin/src/adapters/codex/setup.ts";
+import { enableNoProxy, enableProxy } from "../../plugin/src/adapters/codex/codexconfig.ts";
+import { codexPlatform } from "../../plugin/src/adapters/codex/update.ts";
 import { sampleSessions, THREAD } from "./testfixtures.ts";
 
 // These tests check the Chinese wording: the language is fixed, so neither the system's language nor one a panel
@@ -30,6 +34,145 @@ function tempHome(t: TestContext): { home: string; data: string } {
   });
   return { home, data };
 }
+
+// Pause a real writer after it has read its inputs but before it replaces either file.
+function afterBackup(t: TestContext, act: () => void) {
+  const copy = fs.copyFileSync;
+  const hook = t.mock.method(fs, "copyFileSync", (...args: Parameters<typeof copy>) => {
+    copy(...args);
+    act();
+  });
+  syncBuiltinESMExports();
+  t.after(() => { hook.mock.restore(); syncBuiltinESMExports(); });
+}
+
+test("a second engine cannot reroute the same provider switch while the first is writing", (t) => {
+  const { home, data } = tempHome(t);
+  mkdirSync(join(home, "plugins", "cache", "codex-attachment-manager", "codex-attachment-manager", "1"), { recursive: true });
+  writeFileSync(join(home, "config.toml"), CONFIG);
+  writeFileSync(join(data, "codex-engine.json"), '{"on":true}');
+  const url = new URL("../../plugin/src/adapters/codex/setup.ts", import.meta.url).href;
+  let other;
+  afterBackup(t, () => {
+    const script = `import { keepRouted } from "${url}"; console.log(JSON.stringify(keepRouted(17901, [])))`;
+    other = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 10000 }));
+  });
+  assert.deepEqual(setup.keepRouted(17891, []), { rerouted: true });
+  assert.deepEqual(other, { rerouted: false });
+  assert.equal(readdirSync(join(data, "config-backup")).length, 1);
+});
+
+for (const file of ["config.toml", ".env"]) {
+  test(`an external edit to ${file} during setup stops both writes`, (t) => {
+    const { home } = tempHome(t);
+    const config = enableProxy(CONFIG, "http://localhost:17891/backend-api/codex").text;
+    const env = enableNoProxy("", "localhost").text;
+    writeFileSync(join(home, "config.toml"), config);
+    writeFileSync(join(home, ".env"), env);
+    afterBackup(t, () => writeFileSync(join(home, file), "edited = true\n"));
+    assert.throws(() => connectDirectly(), (error: any) => error.key === "conflict.configChanged");
+    assert.equal(setup.readConfig(), file === "config.toml" ? "edited = true\n" : config);
+    assert.equal(setup.readEnv(), file === ".env" ? "edited = true\n" : env);
+    assert.equal(setup.wantsEngine(), null);
+    assert.deepEqual(readdirSync(home).sort(), [".env", "config.toml"]);
+  });
+}
+
+test("a failed atomic replace leaves the original intact and never uses another writer's temp file", (t) => {
+  const { home } = tempHome(t);
+  const config = enableProxy(CONFIG, "http://localhost:17891/backend-api/codex").text;
+  const { configFile } = setup.codexFiles();
+  writeFileSync(configFile, config);
+  writeFileSync(configFile + ".cam-tmp", "other writer");
+  const rename = fs.renameSync;
+  const hook = t.mock.method(fs, "renameSync", (...args: Parameters<typeof rename>) => {
+    if (args[1] === configFile) throw new Error("rename refused");
+    rename(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { hook.mock.restore(); syncBuiltinESMExports(); });
+  assert.throws(() => connectDirectly(), /rename refused/);
+  assert.equal(setup.readConfig(), config);
+  assert.equal(readFileSync(configFile + ".cam-tmp", "utf8"), "other writer");
+  assert.deepEqual(readdirSync(home).sort(), ["config.toml", "config.toml.cam-tmp"]);
+});
+
+test("a crashed writer's lock and unfinished .env are reclaimed by the next writer", (t) => {
+  const { home } = tempHome(t);
+  const env = enableNoProxy("OTHER=1\n", "localhost").text;
+  writeFileSync(join(home, ".env"), env);
+  const url = new URL("../../plugin/src/adapters/codex/setup.ts", import.meta.url).href;
+  const script = `
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    import { connectDirectly } from "${url}";
+    fs.renameSync = () => process.exit(42);
+    syncBuiltinESMExports();
+    connectDirectly();
+  `;
+  assert.throws(() => execFileSync(process.execPath, ["--input-type=module", "-e", script], { timeout: 10000 }), (error: any) => error.status === 42);
+  assert.equal(setup.readEnv(), env);
+  connectDirectly();
+  assert.equal(setup.readEnv(), "OTHER=1\n");
+  assert.deepEqual(readdirSync(home), [".env"]);
+});
+
+test("a late .env edit is preserved and the first write is rolled back", (t) => {
+  tempHome(t);
+  const config = enableProxy(CONFIG, "http://localhost:17891/backend-api/codex").text;
+  const { configFile, envFile } = setup.codexFiles();
+  writeFileSync(configFile, config);
+  writeFileSync(envFile, enableNoProxy("", "localhost").text);
+  const rename = fs.renameSync;
+  const hook = t.mock.method(fs, "renameSync", (...args: Parameters<typeof rename>) => {
+    rename(...args);
+    if (args[1] === configFile) writeFileSync(envFile, "EDIT=1\n");
+  });
+  syncBuiltinESMExports();
+  t.after(() => { hook.mock.restore(); syncBuiltinESMExports(); });
+  assert.throws(() => connectDirectly(), (error: any) => error.key === "conflict.configChanged");
+  assert.equal(setup.readConfig(), config);
+  assert.equal(setup.readEnv(), "EDIT=1\n");
+  assert.equal(setup.wantsEngine(), null);
+});
+
+test("a failed marketplace update does not revert a user's later ref", async (t) => {
+  const { home } = tempHome(t);
+  const { configFile } = setup.codexFiles();
+  const original = '[marketplaces.codex-attachment-manager]\nref = "v1.0.0"\n';
+  const edited = original.replace("v1.0.0", "my-pin");
+  writeFileSync(configFile, original);
+  const updating = codexPlatform({ cli: join(home, "missing-cli") }).apply({ tag: "v1.0.1", version: "1.0.1" });
+  assert.equal(setup.readConfig(), original.replace("v1.0.0", "v1.0.1"));
+  writeFileSync(configFile, edited);
+  await assert.rejects(updating, /marketplace upgrade failed/);
+  assert.equal(setup.readConfig(), edited);
+});
+
+test("disconnect and marketplace updates validate the candidate before backing up or writing", async (t) => {
+  const { home, data } = tempHome(t);
+  const invalid = enableProxy(CONFIG, "http://localhost:17891/backend-api/codex").text
+    + '[marketplaces.codex-attachment-manager]\nref = "v1.0.0"\nref = "v1.1.0"\n';
+  writeFileSync(join(home, "config.toml"), invalid);
+  const malformed = (error: any) => error.key === "conflict.invalidToml";
+  assert.throws(() => connectDirectly(), malformed);
+  await assert.rejects(codexPlatform({ cli: join(home, "missing-cli") }).apply({ tag: "v1.0.1", version: "1.0.1" }), malformed);
+  assert.equal(setup.readConfig(), invalid);
+  assert.deepEqual(readdirSync(data), []);
+});
+
+test("a background disconnect rechecks that the plugin is still gone", (t) => {
+  const { home } = tempHome(t);
+  const config = enableProxy(CONFIG, "http://localhost:17891/backend-api/codex").text;
+  writeFileSync(join(home, "config.toml"), config);
+  assert.equal(pluginGone(), "removed");
+  mkdirSync(join(home, "plugins", "cache", "codex-attachment-manager", "codex-attachment-manager", "1"), { recursive: true });
+  assert.equal(setup.connectDirectlyIfGone(), false);
+  assert.equal(setup.readConfig(), config);
+  writeFileSync(join(home, "config.toml"), config.replace("enabled = true", "enabled = false"));
+  assert.equal(setup.connectDirectlyIfGone(), true);
+  assert.equal(setup.readConfig(), CONFIG.replace("enabled = true", "enabled = false"));
+});
 
 test("启用 points Codex at the engine with a backup first; 停用 gives back the very same files", (t) => {
   const { home, data } = tempHome(t);

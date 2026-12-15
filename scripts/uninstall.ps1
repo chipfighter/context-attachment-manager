@@ -24,8 +24,8 @@
     $bom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
     $skip = if ($bom) { 3 } else { 0 }
     $body = [Text.Encoding]::UTF8.GetString($bytes, $skip, $bytes.Length - $skip)
-    $eol = if ($body.Contains("`r`n")) { "`r`n" } else { "`n" }
-    $lines = $body.Split([string[]]@($eol), [StringSplitOptions]::None)
+    # Split only on LF. Any CR stays with its line, so mixed line endings round-trip.
+    $lines = $body.Split([char]10)
     $kept = New-Object System.Collections.Generic.List[string]
     $changed = $false
     for ($i = 0; $i -lt $lines.Length; $i++) {
@@ -35,11 +35,11 @@
       if ($stop -ge $lines.Length) { throw "A marked block in $Path has no end marker; the file was left as it is." }
       $atTop = $kept.Count -eq 0
       $i = $stop
-      if ($atTop -and $i + 1 -lt $lines.Length -and $lines[$i + 1] -eq '') { $i++ }
+      if ($atTop -and $i + 1 -lt $lines.Length -and $lines[$i + 1] -in @('', "`r")) { $i++ }
       $changed = $true
     }
     if (-not $changed) { return $null }
-    return [pscustomobject]@{ Bom = $bom; Text = [string]::Join($eol, $kept.ToArray()) }
+    return [pscustomobject]@{ Bom = $bom; Text = [string]::Join("`n", $kept.ToArray()) }
   }
 
   function Save-Text([string]$Path, $Result) {

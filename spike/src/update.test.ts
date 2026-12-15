@@ -64,6 +64,13 @@ test("Codex's marketplace is moved to a release by its ref, and put back as it w
   assert.equal(moved.previous, "v0.13.0");
   assert.equal(moved.text.match(/^ref = /gm)?.length, 1, "replaced, not added twice");
   assert.equal(setMarketplaceRef(moved.text, "codex-attachment-manager", null).text, config, "removed: the file as it was");
+  const mixed = config.replace("git\"\r\n", "git\"\n").replace("true\r\n", "true\n");
+  const pinned = setMarketplaceRef(mixed, "codex-attachment-manager", "v0.13.0");
+  assert.equal(setMarketplaceRef(pinned.text, "codex-attachment-manager", null).text, mixed, "unrelated line endings are untouched");
+  const commented = "[marketplaces.codex-attachment-manager] # pinned\r\nsource_type = 'git'";
+  const withoutFinalEol = setMarketplaceRef(commented, "codex-attachment-manager", "v0.13.0");
+  assert.equal(withoutFinalEol.text, commented + '\r\nref = "v0.13.0"');
+  assert.equal(setMarketplaceRef(withoutFinalEol.text, "codex-attachment-manager", null).text, commented);
   const quoted = setMarketplaceRef("[marketplaces.\"codex-attachment-manager\"]\nref = 'v0.12.0' # pinned\n", "codex-attachment-manager", "v0.13.0");
   assert.equal(quoted.previous, "v0.12.0");
   assert.equal(quoted.text, "[marketplaces.\"codex-attachment-manager\"]\nref = \"v0.13.0\"\n");
