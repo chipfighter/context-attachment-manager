@@ -58,6 +58,17 @@ What it changes in Codex:
 - If you use a custom `openai_base_url` or provider `base_url`, keeps the original endpoint beside a marked local route. Disabling restores it without replacing changes you made later.
 - Leaves the provider's model, authentication and other settings in place.
 
+### Recover from a duplicate proxy setting
+
+If Codex reports a duplicate `openai_base_url` or `respect_system_proxy` in CAM's marked blocks, its command line may also refuse to start. Updating through Codex then fails before the plugin can run.
+
+1. Finish active tasks and fully quit Codex and any other apps running CAM. Keep a copy of your `config.toml`.
+2. Download and extract the [latest release's source code](https://github.com/chipfighter/context-attachment-manager/releases/latest). Use version 0.17.2 or newer.
+3. In the extracted folder, run `.\cam.cmd uninstall` in Windows PowerShell or `sh ./cam uninstall` on macOS or Linux. This removes CAM's marked settings before calling the Codex command line to uninstall the plugin. It keeps your selections and restores custom provider addresses.
+4. Run the [Codex install command](#one-command) again. Update any [separate Antigravity installation](#google-antigravity-app) before reopening the apps.
+
+If the duplicate is outside CAM's marked blocks, check that setting separately. Avoid replacing your entire configuration with an old backup, which could discard later edits.
+
 ### Without a terminal
 
 1. On Codex's **Plugins** page, click **Add a marketplace**, enter `chipfighter/context-attachment-manager` as the **Source**, leave the rest empty, and click **Add marketplace**.

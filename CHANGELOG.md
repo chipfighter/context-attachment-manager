@@ -2,6 +2,33 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.17.2] - 2026-12-15
+
+This update fixes a duplicate setting that could stop Codex from starting, even when you used CAM only in Codex.
+
+### Fixed
+
+- CAM now recognizes its existing proxy settings when an editor changes the line endings in part of the file. It leaves the rest of the file as you wrote it.
+- A separate CAM engine running for Antigravity or another app no longer takes over your Codex settings.
+- CAM checks the proposed configuration before saving it and backs off if it detects another edit. The Windows recovery script can also remove both copies of the old proxy settings.
+
+### After updating
+
+Update any separate CAM installations, including Antigravity. Finish active tasks, fully quit the affected apps and reopen them. If Codex already stops with a duplicate key error, follow the [recovery steps](https://github.com/chipfighter/context-attachment-manager/blob/v0.17.2/INSTALL.md#recover-from-a-duplicate-proxy-setting) before reinstalling.
+
+### How we tested
+
+We reproduced the startup failure with one engine and with two. We checked that the repaired file matched the original byte for byte, tested separate and shared engines, and verified installation, upgrade and removal on Windows.
+
+<details>
+<summary>Technical details</summary>
+
+The configuration editor preserves each line's LF or CRLF terminator. It can remove duplicate managed blocks for both `openai_base_url` and `features.respect_system_proxy`. CAM bundles the smol-toml parser to validate the proposed file locally without logging its contents.
+
+Codex registers configuration maintenance for a specific engine instance and Codex home. CAM writers coordinate in that home, check for intervening edits and use an atomic rename for each replacement.
+
+</details>
+
 ## [0.17.1] - 2026-12-14
 
 Codex can keep sending just the new results in a long task when you change reasoning effort or more tools become available.

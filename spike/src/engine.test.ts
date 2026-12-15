@@ -96,6 +96,12 @@ test("an engine's build follows its code, not its line endings; a missing folder
   assert.equal(buildOf(lf), buildOf(crlf));
   writeFileSync(join(crlf, "x.ts"), "const a = 1;\nconst b = 3;\n");
   assert.notEqual(buildOf(lf), buildOf(crlf));
+  const before = buildOf(lf);
+  writeFileSync(join(lf, "parser.js"), "export const parser = 1;\n");
+  const withParser = buildOf(lf);
+  assert.notEqual(withParser, before);
+  writeFileSync(join(lf, "parser.js"), "export const parser = 2;\n");
+  assert.notEqual(buildOf(lf), withParser, "a bundled JavaScript update also changes the build");
   assert.equal(buildOf(join(lf, "gone")), null);
 });
 
