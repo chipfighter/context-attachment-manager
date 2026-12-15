@@ -3,6 +3,7 @@
 // --builtin selects Codex's OpenAI provider with a dummy key and both URLs pinned to loopback.
 // --rebase checks a managed reconnect at the first image-producing tool of the long turn.
 // --production --effort-change starts at high and requests low for the first turn.
+// --screenshots [--deflate] exercises production with 30 distinct capture_screen calls in one turn.
 // Reports describe the client protocol only. No real model or cache is involved.
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -29,13 +30,16 @@ const env: NodeJS.ProcessEnv = Object.fromEntries(Object.keys(process.env)
   .filter(k => /^(OPENAI|CODEX|CAM_|AZURE|CHATGPT|ANTHROPIC|GEMINI|NODE_|XDG_|GIT_)/i.test(k)).map(k => [k, undefined]));
 Object.assign(env, {
   CODEX_HOME: home, CODEX_SQLITE_HOME: home, CAM_DATA_DIR: data, CAM_AUTO_UPDATE: "0", CAM_NO_ENGINE: "1",
-  USERPROFILE: profile, HOME: profile, LOCALAPPDATA: profile, APPDATA: profile,
+  TEMP: profile, TMP: profile, TMPDIR: profile, USERPROFILE: profile, HOME: profile, LOCALAPPDATA: profile, APPDATA: profile,
   HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy, NO_PROXY: "localhost,127.0.0.1",
   http_proxy: proxy, https_proxy: proxy, all_proxy: proxy, no_proxy: "localhost,127.0.0.1",
 });
 const model = "gpt-6.2-sol";
 const rebase = process.argv.includes("--rebase");
-const production = process.argv.includes("--production");
+const screenshots = process.argv.includes("--screenshots");
+if (screenshots && process.argv.slice(2).some(a => !["--screenshots", "--production", "--deflate"].includes(a)))
+  throw Error("--screenshots uses 30 production calls and supports only --deflate");
+const production = screenshots || process.argv.includes("--production");
 const effortChange = process.argv.includes("--effort-change");
 if (effortChange && !production) throw Error("--effort-change requires --production");
 if (production && rebase) throw Error("production cannot force a rebase");
@@ -52,11 +56,11 @@ const large = process.argv.includes("--large");
 let compressedFrames = 0;
 if (guard && fallback) throw Error("use only one fallback probe at a time");
 if (fallback && !managed) throw Error("--fallback requires --managed");
-const steps = Number(process.argv.find(a => a.startsWith("--steps="))?.slice(8) ?? 52);
+const steps = screenshots ? 30 : Number(process.argv.find(a => a.startsWith("--steps="))?.slice(8) ?? 52);
 if (!Number.isInteger(steps) || steps < 3 || steps > 100) throw Error("Expected 3-100 steps");
 const builtin = managed || process.argv.includes("--builtin");
 const provider = builtin ? "openai" : "fixture";
-const tool = rebase || grouped ? "imagegen" : managed ? "imagegen_stage" : "read_stage";
+const tool = screenshots ? "capture_screen" : rebase || grouped ? "imagegen" : managed ? "imagegen_stage" : "read_stage";
 const sessionsDir = join(home, "sessions"), dir = join(data, "selection");
 // Even module-level defaults such as language and data paths must use the fixture profile.
 process.env.CAM_DATA_DIR = data;
@@ -64,6 +68,8 @@ process.env.CODEX_HOME = home;
 const { groups } = await import("./issue33-groups.ts");
 const { generatedPreview, previewPng } = await import("./issue33-generated-preview.ts");
 const { manageSocket } = await import("../../plugin/src/adapters/codex/ws.ts");
+const { WsRecovery } = await import("../../plugin/src/adapters/codex/ws-recovery.ts");
+const reconnects = new WsRecovery();
 const { readSelection, writeSelection } = await import("../../plugin/src/core/selection.ts");
 const { loadVerifiedThreadIndex, verifiedImages } = await import("../../plugin/src/adapters/codex/thread-index.ts");
 const { rewriteBody } = await import("../../plugin/src/adapters/codex/engine.ts");
@@ -71,6 +77,13 @@ const version = runCodex(cli, ["--version"], { ...process.env, ...env }).output.
 const samples: string[] = [];
 let expectedPreview: string | null = null;
 function fixtureImage(n: number) {
+  if (screenshots) return png(640, 360, (x, y) => {
+    if (y < 32) return [39, 45, 51];
+    if (x < 130) return y >= 36 + n * 10 && y < 45 + n * 10 ? [25, 105, 226] : [233, 235, 240];
+    if (x > 165 && x < 570 && y > 68 && y < 305 && y % 26 < 16)
+      return x < 180 + n * 12 ? [120, 165, 233] : [230, 230, 235];
+    return [249, 250, 253];
+  });
   if (!large) return png(32, 32, () => [40 + n, 50, 130]);
   // Force the 64-bit payload length form, even under permessage-deflate.
   let seed = 31337 + n;
@@ -159,9 +172,14 @@ function respond(wire: string, bytes: Buffer, headers: IncomingHttpHeaders, emit
   const step = ++count;
   const rid = "resp_" + step;
   const input = req.input?.map((i: Json) => i.type === "message" ? i.role : i.type);
-  const images = samples.flatMap((sample, i) => Array(raw.split(sample).length - 1).fill(i + 1));
+  // Preserve wire order at screenshot rollovers. Unknown images show up as 0 and fail the check.
+  const images = screenshots
+    ? req.input.flatMap((item: Json) => [item.content, item.output].flatMap(parts => Array.isArray(parts)
+      ? parts.filter(p => p.type === "input_image").map(p => samples.indexOf(p.image_url) + 1) : []))
+    : samples.flatMap((sample, i) => Array(raw.split(sample).length - 1).fill(i + 1));
   if (expectedPreview) images.push(...Array(raw.split(expectedPreview).length - 1).fill("2+"));
   track({ wire, step, event: req.type, bytes: bytes.length, prev: req.previous_response_id, generate: req.generate,
+    ...(screenshots ? { captured: samples.length } : {}),
     ...(effortChange ? { effortUpdate: req.input?.findLast((i: Json) => i.type === "configuration_update")?.reasoning?.effort } : {}),
     cache: label(req.prompt_cache_key), tools: label(req.tools), meta: metadata(meta), input, images,
     additional: req.input?.filter((i: Json) => i.type === "additional_tools").length,
@@ -279,11 +297,15 @@ async function listen(endpoint: typeof server) {
 const port = await listen(server);
 const bridge = createServer();
 bridge.on("request", (req, res) => server.emit("request", req, res));
-bridge.on("upgrade", (req, client, head) => {
+bridge.on("upgrade", async (req, client, head) => {
   client.on("error", () => {});
+  // Startup prewarm may precede the thread/start reply.
+  for (let i = 0; !threadId && i < 100 && !client.destroyed; i++) await sleep(5);
+  if (client.destroyed) return;
   const key = req.headers["sec-websocket-key"];
   if (!key || !threadId || req.headers["thread-id"] !== threadId) { client.destroy(); return; }
-  if (decline) {
+  const recovery = screenshots ? reconnects.open(threadId) : undefined;
+  if (decline || (screenshots && !recovery)) {
     track({ event: "upgrade", status: 426 });
     client.end("HTTP/1.1 426 Upgrade Required\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
     return;
@@ -301,7 +323,7 @@ bridge.on("upgrade", (req, client, head) => {
       ...(!production ? { transportTrial:true, guardToolImages: guard || uniform || grouped,
         preview: grouped ? groups : uniform ? generatedPreview : undefined,
         rebaseFirstImage: rebase && (phase === "start" || phase === "first") } : {}),
-      log: report, fallback() { decline = true; } });
+      log: report, ...(recovery ?? { fallback() { decline = true; } }) });
   });
 });
 const url = "http://127.0.0.1:" + (managed ? await listen(bridge) : port);
@@ -309,6 +331,7 @@ if (builtin) env.OPENAI_API_KEY = "sk-test-only-not-a-real-key";
 const args = [
   'model_provider="' + provider + '"', 'model="' + model + '"',
   ...(effortChange ? ['model_reasoning_effort="high"'] : []),
+  ...(screenshots ? ['model_reasoning_effort="low"', 'features.plugins=false'] : []),
   'openai_base_url="' + url + '/backend-api/codex"', 'chatgpt_base_url="' + url + '"',
   ...(builtin ? [] : [
     'model_providers.fixture.name="fixture"', 'model_providers.fixture.wire_api="responses"',
@@ -398,9 +421,47 @@ async function compact(name: string) {
   const done = await app.waitFor(n => n.method === "turn/completed" && app.notifications.indexOf(n) >= begin, 20000);
   track({ event: "completed", status: done.params.turn.status });
 }
+function verifyOriginals() {
+  const index = loadVerifiedThreadIndex(sessionsDir, threadId), originals = verifiedImages(index);
+  const exact = index.images.map((image, i) => image.id === "IMG-" + String(i + 1).padStart(3, "0")
+    && originals.data(image) === samples[i]?.split(",")[1]);
+  return { index, exact };
+}
+async function screenshotTurn() {
+  await turn("screenshots", steps);
+  phase = "verify";
+  const { index, exact } = verifyOriginals();
+  const uploads = actions.filter(e => e.step && e.generate !== false);
+  const frames = actions.filter(e => e.frame === "input");
+  const rollovers = [15, 25];
+  const done = actions.find(e => e.event === "completed");
+  const checks = {
+    completed: done?.status === "completed" && !done.errors && !done.retries,
+    oneTurn: uploads.length === steps + 1 && uploads.every((e, n) =>
+      e.captured === n && e.meta.thread && e.meta.turn === done?.turn && e.cache != null && e.cache === uploads[0].cache),
+    originals: new Set(samples).size === steps && exact.length === steps && exact.every(Boolean)
+      && index.images.every(image => image.kind === "tool"),
+    websocket: !decline && !actions.some(e => e.wire === "http" || e.status === 426),
+    // The host must replay the entire turn on a fresh socket. Only the latest five screenshots go upstream.
+    rollover: rollovers.every(n => {
+      const e = uploads[n];
+      return e && !e.prev && e.wire !== uploads[n - 1].wire && e.additional > 0 &&
+        e.input.filter((item: string) => item === "function_call_output").length === n &&
+        e.images.join() === [n - 4, n - 3, n - 2, n - 1, n].join() &&
+        frames[n]?.delta === false && frames[n].sources === n && frames[n].replaced === n - 5;
+    }),
+    incremental: uploads.every((e, n) => !n ? !e.images.length : rollovers.includes(n) ||
+      (e.wire === uploads[n - 1].wire && e.prev === "resp_" + uploads[n - 1].step &&
+        frames[n]?.delta === true && e.images.join() === String(n))),
+  };
+  track({ event: "checks", checks, steps, uploadedImages: uploads.flatMap(e => e.images).length,
+    http: uploads.filter(e => e.wire === "http").length, compressedFrames });
+  if (Object.values(checks).some(ok => !ok)) process.exitCode = 1;
+}
 async function managedTurns() {
   const at = new Date().toISOString();
   writeSelection({ threadId, unchecked: {}, auto: true, autoAt: at, autoSince: at }, dir);
+  if (screenshots) return screenshotTurn();
   if (uniform) expectedPreview = await previewPng("data:image/png;base64," + fixtureImage(1).toString("base64"));
   await turn("first", steps);
   await turn("next", 1);
@@ -409,9 +470,7 @@ async function managedTurns() {
   await compact("compact2");
   await turn("postCompact2", 0);
   phase = "verify";
-  const index = loadVerifiedThreadIndex(sessionsDir, threadId), originals = verifiedImages(index);
-  const exact = index.images.map((image, i) => image.id === "IMG-" + String(i + 1).padStart(3, "0")
-    && originals.data(image) === samples[i]?.split(",")[1]);
+  const { index, exact } = verifyOriginals();
   const uploads = actions.filter(e => e.phase === "first" && e.step);
   const checks: Record<string, boolean> = {
     completed: actions.filter(e => e.event === "completed").every(e => e.status === "completed" && !e.errors && !e.retries),
