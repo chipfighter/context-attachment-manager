@@ -21,6 +21,9 @@ const DECLINE: Record<string, Json> = {
 };
 
 export function findBundledCodex(): string {
+  // Desktop builds can ship codex.exe in the application package itself.
+  const bundled = process.env.CODEX_CLI_PATH;
+  if (bundled && existsSync(bundled)) return bundled;
   const bin = join(process.env.LOCALAPPDATA ?? "", "OpenAI", "Codex", "bin");
   if (!existsSync(bin)) throw new Error("desktop-bundled codex not found under %LOCALAPPDATA%\\OpenAI\\Codex\\bin");
   const candidates = readdirSync(bin)
