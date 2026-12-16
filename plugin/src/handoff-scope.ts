@@ -1,19 +1,19 @@
 // Project, profile and host evidence. Only direct, signed-in first-party requests.
 // Login files are never opened. Any profile replacement or update invalidates
 // both bindings, even if it was only a routine credential refresh.
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import type { IncomingHttpHeaders } from "node:http";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { CLAUDE_HOST, claudeIdentity } from "./adapters/claude/engine.ts";
 import { CODEX_BASE, UPSTREAM_HOST, requestIdentity } from "./adapters/codex/engine.ts";
-import { claudeSelectionDirOf, selectionDirOf } from "./core/paths.ts";
+import { claudeSelectionDirOf, dataDir, selectionDirOf } from "./core/paths.ts";
 import { THREAD_ID, autoDefaultSince, readSelection, withAutoDefault } from "./core/selection.ts";
-import { seal, type Host } from "./core/handoff/store.ts";
-import type { NativeSession } from "./handoff-native.ts";
+import { seal, type Host, type Pair } from "./core/handoff/store.ts";
+import type { NativeSession, Peer } from "./core/handoff/native.ts";
 import type { ForwardRoute } from "./proxy.ts";
 
-export type Homes = Record<Host, string>;
-export type Peer = { host: Host; session: string; turn?: string; account?: string };
+export type Homes = { codex: string; claude: string; antigravity?: string };
+export type { Peer };
 const valid = (s: unknown): s is string => typeof s === "string" && /^[a-zA-Z0-9_-]{1,180}$/.test(s);
 
 export function handoffPeer(route: ForwardRoute, headers: IncomingHttpHeaders, ws = false): Peer | null {
@@ -43,10 +43,26 @@ export function handoffPeer(route: ForwardRoute, headers: IncomingHttpHeaders, w
 
 // Profile generations are only revocation evidence. Require a separate native
 // user + workspace match for Codex, and a host-bound Claude account UUID.
-export function profileStamp(homes: Homes) {
-  return (["codex", "claude"] as const).map(host => {
+export function profileStamp(homes: Homes, pair: Pair = "claude", root?: string) {
+  return (["codex", pair] as const).map(host => {
     const dir = homes[host];
+    if (!dir) throw Error("missing profile");
     if (!isAbsolute(dir) || !lstatSync(dir).isDirectory()) throw Error("missing profile");
+    if (host === "antigravity") {
+      if (!root || !lstatSync(join(dir,"antigravity")).isDirectory() || !lstatSync(join(dir,"config")).isDirectory())
+        throw Error("missing App profile");
+      const file = join(dir,"config","mcp_config.json");
+      const info = lstatSync(file,{bigint:true});
+      if (!info.isFile() || info.nlink !== 1n || info.size > 1024n * 1024n) throw Error("invalid App config");
+      const server = JSON.parse(readFileSync(file,"utf8")).mcpServers?.["context-attachment-manager"];
+      const target = server?.env?.CAM_DATA_DIR ?? dataDir({});
+      if (server?.env?.CAM_HOST !== host || server.disabled || !isAbsolute(target) || relative(root,target))
+        throw Error("inactive App integration");
+      const install = lstatSync(join(dir,"antigravity","installation_id"),{bigint:true});
+      if (!install.isFile() || !install.ino || install.nlink !== 1n || !install.size) throw Error("invalid App profile");
+      return [realpathSync.native(dir), install.dev, install.ino, install.birthtimeNs, install.ctimeNs,
+        info.dev, info.ino, info.ctimeNs].join(":");
+    }
     const info = lstatSync(join(dir, host === "codex" ? "auth.json" : ".credentials.json"), { bigint: true });
     if (!info.isFile() || !info.ino || info.nlink !== 1n || !info.size) throw Error("invalid profile");
     return [realpathSync.native(dir), info.dev, info.ino, info.size, info.birthtimeNs, info.mtimeNs, info.ctimeNs].join(":");
@@ -60,6 +76,8 @@ export function actorFor(peer: Peer, session: NativeSession, key: Buffer, json: 
     if (!owner || !valid(peer.account) || owner.account !== peer.account) return null;
     return seal(key, "codex", owner.user, owner.account);
   }
+  if (peer.host === "antigravity")
+    return owner && peer.account && peer.step === session.step ? seal(key,"antigravity",peer.account) : null;
   if (!Array.isArray(json.tools) || !json.tools.some((t: any) =>
     t?.name === "mcp__plugin_codex-attachment-manager_codex_attachment_manager__cam_view_image")) return null;
   try {
@@ -71,6 +89,7 @@ export function actorFor(peer: Peer, session: NativeSession, key: Buffer, json: 
 }
 
 export function selectionProof(root: string, host: Host, session: string, view: NativeSession) {
+  if (host === "antigravity") return ["automatic"];
   const dir = host === "codex" ? selectionDirOf(root) : claudeSelectionDirOf(root);
   const selection = withAutoDefault(readSelection(session, dir), view.startedAt ?? null, autoDefaultSince(dir));
   if (selection.threadId !== session || !selection.auto || selection.inheritedFrom) throw Error("inactive selection");

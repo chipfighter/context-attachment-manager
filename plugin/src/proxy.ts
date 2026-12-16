@@ -23,7 +23,8 @@
 import http, { type IncomingHttpHeaders } from "node:http";
 import type net from "node:net";
 import { mkdirSync, readFileSync, watch, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import type { Duplex } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { childOf, recordChild } from "./adapters/codex/children.ts";
@@ -51,7 +52,7 @@ import { LruCache } from "./core/memory.ts";
 import { migrateDataOnce } from "./core/migrate-data.ts";
 import { claudeRequestStatsDirOf, claudeSelectionDirOf, dataDir, pixelCacheDirOf, selectionDirOf } from "./core/paths.ts";
 import { recordRequest } from "./core/request-stats.ts";
-import { readRoute, registerRoute, routeBaseUrl, routingPort, validateBaseUrl, type Platform } from "./core/routes.ts";
+import { readRoute, registerRoute, routeBaseUrl, routingPort, validateBaseUrl, type ForwardRoute, type Platform } from "./core/routes.ts";
 import { buildOf, codexRegistration, dataDirId, DEFAULT_PORT, ENGINE_SERVICE, probeEngine, startFailureFile, versionOf, watchForClients, type EngineBindFailure } from "./engine.ts";
 import { currentLang } from "./adapters/codex/language.ts";
 import { say } from "./core/messages.ts";
@@ -61,6 +62,7 @@ import { antigravityRequestReader } from "./adapters/protocols/gemini/request-re
 import { corePlatformOf, isPlatform } from "./platforms.ts";
 import { ensureAutoDefault, ensureStableIds, selectionDir, stableIdTimes } from "./core/selection.ts";
 import { Handoff } from "./handoff.ts";
+import { profileLimit } from "./adapters/antigravity/handoff-profile.ts";
 import { handoffPeer } from "./handoff-scope.ts";
 import { pruneHandoffs } from "./core/handoff/store.ts";
 
@@ -70,7 +72,7 @@ type Json = Record<string, any>;
 // chatgpt-account-id), which chatgpt.com does not take: those requests go to api.openai.com, /backend-api/codex/
 // becoming /v1/ (2026-10-22, seen with a fake key against a local server). The request bodies are the same Responses
 // requests, so they are rewritten as before.
-export type ForwardRoute = { host: string; url: string; platform?: Platform; protocol?: string; port?: number; clientPath?: string };
+export type { ForwardRoute };
 export function routeOf(url: string, headers: IncomingHttpHeaders, root = dataDir()): ForwardRoute | null {
   const claude = !!(headers["x-claude-code-session-id"] || headers["anthropic-version"] || headers["anthropic-beta"] || /^Bearer sk-ant-/i.test(String(headers.authorization ?? "")));
   const codex = !!(headers["chatgpt-account-id"] || headers["x-codex-turn-metadata"] || headers["x-codex-window-id"]);
@@ -200,7 +202,8 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
   const wsRecovery = new WsRecovery();
   const dumpDir = process.argv.includes("--dump-requests") ? join(dataDir(), "p2", "requests") : null;
   const sessionsDir = join(codexHome(), "sessions");
-  const handoff = new Handoff(root, { codex: codexHome(), claude: claudeHome() });
+  const handoff = new Handoff(root, { codex: codexHome(), claude: claudeHome(),
+    antigravity: resolve(process.env.GEMINI_HOME?.trim() || join(homedir(),".gemini")) });
   setPixelCache(pixelCacheDirOf());
   // v0.4: NO_PROXY may name one upstream host and not the other. v0.12: read again after a minute, so turning the
   // system proxy on or off (a VPN app does) reaches a running engine; it used to keep the setting it started with.
@@ -468,8 +471,11 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     const platform = route.platform ?? (upstream === CLAUDE_HOST ? "claude" : "codex");
     const identity = requestIdentity(req.headers);
     const peer = req.method === "POST" ? handoffPeer(route, req.headers) : null;
-    const prepareHandoff = (json: Json, available: number) => peer && retiredAt === null && !previousWriterAlive()
-      ? handoff.prepare(peer, json, false, available) : null;
+    const appProfile = req.method === "POST" && platform === "antigravity" ? handoff.google.bootstrap(route,req.headers) : null;
+    const prepareHandoff = (json: Json, available: number) => {
+      const sender = peer ?? (platform === "antigravity" && req.method === "POST" ? handoff.google.peer(route,req.headers,json) : null);
+      return sender && retiredAt === null && !previousWriterAlive() ? handoff.prepare(sender,json,false,available) : null;
+    };
     const rewrite = platform === "codex" && req.method === "POST" && /\/responses(\/compact)?$/.test(path) && needsRewrite(identity.threadId, selectionDir, sessionsDir, identity.forkedFrom);
     const resumeGroups = rewrite && !!identity.threadId && !!identity.turnId && !identity.forkedFrom &&
       route.host === UPSTREAM_HOST && !route.platform && path === CODEX_BASE + "responses" &&
@@ -674,9 +680,17 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         if (!writeHead(status, headers)) { answer.cancel(); return; }
         // Experiments only (--dump-requests): the response too, for its usage and what Anthropic changed.
         const captured: Buffer[] = [];
-        stream.on("data", (chunk: Buffer) => { responseBytes += chunk.length; if (dumpDir && claudeSession && responseBytes <= 8 * 1024 * 1024) captured.push(chunk); });
+        stream.on("data", (chunk: Buffer) => {
+          responseBytes += chunk.length;
+          if (appProfile ? responseBytes <= profileLimit : dumpDir && claudeSession && responseBytes <= 8 * 1024 * 1024) captured.push(chunk);
+        });
         stream.pipe(res);
         stream.on("end", () => {
+          if (appProfile) {
+            if (responseBytes <= profileLimit) appProfile(status,Buffer.concat(captured),headers["content-encoding"] as string | undefined);
+            finish();
+            return;
+          }
           if (captured.length) {
             const rawResponse = Buffer.concat(captured);
             void decodeBodyAsync(rawResponse, headers["content-encoding"] as string | undefined)
@@ -745,10 +759,23 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           measure(incoming.decodedBytes, incoming.parsed.json);
           let raw: Buffer, report: Json;
           if (gemini) {
+            const offer = await prepareHandoff(incoming.parsed.json, limit - incoming.decodedBytes);
+            if (res.destroyed) return;
             if (retiredAt !== null || previousWriterAlive()) throw new Error("core index writer unavailable");
             coreWriteGen++;
-            ({ raw, report } = rewriteAntigravityStream(gemini, incoming.parsed, coreSession, root, currentLang(), limit));
-            gemini.payloads.clear();
+            const reader = gemini;
+            ({ raw, report } = rewriteAntigravityStream(reader, incoming.parsed, coreSession, root, currentLang(), limit, offer));
+            if (offer && report.handoff) {
+              validTransfer = offer.valid;
+              deliveredTransfer = offer.delivered;
+              withoutTransfer = () => {
+                if (retiredAt !== null || previousWriterAlive()) throw Error("core index writer unavailable");
+                coreWriteGen++;
+                const ordinary = rewriteAntigravityStream(reader, incoming.parsed, coreSession, root, currentLang(), limit);
+                reader.payloads.clear();
+                return [{ kind:"plain", body:ordinary.raw, raw:ordinary.raw, report:ordinary.report, edited:true }];
+              };
+            } else reader.payloads.clear();
           } else {
             const offer = await prepareHandoff(incoming.parsed.json, limit - incoming.decodedBytes);
             const originalInput = incoming.parsed.json.input;
@@ -810,7 +837,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         try {
           if (coreRewrite) {
             coreWriteGen++;
-            return rewritePlatformRequest(core!.name, path, original, encoding, coreSession, root, currentLang(), given, true);
+            return rewritePlatformRequest(core!.name, path, original, encoding, coreSession, root, currentLang(), given, true, offer);
           }
           if (claudeRewrite) {
             return rewriteClaudeBody(original, encoding, claudeSession!, undefined, undefined, undefined, thinking, sentPrefixes.get(claudeSession!) ?? [], currentLang(), missedImages.get(claudeSession!), given, true, offer);

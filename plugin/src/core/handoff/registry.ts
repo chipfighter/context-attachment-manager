@@ -7,7 +7,7 @@ import { lifetime, seal, type Batch, type Host, type Ledger, type Store, type Wi
 export type Upload = { id: string; digest: string; note: string | null; supported: boolean; data: () => string | null };
 export type Input = { id: string; prompt: string; uploads: Upload[]; complete: boolean };
 type Located = { witness: Witness; input: Input };
-type Current = Located & { actor: string; profiles: string; store: Store; now: number; history: Input[] };
+type Current = Located & { actor: string; profiles: string; store: Store; now: number; history: Input[]; googleActor?: string };
 type Read = (w: Witness) => Input;
 type Feedback = { version: number; words: string };
 export type Match = {
@@ -87,12 +87,17 @@ function delivered(current: Current, candidate: Batch) {
   store.save(ledger);
 }
 
-export function lookup(current: Current, read: Read, observe: boolean): Match | null {
+// Read all eligible pairs before applying a change. The same Codex upload
+// can occur in both ledgers. Distinct subjects must not both receive an edit.
+export function prepareLookup(current: Current, read: Read, observe: boolean) {
   const { store, profiles, actor, input, witness, now } = current;
   const { host } = witness;
+  if (host !== "codex" && host !== store.pair) return null;
   const who = participant(witness);
   let ledger: Ledger | null = store.read();
-  if (ledger && (ledger.profiles !== profiles || ledger.actors[host] && ledger.actors[host] !== actor)) {
+  if (ledger?.actors.antigravity && !current.googleActor) return null;
+  if (ledger && (ledger.profiles !== profiles || ledger.actors[host] && ledger.actors[host] !== actor ||
+      ledger.actors.antigravity && ledger.actors.antigravity !== current.googleActor)) {
     // A new identity can start from its own fresh upload, never by inheriting
     // associations from an earlier login.
     if (!input.uploads.length || !observe) return null;
@@ -100,6 +105,7 @@ export function lookup(current: Current, read: Read, observe: boolean): Match | 
   }
   ledger ??= { profiles, actors: {}, batches: [] };
   ledger.actors[host] = actor;
+  if (current.googleActor) ledger.actors.antigravity = current.googleActor;
   ledger.batches = ledger.batches.filter(b => now >= b.at && now - b.at < lifetime);
   const batches = ledger.batches;
   if (privateOnly(input.prompt)) {
@@ -121,15 +127,40 @@ export function lookup(current: Current, read: Read, observe: boolean): Match | 
     return null;
   }
   if (!batches.length) return null;
-  const kind = intent(input.prompt);
   const change = checkRevision(input.prompt);
-  if (observe && change) {
-    // "Use version one" after a topic change cannot revise an old design.
-    const linked = batches.filter(b => refersTo(b,current,read));
-    if (linked.length === 1) revise(linked[0], current);
-    else for (const batch of linked) batch.conflict = true;
-    if (linked.length) store.save(ledger);
+  const links = observe && change ? batches.flatMap(batch => {
+    if (!refersTo(batch,current,read)) return [];
+    const index = current.history.findIndex(t => t.id === batch.seen[who].turn);
+    return [{batch,index}];
+  }) : [];
+  return {current,read,ledger,links,change};
+}
+
+type Plan = NonNullable<ReturnType<typeof prepareLookup>>;
+function originId(batch: Batch) { return participant(batch.origin) + ":" + batch.origin.turn; }
+export function lookup(plans: Plan[]): Match | null {
+  const links = plans.flatMap(p=>p.links);
+  if (links.length) {
+    const latest = Math.max(...links.map(l=>l.index));
+    const unique = new Set(links.filter(l=>l.index===latest).map(l=>originId(l.batch))).size === 1;
+    for (const p of plans) {
+      const targets = p.links.filter(l=>l.index===latest);
+      for (const {batch} of targets) {
+        if (unique) revise(batch,p.current);
+        else batch.conflict = true;
+      }
+      if (targets.length) p.current.store.save(p.ledger);
+    }
   }
+  const sources = new Set<string>();
+  const matches = plans.flatMap(plan => candidateFor(plan,sources) ?? []);
+  return sources.size === 1 && matches.length === 1 ? matches[0] : null;
+}
+
+function candidateFor({ current, read, ledger, change }: Plan, sources: Set<string>): Match | null {
+  const {store,profiles,witness,actor,input} = current;
+  const {host} = witness, who = participant(witness), batches = ledger.batches;
+  const kind = intent(input.prompt);
   if (!kind || (change && kind === "decision")) return null;
   // Never backfill the receiver's history. It is only negative evidence when
   // an old local upload could already be the subject of this request.
@@ -144,12 +175,16 @@ export function lookup(current: Current, read: Read, observe: boolean): Match | 
     const source = read(batch.origin);
     if (source.complete && source.uploads.length && source.uploads.every(u =>
       u.note && safeField(u.note) && topicOf(u.note) && !matchesTopic(input.prompt, u.note))) continue;
+    // Include ineligible local or conflicting versions as negative evidence
+    // across providers. Never let another pair win by failing this one.
+    sources.add(originId(batch));
     const candidate = evaluate(batch, read, witness);
-    if (!candidate) return null; // unverified is different from no match
+    if (!candidate) { sources.add("unverified"); return null; }
     const { entries, feedback } = candidate;
     if (!matchesTopic(input.prompt, entries[0].note)) continue;
-    if (batch.conflict || found) return null;
-    const local = participant(batch.origin) === who;
+    if (batch.conflict || found) { sources.add("ambiguous"); return null; }
+    // The App has no bare IMG numbers for files opened by read_file.
+    const local = host !== "antigravity" && participant(batch.origin) === who;
     // A → B → fresh A is a cross-agent continuation only when B contributed
     // the latest decision. An ordinary new A chat cannot search other A chats.
     if (batch.origin.host === host && (batch.changes.at(-1) ?? batch.origin).host === host) return null;

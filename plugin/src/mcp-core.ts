@@ -4,6 +4,7 @@
 // Input: MCP tool calls and arguments. Output: tool definitions, cam_view_image results, plugin-server.jsonl entries.
 
 import { writeDiagnosticLog } from "./core/diagnostic-log.ts";
+import { hasRef, makeReceipt } from "./core/handoff/receipt.ts";
 import { CORE_FETCH_ID } from "./core/images.ts";
 import type { Lang } from "./core/lang.ts";
 import { currentLang as coreCurrentLang, langOf } from "./core/language.ts";
@@ -67,6 +68,16 @@ export const platformToolsFor = (lang: Lang) => {
 // The engine's references resolve without sharing session state across clients. Bare ids require trusted binding.
 export function callPlatformTool(platform: string, name: string, args: Json, root = dataDir(), meta?: Json, env: NodeJS.ProcessEnv = process.env): Json {
   const lang = langOf(args.lang) ?? coreCurrentLang();
+  if (hasRef(args)) {
+    // The App supplies a conversation pair, but no call id. A progressToken
+    // identifies progress notifications and cannot authenticate a tool call.
+    const session = meta?.["antigravity.google/conversation_id"];
+    const text = platform === "antigravity" && name === "cam_view_image"
+      && typeof session === "string" && session === meta?.["antigravity.google/root_conversation_id"]
+      && Object.keys(args).length === 1 && Object.hasOwn(args, "ids")
+      ? makeReceipt(root, platform, session, "", args.ids, name) : null;
+    return { content: [{ type: "text", text: text ?? say(lang, "call.imageNone") }], isError: !text };
+  }
   if (name !== "cam_view_image") throw new Error(`unknown tool ${name}`);
   const words = fetchWords(lang);
   const ids: string[] = Array.isArray(args.ids) ? args.ids.map(String) : typeof args.id === "string" ? [args.id] : [];

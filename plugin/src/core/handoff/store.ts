@@ -6,7 +6,8 @@ import { isAbsolute, join, parse } from "node:path";
 import { receiptKey } from "./receipt.ts";
 
 export const lifetime = 7 * 86_400_000;
-export type Host = "codex" | "claude";
+export type Pair = "claude" | "antigravity";
+export type Host = "codex" | Pair;
 export type Witness = { host: Host; session: string; turn: string; proof: string };
 export type Batch = {
   origin: Witness;
@@ -36,29 +37,58 @@ export function handoffEnabled(root: string): boolean {
   try { return !present(join(directory(root), "off")); } catch { return false; }
 }
 
-export function handoffStore(root: string, project: string) {
-  if (!handoffEnabled(root)) return null;
+// The physical project id remains the opt-out key and the legacy Claude index.
+// Index signatures, observed turns and grant revisions all bind to the pair id.
+function pairId(key: Buffer, project: string, pair: Pair) {
+  return pair === "claude" ? project : seal(key, "handoff-pair", project, pair);
+}
+
+function validateLedger(body: Ledger, pair: Pair) {
+  const allowed = (host: string) => host === "codex" || host === pair;
+  const text = (v: unknown) => typeof v === "string" && v.length > 0;
+  const record = (v: unknown) => v !== null && typeof v === "object" && !Array.isArray(v);
+  const witness = (w: Witness) => w && allowed(w.host) && text(w.session) && text(w.turn) && text(w.proof);
+  if (!body || !text(body.profiles) || !record(body.actors) || !Array.isArray(body.batches) ||
+      !Object.entries(body.actors).every(([host, actor]) => allowed(host) && text(actor)))
+    throw Error("invalid handoff index");
+  for (const b of body.batches) {
+    if (!b || !witness(b.origin) || !Array.isArray(b.changes) || !b.changes.every(witness) ||
+        !Number.isFinite(b.at) || !record(b.seen)) throw Error("invalid handoff index");
+    for (const [who, seen] of Object.entries(b.seen)) {
+      const colon = who.indexOf(":");
+      if (colon < 1 || !allowed(who.slice(0, colon)) || colon === who.length - 1 ||
+          !seen || !text(seen.turn) || !Number.isInteger(seen.revision) ||
+          seen.revision < 0 || seen.revision > b.changes.length) throw Error("invalid handoff index");
+    }
+  }
+}
+
+export function handoffStore(root: string, project: string, pair: Pair = "claude") {
+  if ((pair !== "claude" && pair !== "antigravity") || !handoffEnabled(root)) return null;
   const key = receiptKey(root);
-  const id = projectId(key, project);
-  if (!id) return null;
+  const physical = projectId(key, project);
+  if (!physical) return null;
+  const id = pairId(key, physical, pair);
   const dir = directory(root);
   const file = join(dir, id + ".json");
-  const enabled = () => handoffEnabled(root) && !present(join(dir, id + ".off"));
+  const enabled = () => handoffEnabled(root) && !present(join(dir, physical + ".off"));
   if (!enabled()) return null;
   return {
-    id, key,
+    id, key, pair,
     read(): Ledger | null {
       if (!enabled()) throw Error("handoff disabled");
       const info = lstatSync(file, { throwIfNoEntry: false });
       if (!info) return null;
       if (!info.isFile() || info.size > 256 * 1024) throw Error("invalid handoff index");
       const { version, body, signature } = JSON.parse(readFileSync(file, "utf8"));
-      if (version !== 1 || !body || !Array.isArray(body.batches) || signature !== seal(key, "index-v1", id, body))
+      if (version !== 1 || signature !== seal(key, "index-v1", id, body))
         throw Error("invalid handoff index");
+      validateLedger(body, pair);
       return body;
     },
     save(body: Ledger) {
       if (!enabled()) throw Error("handoff disabled");
+      validateLedger(body, pair);
       const data = JSON.stringify({ version: 1, body, signature: seal(key, "index-v1", id, body) });
       if (Buffer.byteLength(data) > 256 * 1024) throw Error("handoff index full");
       const temp = join(dir, randomUUID() + ".tmp");
@@ -83,8 +113,9 @@ export function setHandoff(root: string, enabled: boolean, project?: string) {
     writeFileSync(flag, "", { flag: "wx", mode: 0o600 });
   }
   // Re-enable from an empty index too. Never follow a path supplied by the ledger.
+  const files = id && [id + ".json", pairId(key, id, "antigravity") + ".json"];
   for (const name of readdirSync(dir)) {
-    if (indexFile.test(name) && (!id || name === id + ".json")) unlinkSync(join(dir, name));
+    if (indexFile.test(name) && (!files || files.includes(name))) unlinkSync(join(dir, name));
   }
   if (enabled) unlinkSync(flag);
 }

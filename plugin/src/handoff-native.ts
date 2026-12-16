@@ -4,7 +4,8 @@ import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { closeSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { crc32 } from "node:zlib";
+import { nativeReadBudget, validPng, type NativeSession, type NativeTurn } from "./core/handoff/native.ts";
+import type { Upload } from "./core/handoff/registry.ts";
 import { buildClaudeIndex, compactRecord, isPrompt, type ClaudeRecord } from "./adapters/claude/claude-index.ts";
 import { isUserThread } from "./adapters/codex/binding.ts";
 import { buildIndex, compactRolloutRecord, type Parsed } from "./adapters/codex/thread-index.ts";
@@ -17,24 +18,7 @@ import { decodePng } from "./core/png.ts";
 
 type Host = "codex" | "claude";
 type Json = Record<string, any>;
-type Upload = { id: string; digest: string; note: string | null; supported: boolean; data: () => string | null };
-export type NativeSession = {
-  project: string;
-  stamp: string;
-  startedAt?: string;
-  owner?: { user: string; account: string };
-  turns: {
-    id: string; promptId?: string; prompt: string; complete: boolean; uploads: Upload[]; cam?: boolean;
-    calls?: { id: string; callId: string; name: string }[];
-  }[];
-};
-export type NativeTurn = NativeSession["turns"][number];
-
-// One budget per resolution, shared by the target and every candidate. Even a
-// cache hit must rehash its bytes before the witness can be trusted.
-export function nativeReadBudget(maxBytes = 64 * 1024 ** 2) {
-  return { remaining: maxBytes, files: 0, exceeded: false };
-}
+export { nativeReadBudget, type NativeSession, type NativeTurn };
 type Budget = ReturnType<typeof nativeReadBudget>;
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -144,22 +128,6 @@ function pngData(host: Host, block: Json) {
     block.image_url.startsWith(pngPrefix) && block.image_url.slice(pngPrefix.length);
   return block?.type === "image" && block.source?.type === "base64" && block.source.media_type === "image/png" &&
     typeof block.source.data === "string" && block.source.data;
-}
-
-// The timeline already decodes pixels. Additionally require canonical base64,
-// a complete file, correct checksums and no extra bytes behind its terminator.
-function validPng(data: string, bytes = Buffer.from(data, "base64")) {
-  if (bytes.length < 45 || bytes.toString("base64") !== data || bytes.toString("ascii", 12, 16) !== "IHDR" ||
-    !bytes.subarray(-12).equals(Buffer.from("0000000049454e44ae426082", "hex"))) return false;
-  for (let at = 8; at < bytes.length;) {
-    if (at + 12 > bytes.length) return false;
-    const end = at + 8 + bytes.readUInt32BE(at);
-    if (end + 4 > bytes.length || bytes.readUInt32BE(end) !== crc32(bytes.subarray(at + 4, end))) return false;
-    const type = bytes.toString("ascii", at + 4, at + 8);
-    if ((type === "IEND") !== (end + 4 === bytes.length) || type === "IHDR" && at !== 8) return false;
-    at = end + 4;
-  }
-  return true;
 }
 
 // Decode only appended records. Check the old byte prefix before reusing its

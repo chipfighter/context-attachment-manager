@@ -4,7 +4,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
-type Host = "codex" | "claude";
+type Host = "codex" | "claude" | "antigravity";
 const REF = /^REF-[0-9a-f]{24}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MARKER = /^\[CAM_REF_V1 ([a-f0-9REF,-]+) ([a-f0-9]{24}) ([a-f0-9]{64})\]$/;
@@ -72,11 +72,12 @@ export function receiptKey(root: string): Buffer {
 function validTarget(host: Host, session: string, turn: string, itemId: string): boolean {
   return typeof itemId === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(itemId)
     && typeof session === "string" && UUID.test(session)
-    && (host === "claude" || (host === "codex" && typeof turn === "string" && UUID.test(turn)));
+    && (host === "claude" || (host === "antigravity" && itemId === "cam_view_image")
+      || (host === "codex" && typeof turn === "string" && UUID.test(turn)));
 }
 
-// Claude supplies a tool_use_id but no turn. The engine checks the active turn against
-// its in-memory grants. Neither host needs to put session or tool metadata in the marker.
+// Only Codex supplies a turn. Claude exposes a tool_use_id, Antigravity only the tool
+// name. The engine checks the native call and active turn against its in-memory grants.
 function sign(key: Buffer, host: Host, session: string, turn: string, ids: string[], itemId: string, nonce: string): Buffer {
   const payload = JSON.stringify(["CAM_REF_V1", host, session, host === "codex" ? turn : null, itemId, ids, nonce]);
   return createHmac("sha256", key).update(payload).digest();
