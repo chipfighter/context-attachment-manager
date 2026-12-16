@@ -13,6 +13,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { callTool, fromModel, PANEL_MIME, PANEL_URI, readResource, threadOf, TOOLS } from "../../plugin/src/mcp-codex.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
+import { recordUsage } from "../../plugin/src/core/usage.ts";
 import { line, red, sampleSessions, startThread, THREAD, turn, upload } from "./testfixtures.ts";
 
 // These tests check the Chinese wording: the language is fixed, so neither the system's language nor one a panel
@@ -69,6 +70,29 @@ test("image data stays in _meta, out of the model-visible content", () => {
     assert.doesNotMatch(JSON.stringify(result.content) + JSON.stringify(result.structuredContent), /base64/);
   } finally {
     delete process.env.CAM_DATA_DIR;
+  }
+});
+
+test("local usage is available only to a panel with a host-supplied thread", (t) => {
+  const { sessionsDir, dataRoot } = sampleSessions();
+  const previous = process.env.CAM_DATA_DIR;
+  process.env.CAM_DATA_DIR = dataRoot;
+  t.after(() => { if (previous === undefined) delete process.env.CAM_DATA_DIR; else process.env.CAM_DATA_DIR = previous; });
+  recordUsage({ requests: 7, images: 36, omitted: 24, bytesReduced: 123456789 }, dataRoot);
+  for (const meta of [panelMeta, { threadId: THREAD }, { thread_id: THREAD }]) {
+    const result = callTool("cam_stats", { lang: "en" }, meta, sessionsDir);
+    assert.deepEqual(result, { content: [], _meta: { stats: result._meta.stats } });
+    assert.equal(result._meta.stats.totals.bytesReduced, 123456789);
+    assert.equal(result._meta.stats.daily.length, 30);
+  }
+  for (const meta of [undefined, {}, { progressToken: THREAD }, { threadId: "invalid" },
+    { ...panelMeta, thread_id: "11111111-2222-4333-8444-555555555555" }, modelMeta, { ...panelMeta, ...modelMeta }]) {
+    assert.throws(() => callTool("cam_stats", {}, meta, sessionsDir), /只能从素材面板/);
+  }
+  assert.throws(() => callTool("cam_stats", { threadId: THREAD }, undefined, sessionsDir), /只能从素材面板/);
+  assert.throws(() => callTool("cam_stats", { days: 90 }, panelMeta, sessionsDir), /只能从素材面板/);
+  for (const meta of [panelMeta, modelMeta]) {
+    assert.doesNotMatch(JSON.stringify(callTool("cam_panel", {}, meta, sessionsDir)), /123456789|handoffImages/);
   }
 });
 
@@ -135,21 +159,28 @@ test("a stdio session lists the tools and answers calls", async () => {
   send({ id: 4, method: "tools/call", params: { name: "cam_set_selection", arguments: { uncheck: ["IMG-002"] }, _meta: modelMeta } });
   send({ id: 5, method: "resources/list" });
   send({ id: 6, method: "resources/read", params: { uri: PANEL_URI } });
+  send({ id: 7, method: "tools/call", params: { name: "cam_stats", arguments: {}, _meta: panelMeta } });
+  send({ id: 8, method: "tools/call", params: { name: "cam_stats", arguments: {}, _meta: { ...panelMeta, ...modelMeta } } });
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("no replies")), 10_000);
-    const check = setInterval(() => { if (replies[6]) { clearInterval(check); clearTimeout(timer); resolve(); } }, 20);
+    const check = setInterval(() => { if (replies[8]) { clearInterval(check); clearTimeout(timer); resolve(); } }, 20);
   });
   child.stdin.end();
   assert.deepEqual(replies[1].result.capabilities, { tools: {}, resources: {} });
   const manifest = JSON.parse(readFileSync(join(here, "../../plugin/.codex-plugin/plugin.json"), "utf8"));
   assert.equal(replies[1].result.serverInfo.version, manifest.version);
   assert.deepEqual(replies[1].result.serverInfo.icons.map((icon: any) => [icon.theme, icon.src.slice(0, 26)]), [["light", "data:image/svg+xml;base64,"], ["dark", "data:image/svg+xml;base64,"]]);
-  assert.deepEqual(replies[2].result.tools.map((tool: any) => tool.name), ["cam_panel", "cam_set_selection", "cam_image", "cam_setup", "cam_bind", "cam_update", "cam_view_image"]);
+  assert.deepEqual(replies[2].result.tools.map((tool: any) => tool.name), ["cam_panel", "cam_set_selection", "cam_image", "cam_setup", "cam_bind", "cam_update", "cam_stats", "cam_view_image"]);
   assert.equal(replies[3].result.structuredContent.images.length, 3);
   assert.equal(replies[3].result.structuredContent.engineRunning, null, "engine supervision is off in this test");
   assert.equal(replies[4].result.isError, true);
   assert.deepEqual(replies[5].result.resources.map((resource: any) => [resource.uri, resource.mimeType]), [[PANEL_URI, PANEL_MIME]]);
   assert.equal(replies[6].result.contents[0].mimeType, PANEL_MIME);
+  assert.equal(replies[7].result._meta.stats.totals.requests, 0);
+  assert.equal(replies[8].result.isError, true);
+  assert.equal(replies[8].result._meta, undefined);
+  assert.equal(replies[8].result.structuredContent, undefined);
+  assert.match(replies[8].result.content[0].text, /只能从素材面板/);
 });
 
 test("a panel on a new chat is offered the thread the user just started, and follows it once bound", () => {

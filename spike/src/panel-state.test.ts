@@ -369,6 +369,12 @@ test("the image preview supports Ctrl+wheel zoom and preserves keyboard and back
   for (const id of ["title", "refresh", "plugin", "card", "cardBody", "meterLabel", "meterValue", "meterFull", "meterBarBox", "meterBar", "nextLine", "nextLabel", "nextValue", "lastLine", "lastLabel", "lastValue", "fetchedLine", "fetchedLabel", "fetchedIds", "childrenLine", "childrenLabel", "childrenValue", "updateLine", "updateLabel", "updateValue", "updateToggle", "needs", "searchBox", "search", "views", "main", "status"]) {
     reg(new El(id === "search" ? "input" : id === "refresh" || id === "updateToggle" ? "button" : "div", id));
   }
+  for (const id of ["usageOpen", "usageLabel", "usageTitle", "usageReload", "usageClose", "usageScope", "usageWeek", "usageMonth", "usageMessage", "usageBody", "usageHero", "usageCount", "usageGraph", "usageStart", "usageEnd", "usageDay", "usageRows", "usageNote"]) reg(new El("div", id));
+  const dialog = Object.assign(reg(new El("dialog", "usageDialog")), {
+    open: false,
+    showModal() { this.open = true; },
+    close(this: El & { open: boolean }) { this.open = false; this.dispatchEvent({ type: "close" }); },
+  });
   reg(new El("button", "cardHead", "card-head"));
   const auto = reg(new El("label", "auto", "switch")); auto.hidden = true; auto.append(new El("span", "", "auto-label"), new El("input"));
   const viewer = reg(new El("div", "viewer", "viewer")); viewer.hidden = true;
@@ -412,6 +418,11 @@ test("the image preview supports Ctrl+wheel zoom and preserves keyboard and back
       post(msg: any) {
         if (msg.method === "tools/call") {
           sentCalls.push(msg.params);
+          if (msg.params.name === "cam_stats") {
+            const daily = Array.from({ length: 30 }, (_, i) => ({ date: "2026-11-" + String(i + 1).padStart(2, "0"), requests: 1, images: 3, omitted: 2, bytesReduced: -20, fetched: 1, afterCompaction: 0, handoffImages: 0 }));
+            for (const fn of winListeners.get("message") ?? []) fn({ data: { id: msg.id, result: { content: [], _meta: { stats: { daily, partial: false } } } } });
+            return;
+          }
           for (const fn of winListeners.get("message") ?? []) fn({ data: { id: msg.id, result: { _meta: { dataUrl: "data:image/png;base64,AAAA" }, structuredContent: panelState } } });
         }
       },
@@ -504,5 +515,19 @@ test("the image preview supports Ctrl+wheel zoom and preserves keyboard and back
   assert.equal(byId.get("title")!.textContent, "Focus test");
   hostLocale("en-US");
   assert.equal(byId.get("search")!.placeholder, "What it shows, or what you said then");
+  assert.equal(byId.get("title")!.textContent, "Focus test");
+  const calls = () => sentCalls.filter(c => c.name === "cam_stats").length;
+  assert.equal(calls(), 0, "no cross-session usage on a normal panel refresh");
+  byId.get("usageOpen")!.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(dialog.open, true);
+  assert.equal(byId.get("usageCount")!.textContent, "60");
+  byId.get("usageWeek")!.click();
+  assert.equal(byId.get("usageCount")!.textContent, "14");
+  assert.equal(calls(), 1);
+  hostLocale("zh-CN");
+  assert.equal(byId.get("usageTitle")!.textContent, "使用统计");
+  byId.get("usageClose")!.click();
+  assert.equal(dialog.open, false);
   assert.equal(byId.get("title")!.textContent, "Focus test");
 });

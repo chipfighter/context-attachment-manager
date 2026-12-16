@@ -14,6 +14,8 @@ import { rewriteBody } from "../../plugin/src/adapters/codex/engine.ts";
 import { addCodexCompacted } from "../../plugin/src/adapters/protocols/openai-responses/rewrite.ts";
 import { compactList } from "../../plugin/src/core/words.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
+import { readUsage } from "../../plugin/src/core/usage.ts";
+import { callTool } from "../../plugin/src/mcp-codex.ts";
 import { loadThreadIndex } from "../../plugin/src/adapters/codex/thread-index.ts";
 import { png } from "./testkit.ts";
 
@@ -64,6 +66,23 @@ test("the index marks the images Codex's compaction did not keep", () => {
   const { sessions } = fixture();
   const index = loadThreadIndex(sessions, threadId);
   assert.deepEqual(index.images.map((image) => [image.id, image.key, !!image.compacted]), [["IMG-001", "msg_1#0", false], ["IMG-002", "function_call_output:call_v#0", true]]);
+});
+
+test("a mixed fetch counts only returned originals and the subset absent after compaction", () => {
+  const { sessions, selections } = fixture();
+  const original = process.env.CAM_DATA_DIR;
+  const root = join(sessions, "..");
+  process.env.CAM_DATA_DIR = root;
+  try {
+    writeSelection({ threadId, unchecked: {}, auto: true, autoAt: "2026-10-30T10:00:00Z", autoSince: "2026-10-30T10:00:00Z" }, selections);
+    const result = callTool("cam_view_image", { ids: ["IMG-002", "IMG-099", "IMG-001"] }, { threadId }, sessions);
+    assert.deepEqual(result.content.filter((part: Json) => part.type === "image").map((image: Json) => image.data), [blue.split(",")[1], red.split(",")[1]]);
+    assert.equal(readUsage(root).totals.fetched, 2);
+    assert.equal(readUsage(root).totals.afterCompaction, 1);
+  } finally {
+    if (original === undefined) delete process.env.CAM_DATA_DIR;
+    else process.env.CAM_DATA_DIR = original;
+  }
 });
 
 test("after a Codex compaction, the images it dropped come back right after its compaction item", () => {

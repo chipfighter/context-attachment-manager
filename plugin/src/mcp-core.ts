@@ -10,6 +10,7 @@ import type { Lang } from "./core/lang.ts";
 import { currentLang as coreCurrentLang, langOf } from "./core/language.ts";
 import { say } from "./core/messages.ts";
 import { dataDir } from "./core/paths.ts";
+import { recordUsage } from "./core/usage.ts";
 import { CORE_FETCH_REF_MARKER, hasRequestIndex, namedRequestSession, openRequestIndex, referencedImage, seenImage, type RequestIndex } from "./core/request-index.ts";
 import { fetchedLabel, fetchWords } from "./core/words.ts";
 import { versionOf } from "./engine.ts";
@@ -99,6 +100,7 @@ export function callPlatformTool(platform: string, name: string, args: Json, roo
     content.push({ type: "text", text: fetchedLabel({ id: full, name: null, label: null, kind: seen.kind, turn: seen.turn, width: seen.width, height: seen.height }, lang) }, { type: "image", data: image.data, mimeType: seen.mime ?? "image/png" });
     found++;
   }
+  recordUsage({ fetched: found }, root);
   logMcp({ event: "fetch", host: platform, session: bound, asked: ids.length, found });
   return { content, isError: ids.length > 0 && !found };
 }
