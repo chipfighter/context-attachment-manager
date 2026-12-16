@@ -1,5 +1,7 @@
 # Install
 
+**Using Codex and Claude Code together** · This development build supports [automatic visual handoff](#visual-handoff). Continuing a design in the same physical folder can send details and requested originals to the other model provider. This can affect confidentiality and model usage.
+
 The easy way: paste this to your agent (Codex, Claude Desktop's Code tab, WorkBuddy, OpenCode, Gemini CLI, pi, DeepSeek Harness, Hermes Agent, Qwen Code, Cline, Kilo Code or goose; for Cherry Studio, see [Other agents](#other-agents)) and let it do the steps below for you.
 
 ```text
@@ -267,6 +269,18 @@ node "$HOME/context-attachment-manager/plugin/src/cam.ts" disconnect <agent>
 
 Remove the plugin only after this: an agent still pointed at the engine cannot connect once nothing starts it.
 
+### Visual handoff
+
+With this build installed in both clients, discuss a set of PNG mockups, choose a version, then open the same working directory in the other client. Ask “Which version did we approve for the review page?” to recall the decision. Ask “Check the four-digit code on the approved version” to let the agent fetch the original. The first client can be closed. No import, pairing or marking images is needed.
+
+This feature is automatic for eligible new uploads. It requires Auto-select in both main conversations, compatible signed-in clients, file-backed local profiles and the official ChatGPT and Anthropic services. CAM checks the project directory, both profiles and the current task. It skips ambiguous matches, third-party gateways, API keys, other working directories, forks, side chats and unsupported or compacted histories. A login refresh or profile change may invalidate an earlier match. The first implementation recognizes a limited set of English and Chinese requests. It has been tested on Windows with a live Codex model and a local model simulator for Claude Code.
+
+**What crosses providers** · The receiving agent can get short descriptions, relevant words from your feedback and the originals it requests. These can include sensitive information. The receiving client may retain the conversation, tool references and the model’s answer. CAM adds the retrieved pixels to outgoing tool results without editing the receiving transcript. A retry may resend them within that turn. Disabling the feature cannot recall data already sent.
+
+**How to stop it** · Turn off Auto-select in either conversation, or use the CLI to disable handoff independently. From the CAM checkout, run `./cam handoff off` on macOS or Linux, or `.\cam.cmd handoff off` on Windows. To disable it for just one project, run the launcher by its full path **from the project directory** and add `--project`. Use `status` to check the setting and `on` to allow future handoffs. The global switch takes precedence. Existing local image selection continues to work.
+
 ### Your data
 
 Your selections and logs stay in the data folder: `%USERPROFILE%\.codex-attachment-manager` on Windows, `~/Library/Application Support/codex-attachment-manager` on macOS, `~/.local/share/codex-attachment-manager` on Linux. It holds selections, request statistics (sizes and counts, never content), logs (no conversation content or credentials) and the backup of `config.toml`. Delete it if you don't need it.
+
+The private `state/handoff` directory holds a local signing key, opt-out settings and a small index of session and turn references, verification hashes and expiry times. CAM reads original uploads and decisions from the clients’ own records. It stores no extra image library or transcript in this index. Entries expire seven days after the upload or a linked change of decision. A lookup does not extend that period. The CLI’s `off` command clears the affected references.

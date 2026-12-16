@@ -2,6 +2,30 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [Unreleased]
+
+You can continue a design in the same folder when you switch between Codex and Claude Code.
+
+### New
+
+- Ask which version you picked. CAM can bring over your decision without sending an image. When the new agent needs to inspect details, it can request just those originals, including several at once.
+- A linked change of mind can follow you back to the first agent. If CAM cannot establish which design or decision you mean, it skips the handoff.
+
+### After updating
+
+Use matching builds of CAM in both clients. Handoff works automatically for eligible new PNG uploads with Auto-select on. Relevant descriptions, feedback and requested originals can go to the other agent’s provider. [Check the scope or disable handoff](INSTALL.md#visual-handoff) before working on confidential material.
+
+### How we tested
+
+On Windows we checked both clients, engine restarts, unrelated tasks, source withdrawal and image order. A live Codex model identified the selected version and read the requested images. The Claude Code client used a local simulator. Live Claude model behavior remains unverified.
+
+<details>
+<summary>Technical details</summary>
+
+The engine validates the host, login profile, working directory and user turn, then checks the original records again before each fetch. It inserts images in the outbound tool result. The receiver's image index never assigns numbers to those copies. The local index expires after seven days without an upload or a linked decision change. [Test scope and limitations](eval/handoff/integration.md)
+
+</details>
+
 ## [0.17.2] - 2026-12-15
 
 This update fixes a duplicate setting that could stop Codex from starting, even when you used CAM only in Codex.
