@@ -27,7 +27,7 @@
 
 **安装前须知**　CAM 的本机代理能读取请求正文和认证头。请求仍发往原来的服务商或网关，模型照常计费。通过 GitHub 安装的 Codex 和 Claude Code 插件[默认自动更新，可关闭](https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md#update)。
 
-**同时使用 Codex 和 Claude Code 时**，这版开发代码支持在同一目录继续设计。相关描述、用户取舍和按需取回的原图可能自动发给另一家模型服务商。[了解交接范围和关闭方式](INSTALL.md#visual-handoff)
+**用 Codex 搭配 Antigravity App（Gemini）或 Claude Code？** 这版开发代码支持在同一目录接着做设计。相关描述、用户取舍和按需取回的原图可能自动发给另一家模型服务商。[了解接入方式、范围和关闭方法](INSTALL.md#visual-handoff)
 
 [安全说明](https://github.com/chipfighter/context-attachment-manager/blob/main/SECURITY.md) · [本地数据](https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md#your-data) · [卸载](https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md#uninstall)
 

@@ -1,6 +1,6 @@
 # Install
 
-**Using Codex and Claude Code together** · This development build supports [automatic visual handoff](#visual-handoff). Continuing a design in the same physical folder can send details and requested originals to the other model provider. This can affect confidentiality and model usage.
+**Using Codex with Antigravity App or Claude Code** · This development build supports [automatic visual handoff](#visual-handoff). Continuing a design in the same physical folder can send details and requested originals to the other model provider. This can affect confidentiality and model usage.
 
 The easy way: paste this to your agent (Codex, Claude Desktop's Code tab, WorkBuddy, OpenCode, Gemini CLI, pi, DeepSeek Harness, Hermes Agent, Qwen Code, Cline, Kilo Code or goose; for Cherry Studio, see [Other agents](#other-agents)) and let it do the steps below for you.
 
@@ -132,7 +132,7 @@ Each `cam connect --apply` records the settings it changed and what they held be
 CAM supports automatic image selection and on-demand MP4 and MP3 reads in **Google Antigravity App** on Windows, macOS and Linux. Sign in with your existing Google account. No API key is required. These steps are for the desktop agent. Antigravity IDE has a different setup.
 
 1. Install [Node.js 24 or later](https://nodejs.org/). Download the [latest CAM release](https://github.com/chipfighter/context-attachment-manager/releases/latest) using **Source code (zip)**. Extract it to a folder you can keep. If you already have a checkout of the current release, use that folder.
-2. Open PowerShell on Windows or a terminal on macOS or Linux in the extracted folder, where you can see `plugin` and `INSTALL.md`. Run the command below. If you already run CAM for another agent, use the separate-engine commands further down.
+2. Open PowerShell on Windows or a terminal on macOS or Linux in the extracted folder, where you can see `plugin` and `INSTALL.md`. Run the command below. For [visual handoff with Codex](#visual-handoff) use the same development checkout, CAM data directory and engine port for both. To keep the App separate, use the separate-engine commands further down.
 
 ```sh
 node ./plugin/src/cam.ts connect antigravity --apply
@@ -146,7 +146,7 @@ Opening the original Antigravity app directly continues to use its usual Google 
 
 **Running CAM alongside another installation**
 
-In step 2, use the commands for your operating system below. They keep the engines separate. Choose another port if either 59546 or 59547 is in use.
+In step 2, use the commands for your operating system below to keep the engines separate. Visual handoff stays off between separate engines. Choose another port if either 59546 or 59547 is in use.
 
 Windows PowerShell
 
@@ -273,11 +273,16 @@ Remove the plugin only after this: an agent still pointed at the engine cannot c
 
 With this build installed in both clients, discuss a set of PNG mockups, choose a version, then open the same working directory in the other client. Ask “Which version did we approve for the review page?” to recall the decision. Ask “Check the four-digit code on the approved version” to let the agent fetch the original. The first client can be closed. No import, pairing or marking images is needed.
 
-This feature is automatic for eligible new uploads. It requires Auto-select in both main conversations, compatible signed-in clients, file-backed local profiles and the official ChatGPT and Anthropic services. CAM checks the project directory, both profiles and the current task. It skips ambiguous matches, third-party gateways, API keys, other working directories, forks, side chats and unsupported or compacted histories. A login refresh or profile change may invalidate an earlier match. The first implementation recognizes a limited set of English and Chinese requests. It has been tested on Windows with a live Codex model and a local model simulator for Claude Code.
+Use the same CAM engine, signed-in main conversations and Auto-select. CAM checks the physical working directory, local profiles and the current request. It skips ambiguous matches, gateways, API keys, forks, side chats and unsupported or compacted histories. A login refresh or profile change may invalidate an earlier match. Only a limited set of English and Chinese design requests is recognized.
+
+- **Codex ↔ Gemini in Antigravity App** uses ChatGPT and a personal, unmanaged Google sign-in. Launch the App through CAM with a single project folder and use Gemini. After an engine restart, fully quit and reopen the App through CAM so the engine can verify the Google session. When starting in the App, name the page and list its project PNGs in order, one per line. CAM can follow the files the App actually reads. Incidental tool screenshots are excluded. [Windows tests with two live models](eval/handoff/antigravity.md) used the App's built-in conversation API. Drag-and-drop in the desktop chat has not been verified.
+- **Codex ↔ Claude Code** uses ChatGPT and Anthropic's official service. [Windows tests](eval/handoff/integration.md) used a live Codex model and a local model simulator for Claude Code. Claude and Gemini have separate indexes and cannot look up one another's work.
+
+If the App already runs separately, quit it and run the previously printed `disconnect antigravity` command using that installation's data directory. Keep the old folder. From the same development checkout as Codex, run `node ./plugin/src/cam.ts connect antigravity --apply` using Codex's CAM environment. Follow the printed launch instructions. Previous image indexes are not imported.
 
 **What crosses providers** · The receiving agent can get short descriptions, relevant words from your feedback and the originals it requests. These can include sensitive information. The receiving client may retain the conversation, tool references and the model’s answer. CAM adds the retrieved pixels to outgoing tool results without editing the receiving transcript. A retry may resend them within that turn. Disabling the feature cannot recall data already sent.
 
-**How to stop it** · Turn off Auto-select in either conversation, or use the CLI to disable handoff independently. From the CAM checkout, run `./cam handoff off` on macOS or Linux, or `.\cam.cmd handoff off` on Windows. To disable it for just one project, run the launcher by its full path **from the project directory** and add `--project`. Use `status` to check the setting and `on` to allow future handoffs. The global switch takes precedence. Existing local image selection continues to work.
+**How to stop it** · Turn off Auto-select in Codex or Claude Code, or use the CLI to disable both pairs. From the CAM checkout, run `./cam handoff off` on macOS or Linux, or `.\cam.cmd handoff off` on Windows. To disable it for just one project, run the launcher by its full path **from the project directory** and add `--project`. Use `status` to check the setting and `on` to allow future handoffs. The global switch takes precedence. Existing local image selection continues to work.
 
 ### Your data
 

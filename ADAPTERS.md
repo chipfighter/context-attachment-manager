@@ -10,7 +10,7 @@ The panel (pick images, pin, search) is only in Codex and Claude Desktop. Every 
 
 ## Agents you can connect now
 
-- **[Google Antigravity App](INSTALL.md#google-antigravity-app)** supports automatic image selection with Google sign-in on Windows, macOS and Linux. The integration test covered the desktop app, local engine and MCP tool with real Google account discovery and simulated model replies.
+- **[Google Antigravity App](INSTALL.md#google-antigravity-app)** supports automatic image selection with Google sign-in on Windows, macOS and Linux. On Windows this development build also passed [two-way visual handoff with live Gemini and Codex](eval/handoff/antigravity.md) through the App's built-in conversation API. Desktop drag-and-drop remains unverified.
 - **Tested live:** WorkBuddy, Gemini CLI (API-key auth; Google Code Assist wrapping is covered by unit tests), DeepSeek Harness, Hermes Agent.
 - **Written from code and docs (not tested live yet):** OpenCode, pi, Qwen Code, Cline, Kilo Code, goose, Cherry Studio.
 

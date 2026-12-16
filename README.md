@@ -27,7 +27,7 @@
 
 **Before you install** · CAM’s local proxy can read request bodies and authentication headers. Requests still go to your usual provider or gateway. Model charges apply. Codex and Claude Code plugins installed from GitHub [update automatically by default](https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md#update).
 
-**Using both Codex and Claude Code?** In this development build, continuing a design in the same folder can automatically send relevant descriptions, decisions and requested originals to the other provider. [How handoff works and how to turn it off](INSTALL.md#visual-handoff)
+**Switching between Codex and Gemini in Antigravity App, or Codex and Claude Code?** In this development build, continuing a design in the same folder can automatically send descriptions, decisions and requested originals to the other provider. [Setup, limits and opt-out](INSTALL.md#visual-handoff)
 
 [Security](https://github.com/chipfighter/context-attachment-manager/blob/main/SECURITY.md) · [Local data](https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md#your-data) · [Uninstall](https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md#uninstall)
 
