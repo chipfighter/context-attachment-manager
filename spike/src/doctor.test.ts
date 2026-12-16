@@ -14,11 +14,12 @@ import { registerRoute, routeBaseUrl } from "../../plugin/src/core/routes.ts";
 import { doctor } from "../../plugin/src/doctor.ts";
 import { dataDirId, ENGINE_SERVICE, versionOf } from "../../plugin/src/engine.ts";
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, mode: "direct" | "cli" = "direct") {
   const root = mkdtempSync(join(tmpdir(), "cam-doctor-private-"));
   const before = process.env;
-  process.env = { ...before, CODEX_HOME: root, CAM_DATA_DIR: join(root, "data"), CAM_LANG: "en" };
-  const health = { ok: true, service: ENGINE_SERVICE, pid: 1234, port: 0, dataDirId: dataDirId(), version: versionOf(), via: "private-proxy" };
+  const fixtureEnv = { ...before, CODEX_HOME: root, CAM_DATA_DIR: join(root, "data"), CAM_LANG: "en" };
+  if (mode === "direct") process.env = fixtureEnv;
+  const health = { ok: true, service: ENGINE_SERVICE, pid: 1234, port: 0, dataDirId: dataDirId(fixtureEnv.CAM_DATA_DIR), version: versionOf(), via: "private-proxy" };
   const reply = { status: 200 };
   const server = createServer((req, res) => {
     assert.equal(req.method, "GET");
@@ -31,7 +32,7 @@ async function fixture(t: TestContext) {
   });
   t.after(() => {
     server.close();
-    process.env = before;
+    if (mode === "direct") process.env = before;
     rmSync(root, { recursive: true, force: true });
   });
   server.listen(0, "127.0.0.1");
@@ -42,7 +43,7 @@ async function fixture(t: TestContext) {
   health.port = port;
   const config = join(root, "config.toml");
   const endpoint = `http://localhost:${port}/backend-api/codex`;
-  return { root, config, port, endpoint, health, reply };
+  return { root, config, port, endpoint, health, reply, fixtureEnv };
 }
 
 test("doctor detects a routing listener instead of the engine's primary port", async (t) => {
@@ -54,14 +55,14 @@ test("doctor detects a routing listener instead of the engine's primary port", a
 });
 
 test("doctor CLI reports a disabled plugin with a remaining proxy without exposing values or changing files", async (t) => {
-  const { root, config, port, endpoint, health } = await fixture(t);
+  const { root, config, port, endpoint, health, fixtureEnv } = await fixture(t, "cli");
   health.version = "private-untrusted-version";
   const text = enableProxy(`[plugins."${PLUGIN_ID}"]\nenabled = false # private-note\n`, endpoint).text;
   const env = enableNoProxy("TOKEN=private-key\n", "private-name").text;
   writeFileSync(config, text);
   writeFileSync(join(root, ".env"), env);
   const cli = join(import.meta.dirname, "../../plugin/src/cam.ts");
-  const { stdout, stderr } = await promisify(execFile)(process.execPath, [cli, "doctor", "--port", String(port)]);
+  const { stdout, stderr } = await promisify(execFile)(process.execPath, [cli, "doctor", "--port", String(port)], { env: fixtureEnv });
   assert.equal(stderr, "");
   assert.match(stdout, /unknown version/);
   assert.match(stdout, /disables the CAM plugin/);
