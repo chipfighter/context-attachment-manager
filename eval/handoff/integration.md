@@ -4,6 +4,8 @@
 
 Development build, December 16, 2026. Windows, Node 24.14.0, Codex 0.178.0-alpha.5, Claude Code 2.1.331. All images and conversations were created for these tests.
 
+The Codex build uses `0.17.2+handoff.1` so the Windows installer can keep the running 0.17.2 folder intact. The Claude marketplace remains on the published release. The client probe loads the plugin from this branch.
+
 ## What we verified
 
 We used three designs of a review page. Each PNG had a randomly generated four-digit code. The descriptions and the user’s question omitted the codes. We checked the order and SHA-256 digests of images in outgoing requests and compared the model’s answer against the hidden digits.
