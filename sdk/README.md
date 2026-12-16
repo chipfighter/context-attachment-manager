@@ -4,7 +4,7 @@ Give a Node.js agent a way to reopen an original screenshot after earlier turns 
 
 ## Install the preview
 
-With Node.js 24+ and ESM, [download the SDK archive](https://github.com/chipfighter/context-attachment-manager/releases/download/v0.18.0/context-attachment-manager-sdk-0.1.0.tgz) into your agent project and run the following command.
+With Node.js 24+ and ESM, [download the SDK archive](https://github.com/chipfighter/context-attachment-manager/releases/download/v0.18.1/context-attachment-manager-sdk-0.1.0.tgz) into your agent project and run the following command.
 
 ```sh
 npm install ./context-attachment-manager-sdk-0.1.0.tgz

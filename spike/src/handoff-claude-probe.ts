@@ -134,13 +134,66 @@ function replay(requests: Json[], key: Buffer, session: string, id: string, ids:
   assert(!JSON.stringify(requests).includes('"type":"image"'), "replay mutated the host request");
 }
 
+// Shared with the local image-fetch probe. Both clients use disposable homes and loopback only.
+export const fixture = { tool, key, text, blocks, sendMessage, transcript };
+
+export async function startFixture(home: string, mock: ReturnType<typeof createServer>, lang: "zh" | "en") {
+  const cwd = join(home, "project");
+  mock.on("connect", (_req, socket) => socket.destroy());
+  const bound = async (server: typeof mock) => {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    return address.port;
+  };
+  let engine;
+  try {
+    const env = environment(home, "http://127.0.0.1:" + await bound(mock));
+    env.CAM_LANG = lang;
+    mkdirSync(cwd);
+    mkdirSync(env.CLAUDE_CONFIG_DIR!);
+    let port = 0;
+    for (let attempt = 0; !port && attempt < 20; attempt++) {
+      const choice = randomInt(20000, 40000);
+      const servers = [createServer(), createServer()];
+      try {
+        for (const [index, server] of servers.entries()) {
+          server.listen(choice + index, "127.0.0.1");
+          await once(server, "listening");
+        }
+        port = choice;
+      } catch (err) { if (!["EADDRINUSE", "EACCES"].includes((err as NodeJS.ErrnoException).code ?? "")) throw err; }
+      finally { for (const server of servers) server.close(); }
+    }
+    assert(port, "no free loopback ports");
+    const plugin = prepare(home, port, env);
+    const observer = new URL("./handoff-claude-observer.ts", import.meta.url).href;
+    const lifecycle = join(home, "hooks.jsonl");
+    engine = spawn(process.execPath, ["--import", observer, join(repo, "plugin/src/proxy.ts"), "--port", String(port), "--stay"],
+      { cwd, env: { ...env, CAM_HANDOFF_PROBE_LOG: lifecycle }, windowsHide: true, stdio: ["ignore", "ignore", "inherit"] });
+    for (let i = 0; ; i++) {
+      assert(engine.exitCode === null && i < 100, "isolated engine failed to start");
+      const health = await fetch("http://127.0.0.1:" + port + "/__cam/health", { signal: AbortSignal.timeout(500) }).catch(() => null);
+      if (health?.ok) {
+        assert.equal((await health.json()).pid, engine.pid);
+        break;
+      }
+      await sleep(100);
+    }
+    return { env, plugin, cwd, lifecycle, engine };
+  } catch (err) {
+    if (engine && engine.exitCode === null) engine.kill();
+    throw err;
+  }
+}
+
 type Options = { source?: boolean; clear?: boolean; keep?: boolean; lang?: "en" | "zh" };
 export async function probe({ source = false, clear = false, keep = false, lang = "zh" }: Options = {}) {
   assert(!(source && clear), "use --clear with the receiving session");
   const base = keep ? join(repo, "local") : tmpdir();
   mkdirSync(base, { recursive: true });
   const home = realpathSync(mkdtempSync(join(base, "cam-cc-")));
-  const cwd = join(home, "project");
   const id = "toolu_" + randomUUID(), ids = [newRef(), newRef()];
   const copy = sample[lang];
   const prompts = source ? [copy.choose] : copy.next;
@@ -178,48 +231,11 @@ export async function probe({ source = false, clear = false, keep = false, lang 
       res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "Local fixture mismatch" } }));
     }
   });
-  mock.on("connect", (_req, socket) => socket.destroy());
-  const bound = async (server: typeof mock) => {
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const address = server.address();
-    assert(address && typeof address !== "string");
-    return address.port;
-  };
   let engine, cli;
   try {
-    const env = environment(home, "http://127.0.0.1:" + await bound(mock));
-    env.CAM_LANG = lang;
-    mkdirSync(cwd);
-    mkdirSync(env.CLAUDE_CONFIG_DIR!);
-    let port = 0;
-    for (let attempt = 0; !port && attempt < 20; attempt++) {
-      const choice = randomInt(20000, 40000);
-      const servers = [createServer(), createServer()];
-      try {
-        for (const [index, server] of servers.entries()) {
-          server.listen(choice + index, "127.0.0.1");
-          await once(server, "listening");
-        }
-        port = choice;
-      } catch (err) { if (!["EADDRINUSE", "EACCES"].includes((err as NodeJS.ErrnoException).code ?? "")) throw err; }
-      finally { for (const server of servers) server.close(); }
-    }
-    assert(port, "no free loopback ports");
-    const plugin = prepare(home, port, env);
-    const observer = new URL("./handoff-claude-observer.ts", import.meta.url).href;
-    const lifecycle = join(home, "hooks.jsonl");
-    engine = spawn(process.execPath, ["--import", observer, join(repo, "plugin/src/proxy.ts"), "--port", String(port), "--stay"],
-      { cwd, env: { ...env, CAM_HANDOFF_PROBE_LOG: lifecycle }, windowsHide: true, stdio: ["ignore", "ignore", "inherit"] });
-    for (let i = 0; ; i++) {
-      assert(engine.exitCode === null && i < 100, "isolated engine failed to start");
-      const health = await fetch("http://127.0.0.1:" + port + "/__cam/health", { signal: AbortSignal.timeout(500) }).catch(() => null);
-      if (health?.ok) {
-        assert.equal((await health.json()).pid, engine.pid);
-        break;
-      }
-      await sleep(100);
-    }
+    const started = await startFixture(home, mock, lang);
+    engine = started.engine;
+    const { env, plugin, lifecycle, cwd } = started;
     const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
       "--model", "sonnet", "--effort", "low", "--tools", "", ...(clear ? [] : ["--disable-slash-commands"]), "--no-chrome",
       "--permission-mode", "dontAsk", "--permission-prompts", "none", "--system-prompt", "Local fixture.", "--plugin-dir", plugin];

@@ -118,8 +118,10 @@ test("cam_view_image works only with automatic selection on, and returns the ori
   assert.match(on.content[0].text, /^\[图片 IMG-003 取回的原图｜c\.png｜工具查看的图片｜第 2 轮｜16×8\]$/);
   assert.deepEqual(on.content[1], { type: "image", data: pngC, mimeType: "image/png" });
   assert.match(on.content[2].text, /没有 IMG-099/);
-  // Without a session in the call, the one Claude Code started the service for.
-  assert.equal(callClaudeTool("cam_view_image", { ids: ["IMG-003"] }, options, { CLAUDE_CODE_SESSION_ID: session }).isError, false);
+  // The startup session alone cannot identify a request after /clear or /resume.
+  const unresolved = callClaudeTool("cam_view_image", { ids: ["IMG-003"] }, options, { CLAUDE_CODE_SESSION_ID: session });
+  assert.equal(unresolved.isError, true);
+  assert.ok(unresolved.content.every((block: any) => block.type === "text"));
 });
 
 // v0.6 (user 2026-10-13): automatic selection is on by default in a session started after this version first ran here.

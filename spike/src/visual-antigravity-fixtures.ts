@@ -2,7 +2,7 @@
 // starting it, reading any account files or connecting to a model.
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { CORE_FETCH_REF_MARKER } from "../../plugin/src/core/request-index.ts";
@@ -53,6 +53,11 @@ export function agFixture(w: ReturnType<typeof workspace>, project = w.project) 
     row({type:"USER_INPUT",source:"USER_EXPLICIT",content,...(uploads.length?{media:uploads.map((d,i)=>media(i,d))}:{})});
     contents.push({role:"user",parts:[{text:content},...uploads.map(data=>({inlineData:{mimeType:"image/png",data}}))]});
   }
+  function askFiles(text:string, files:readonly string[] = paths) {
+    // Keep machine-specific words like macOS's /private out of the user's sharing instructions.
+    // The read_file tool still reports the absolute paths, which must match the requested files.
+    ask([text, ...files.map(file => relative(project,file))].join("\n"));
+  }
   function call(name:string,args:Json,text:string,data?:string) {
     const id=randomUUID();
     row({type:"PLANNER_RESPONSE",tool_calls:[{name,args}]});
@@ -62,7 +67,7 @@ export function agFixture(w: ReturnType<typeof workspace>, project = w.project) 
     return id;
   }
   return {
-    home,session,file,logs,contents,project,paths,ask,call,
+    home,session,file,logs,contents,project,paths,ask,askFiles,call,
     open:(i:number)=>call("read_file",{Path:paths[i]},"Showing binary file of type image/png",images[i]),
     finish(content="READY"){row({type:"PLANNER_RESPONSE",content});contents.push({role:"model",parts:[{text:content}]});},
     get json():Json {return structuredClone({project:cloud,userAgent:"antigravity",requestType:"agent",model:"gemini-4-flash",

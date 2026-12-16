@@ -2,37 +2,45 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
-## [0.18.0] - 2026-12-16
+## [0.18.1] - 2026-12-16
 
-Pick a design in Codex and review the same original in Gemini or Claude Code without uploading it again. If you build your own agents, you can now add image retrieval with the CAM SDK.
+Pick a design in Codex and review the same original in Gemini or Claude Code without uploading it again. This release also addresses the black console window on Windows and blocked image requests in Claude Code Auto Mode.
 
 ### New
 
 - **Automatic visual handoff (preview).** Codex and Gemini in Antigravity App can pick up each other’s design choices. Codex and Claude Code can do the same. Open the same project folder and ask which version you chose. The receiving agent can answer from the selection record and fetch the original when you ask about a visual detail.
 - **Similar screenshots.** When several screenshots show the same order, Codex can ask which batch you mean before fetching the matching original. It can also retrieve several screenshots in one call to compare them.
-- **Node.js SDK (preview).** Give agents working on the same authorized task access to earlier images. [Download the SDK package](https://github.com/chipfighter/context-attachment-manager/releases/download/v0.18.0/context-attachment-manager-sdk-0.1.0.tgz) or [build it from source](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.0/sdk/README.md).
+- **Node.js SDK (preview).** Give agents working on the same authorized task access to earlier images. [Download the SDK package](https://github.com/chipfighter/context-attachment-manager/releases/download/v0.18.1/context-attachment-manager-sdk-0.1.0.tgz) or [build it from source](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.1/sdk/README.md).
 
 ### Fixes
 
+- **Windows startup ([#24](https://github.com/chipfighter/context-attachment-manager/issues/24)).** CAM now handles long environment variables without losing the settings that keep the engine running in the background. This addresses a black `node.exe` window that could appear at startup.
+- **Claude Code Auto Mode ([#35](https://github.com/chipfighter/context-attachment-manager/issues/35)).** CAM leaves reviewed tool input unchanged. After a clear, resume or fork, CAM checks which session requested the image. If it cannot verify the session, it declines the request.
 - Long screenshot sessions in Codex can reuse earlier input more consistently when the active batch changes. The image index after compaction also contains less repeated text.
 - If a new set of designs in Antigravity App exceeds the handoff limit, CAM can block an outdated selection for the same design.
 
 ### After updating
 
-Use the same CAM release and local engine in both clients. Restart Codex and reopen Antigravity App through CAM if you use it.
+[Update CAM](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.1/INSTALL.md#update) in each client you use. Fully quit and reopen Codex and Claude Desktop, restart any Claude Code CLI sessions, and launch Antigravity App through CAM. For handoff, use the same CAM release and local engine in both clients.
 
-**Privacy.** With Auto-select on, handoff is automatic for eligible new PNG uploads. Descriptions, choices and requested originals can go to the other agent’s model provider. [Review the scope or turn off handoff](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.0/INSTALL.md#visual-handoff) before working on confidential material.
+**Privacy.** With Auto-select on, handoff is automatic for eligible new PNG uploads. Descriptions, choices and requested originals can go to the other agent’s model provider. [Review the scope or turn off handoff](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.1/INSTALL.md#visual-handoff) before working on confidential material.
 
 ### How we tested
 
-On Windows, live Codex and Gemini models completed handoffs in both directions. We tested the Claude Code client with simulated model responses. In a separate test after compaction, Codex asked which version we meant and retrieved only the requested screenshot. [See the evaluations](https://github.com/chipfighter/context-attachment-manager/tree/v0.18.0/eval).
+On Windows 11, we verified that the engine started without a console and remained available for reuse. We tested Claude Code CLI in Auto Mode with simulated model responses and checked that the same image number returned the right original before and after clearing a session. The original Windows 10 setup and Claude Desktop’s cloud review still need confirmation.
+
+Live Codex and Gemini models completed handoffs in both directions. In a separate test after compaction, Codex asked which version we meant and retrieved only the requested screenshot. [See the evaluations](https://github.com/chipfighter/context-attachment-manager/tree/v0.18.1/eval).
 
 <details>
 <summary>Technical details</summary>
 
-The two desktop pairs keep separate histories. Each handoff supports up to 20 PNGs. The local index expires seven days after the upload or a linked change of decision. [Claude Code integration](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.0/eval/handoff/integration.md) · [Antigravity App integration](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.0/eval/handoff/antigravity.md)
+This is the first published release in the 0.18 series. The earlier v0.18.0 tag remains available for reference.
 
-In three paired runs with 50 screenshots each, total input tokens fell by 40.4–42.0% versus stock Codex, including cached tokens. Uncached input increased across those runs. These results do not establish a cost reduction. [Measurements and limitations](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.0/eval/production/cache.md#live-measurements)
+Windows PowerShell now reads the launch data as a UTF-8 JSON document. The fixed command verifies the detached startup flags before process creation. Claude Code binds each fetch to the host tool call ID and current session through a one-time local record.
+
+The two desktop pairs keep separate histories. Each handoff supports up to 20 PNGs. The local index expires seven days after the upload or a linked change of decision. [Claude Code integration](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.1/eval/handoff/integration.md) · [Antigravity App integration](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.1/eval/handoff/antigravity.md)
+
+In three paired runs with 50 screenshots each, total input tokens fell by 40.4–42.0% versus stock Codex, including cached tokens. Uncached input increased across those runs. These results do not establish a cost reduction. [Measurements and limitations](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.1/eval/production/cache.md#live-measurements)
 
 The SDK preview is version 0.1.0. It requires Node.js 24+ and ESM. The host authorizes access, retains history and coordinates handoffs.
 

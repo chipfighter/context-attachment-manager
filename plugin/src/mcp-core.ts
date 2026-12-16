@@ -16,12 +16,12 @@ import { versionOf } from "./engine.ts";
 
 export type Json = Record<string, any>;
 
-export type McpHost = {
+export type McpHost<Result extends Json | Promise<Json> = Json> = {
   lang: () => Lang;
   tools: () => Json[];
   resources: () => Json[];
   readResource?: (uri: string) => Json;
-  callTool: (name: string, args: Json, meta: Json | undefined) => Json;
+  callTool: (name: string, args: Json, meta: Json | undefined) => Result;
   shouldLogCall?: (name: string, meta: Json | undefined) => boolean;
   fromModel?: (meta: Json | undefined) => boolean;
 };

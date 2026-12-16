@@ -1,6 +1,6 @@
 // Only synthetic local profiles. The login files are inert placeholders, never usable credentials.
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempDisposableSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureAutoDefault } from "../../plugin/src/core/selection.ts";
@@ -17,7 +17,8 @@ export const notes = ["红色", "蓝色", "白色"].map((c,i) =>
   "[//]: # (cam IMG-00"+(i+1)+" 界面:极光工作台·审核页｜"+c+"按钮)").join("\n");
 
 export function workspace(t: { after: (cleanup: () => void) => void }) {
-  const temp = mkdtempDisposableSync(join(tmpdir(), "cam-visual-run-"));
+  // Profile and media readers reject aliased paths. The runner's temp directory can itself be an alias.
+  const temp = mkdtempDisposableSync(join(realpathSync.native(tmpdir()), "cam-visual-run-"));
   t.after(() => temp.remove());
   const root = join(temp.path, "data"), project = join(temp.path, "project");
   const homes = { codex: join(temp.path, "codex"), claude: join(temp.path, "claude") };

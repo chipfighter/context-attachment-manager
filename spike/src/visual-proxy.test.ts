@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { engineHealth } from "../../plugin/src/engine.ts";
-import { callClaudeTool } from "../../plugin/src/mcp-claude.ts";
+import { callReviewedClaudeTool } from "../../plugin/src/mcp-claude.ts";
 import { setHandoff } from "../../plugin/src/core/handoff/store.ts";
 import { engineTestPort } from "./proxy-test-ports.ts";
 import { workspace, choose, images, notes, inspect, question, tool, type Client } from "./visual-fixtures.ts";
@@ -88,9 +88,20 @@ test("proxy restart, Codex → Claude → Codex, scoped controls and revocation 
     a.ask(choose,images);
     await send(a);
     a.finish(notes);
+    const endpoint = base + "/__cam/claude/fetch";
+    const bind = {op:"bind", owner:b.session, session:b.session, call:"toolu_before_restart", ids:["IMG-001"]};
+    const fetchAsClaude = (call:string, ids:string[]) => callReviewedClaudeTool("cam_view_image",{ids},
+      {dataRoot:w.root,home:w.homes.claude},{CLAUDE_CODE_SESSION_ID:b.session},{"claudecode/toolUseId":call},port);
+    for (const headers of [{"content-type":"application/json"}, {...panel,"content-type":"application/json",origin:base}]) {
+      const blocked = await fetch(endpoint,{method:"POST",headers,body:JSON.stringify(bind)});
+      assert.equal(blocked.status,403);
+      await blocked.text();
+    }
+    await post(endpoint,bind,panel);
     await close();
     engine=createEngine();
     await ready();
+    assert.equal((await fetchAsClaude(bind.call,bind.ids)).isError,true);
     b.ask(inspect);
     await event("prompt");
     const first=await send(b);
@@ -100,8 +111,10 @@ test("proxy restart, Codex → Claude → Codex, scoped controls and revocation 
     assert.equal(ids.length,3);
     const id="toolu_synthetic";
     const args={ids:[ids[1]]};
-    const result=callClaudeTool("cam_view_image",{...args,sessionId:b.session},{dataRoot:w.root,home:w.homes.claude},
-      {CLAUDE_CODE_SESSION_ID:b.session},{"claudecode/toolUseId":id});
+    await post(endpoint,{...bind,call:id,ids:args.ids},panel);
+    const attempts = await Promise.all([fetchAsClaude(id,args.ids),fetchAsClaude(id,args.ids)]);
+    assert.equal(attempts.filter(r=>!r.isError).length,1);
+    const result = attempts.find(r=>!r.isError)!;
     b.add({role:"assistant",content:[{type:"tool_use",id,name:tool,input:args}],stop_reason:"tool_use"});
     b.add({role:"user",content:[{type:"tool_result",tool_use_id:id,content:result.content}]});
     const viewed=await send(b);

@@ -29,6 +29,7 @@ import type { Duplex } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { childOf, recordChild } from "./adapters/codex/children.ts";
 import { claudeHome, loadClaudeIndex } from "./adapters/claude/claude-index.ts";
+import { ClaudeFetchBindings } from "./adapters/claude/fetch-binding.ts";
 import { CLAUDE_HOST, claudeConversationRequest, claudeIdentity, prepareClaudeImageSizes, claudeNeedsRewrite, LATE_STEP_MS, LATE_WAIT_MS, rewriteClaudeBody, thinkingRejected, type ClaudeAttempt } from "./adapters/claude/engine.ts";
 import { claudePanelApi, claudePanelPage, PANEL_PAGE_CSP } from "./adapters/claude/panel-web.ts";
 import { codexHome } from "./adapters/codex/codexconfig.ts";
@@ -202,6 +203,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
   const wsRecovery = new WsRecovery();
   const dumpDir = process.argv.includes("--dump-requests") ? join(dataDir(), "p2", "requests") : null;
   const sessionsDir = join(codexHome(), "sessions");
+  const claudeFetches = new ClaudeFetchBindings();
   const handoff = new Handoff(root, { codex: codexHome(), claude: claudeHome(),
     antigravity: resolve(process.env.GEMINI_HOME?.trim() || join(homedir(),".gemini")) });
   setPixelCache(pixelCacheDirOf());
@@ -443,11 +445,24 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       return;
     }
     if ((req.url ?? "").startsWith("/__cam/claude/")) {
+      const fetchCall = req.url === "/__cam/claude/fetch";
+      if (fetchCall && (req.method !== "POST" || !ownRequest(req.headers) || req.headers.origin !== undefined ||
+          req.headers["x-cam-panel"] !== "1" || req.headers["content-type"] !== "application/json")) {
+        req.resume(); res.writeHead(403).end(); return;
+      }
       const chunks: Buffer[] = [];
       let size = 0;
       req.on("data", (chunk: Buffer) => { size += chunk.length; if (size <= 64 * 1024) chunks.push(chunk); });
       req.on("end", () => {
-        const answer = claudePanelApi(req.method ?? "GET", req.url ?? "/", req.headers, size <= 64 * 1024 ? Buffer.concat(chunks).toString("utf8") : null, { version });
+        const body = size <= 64 * 1024 ? Buffer.concat(chunks).toString("utf8") : null;
+        let answer;
+        if (fetchCall) {
+          if (!body || retiredAt !== null) { res.writeHead(400).end(); return; }
+          try { answer = claudeFetches.handle(JSON.parse(body)); }
+          catch { res.writeHead(400).end(); return; }
+        } else {
+          answer = claudePanelApi(req.method ?? "GET", req.url ?? "/", req.headers, body, { version });
+        }
         res.writeHead(answer.status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
         res.end(JSON.stringify(answer.body));
       });

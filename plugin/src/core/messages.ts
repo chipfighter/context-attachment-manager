@@ -27,6 +27,7 @@ const zh = {
   "resource.name": "上下文素材面板",
   // Results and refusals of calls (a refusal of the model's call is read by the model).
   "call.noThread": "不知道是哪个任务：缺少 threadId",
+  "call.claudeSession": "无法确认这次取图属于哪个 Claude Code 会话。请在当前会话重新请求素材。",
   "call.summary": "共 {images} 张图，取消了 {unchecked} 张。",
   "call.modelSelect": "只有用户能勾选或取消图片；需要某张图时，请回复“需要 IMG-xxx”。",
   "call.modelSetup": "只有用户能启用或停用。",
@@ -136,6 +137,7 @@ const en: Record<keyof typeof zh, string> = {
   "server.title": "Context Attachment Manager",
   "resource.name": "Context Assets panel",
   "call.noThread": "Which task? The threadId is missing.",
+  "call.claudeSession": "CAM could not verify the Claude Code session for this request. Request the attachment again in the current session.",
   "call.summary": "Images: {images}, unchecked: {unchecked}.",
   "call.modelSelect": "Only the user can check or uncheck images; if you need an image, reply \"need IMG-xxx\".",
   "call.modelSetup": "Only the user can enable or disable the plugin.",
