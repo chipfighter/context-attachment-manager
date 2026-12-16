@@ -1,8 +1,16 @@
-# 评测：Codex 里一段关键帧对话，装插件和不装插件
+# Context Attachment Manager（CAM）评测
 
 [English](README.md) · **简体中文**
 
+## 截图找回与跨 Agent 交接
+
+- **24 张相似截图**　上下文压缩后，启用 CAM 的 Codex 先确认批次。我们指定第二批，它只取回第 11 张图。[同一订单的三个版本](production/cache_CN.md#同一订单的三个版本)
+- **每次 50 张截图**　三次配对测试中，启用 CAM 后，Codex 的总输入 token 数（含缓存命中）比原生 Codex 少 40.4%～42.0%。[用量明细与测试条件](production/cache_CN.md#真实模型复测) · [原始数据](production/cache.json)
+- **跨 Agent 交接**　[Codex 与 Antigravity App 里的 Gemini](handoff/antigravity_CN.md) 使用真实模型完成双向交接。[Claude Code 接入测试](handoff/integration_CN.md) 使用真实客户端和模拟的 Claude 回复。
+
 相关评测还有 [Codex 长任务原图增量传输](issue33/production_CN.md)（2026-12-14）、[Codex 音视频前缀缓存](media-cache/README_CN.md)（2026-12-12）和 [Claude Code 里一段长任务，压缩两次再分叉](long-task/README_CN.md)（2026-11-01）。
+
+## Codex 关键帧对话，安装 CAM 前后对比
 
 2026-10-24 测试。插件 0.9.0，另拿 0.7.1 作对照。Codex 用的是 Codex 桌面版自带的 app-server（`codex-cli 0.163.0-alpha.11`），模型 `gpt-6-sol`，推理强度 low，系统 Windows 11。这是一次小测试：只有一个场景，每组正式跑了一次，前面另有两次试跑，场景就是靠它们改出来的。
 

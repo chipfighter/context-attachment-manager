@@ -1,6 +1,6 @@
 # Install
 
-**Using Codex with Antigravity App or Claude Code** · This development build supports [automatic visual handoff](#visual-handoff). Continuing a design in the same physical folder can send details and requested originals to the other model provider. This can affect confidentiality and model usage.
+**Using Codex with Antigravity App or Claude Code** · CAM includes a preview of [automatic visual handoff](#visual-handoff). Continuing a design in the same physical folder can send details and requested originals to the other model provider. This can affect confidentiality and model usage.
 
 The easy way: paste this to your agent (Codex, Claude Desktop's Code tab, WorkBuddy, OpenCode, Gemini CLI, pi, DeepSeek Harness, Hermes Agent, Qwen Code, Cline, Kilo Code or goose; for Cherry Studio, see [Other agents](#other-agents)) and let it do the steps below for you.
 
@@ -132,7 +132,7 @@ Each `cam connect --apply` records the settings it changed and what they held be
 CAM supports automatic image selection and on-demand MP4 and MP3 reads in **Google Antigravity App** on Windows, macOS and Linux. Sign in with your existing Google account. No API key is required. These steps are for the desktop agent. Antigravity IDE has a different setup.
 
 1. Install [Node.js 24 or later](https://nodejs.org/). Download the [latest CAM release](https://github.com/chipfighter/context-attachment-manager/releases/latest) using **Source code (zip)**. Extract it to a folder you can keep. If you already have a checkout of the current release, use that folder.
-2. Open PowerShell on Windows or a terminal on macOS or Linux in the extracted folder, where you can see `plugin` and `INSTALL.md`. Run the command below. For [visual handoff with Codex](#visual-handoff) use the same development checkout, CAM data directory and engine port for both. To keep the App separate, use the separate-engine commands further down.
+2. Open PowerShell on Windows or a terminal on macOS or Linux in the extracted folder, where you can see `plugin` and `INSTALL.md`. Run the command below. For [visual handoff with Codex](#visual-handoff) use the same CAM release, CAM data directory and engine port for both. To keep the App separate, use the separate-engine commands further down.
 
 ```sh
 node ./plugin/src/cam.ts connect antigravity --apply
@@ -280,7 +280,7 @@ Each handoff covers up to **20 PNGs in one set**. A verified larger replacement 
 - **Codex ↔ Gemini in Antigravity App** uses ChatGPT and a personal, unmanaged Google sign-in. Launch the App through CAM with a single project folder and use Gemini. After an engine restart, fully quit and reopen the App through CAM so the engine can verify the Google session. When starting in the App, name the page and list its project PNGs in order, one per line. CAM can follow the files the App actually reads. Incidental tool screenshots are excluded. [Windows tests with two live models](eval/handoff/antigravity.md) used the App's built-in conversation API. Drag-and-drop in the desktop chat has not been verified.
 - **Codex ↔ Claude Code** uses ChatGPT and Anthropic's official service. [Windows tests](eval/handoff/integration.md) used a live Codex model and a local model simulator for Claude Code. Claude and Gemini have separate indexes and cannot look up one another's work.
 
-If the App already runs separately, quit it and run the previously printed `disconnect antigravity` command using that installation's data directory. Keep the old folder. From the same development checkout as Codex, run `node ./plugin/src/cam.ts connect antigravity --apply` using Codex's CAM environment. Follow the printed launch instructions. Previous image indexes are not imported.
+If the App already runs separately, quit it and run the previously printed `disconnect antigravity` command using that installation's data directory. Keep the old folder. From the same CAM release as Codex, run `node ./plugin/src/cam.ts connect antigravity --apply` using Codex's CAM environment. Follow the printed launch instructions. Previous image indexes are not imported.
 
 **What crosses providers** · The receiving agent can get short descriptions, relevant words from your feedback and the originals it requests. These can include sensitive information. The receiving client may retain the conversation, tool references and the model’s answer. CAM adds the retrieved pixels to outgoing tool results without editing the receiving transcript. A retry may resend them within that turn. Disabling the feature cannot recall data already sent.
 

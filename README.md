@@ -1,10 +1,10 @@
-<h1 align="center"><img src="plugin/assets/logo.png" width="36" height="36" align="absmiddle" alt=""> Context Attachment Manager</h1>
+<h1 align="center"><img src="plugin/assets/logo.png" width="36" height="36" align="absmiddle" alt=""> Context Attachment Manager (CAM)</h1>
 
-<p align="center"><b>Ask your agent about an earlier screenshot without uploading it again.</b></p>
+<p align="center"><b>Dozens of messages later, your agent can still find the right image.</b></p>
 
-**CAM** keeps track of screenshots and generated images for Codex, Claude Code and Google Antigravity App. On follow-ups it swaps earlier images for short IDs. Your agent can fetch just the originals it needs, even after compaction in Codex and Claude Code.
+**CAM** gives AI agents visual memory. Revisit screenshots, video keyframes and design drafts without uploading them again. Codex and Claude Code can fetch originals even after context compaction. [Switch agents](#handoff) and keep the draft you chose.
 
-<p align="center"><b><a href="#install">Install</a></b> · <a href="#platforms">Agents</a> · <a href="#examples">Examples</a> · <a href="#developers">How it works</a> · <a href="sdk/README.md">SDK preview</a></p>
+<p align="center"><b><a href="#install">Install</a></b> · <a href="#platforms">14 platforms</a> · <a href="#sdk">SDK</a> · <a href="#developers">Architecture</a> · <a href="#handoff">Handoff demo</a> · <a href="#use-cases">Use cases</a> · <a href="#results">Tests</a></p>
 
 <p align="center">
   <b>English</b> &nbsp; <a href="README_CN.md">简体中文</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_TW.md">繁體中文</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_JA.md">日本語</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_KO.md">한국어</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_VI.md">Tiếng&nbsp;Việt</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_ES.md">Español</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_PT_BR.md">Português&nbsp;(Brasil)</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_FR.md">Français</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_DE.md">Deutsch</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_IT.md">Italiano</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_PL.md">Polski</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_RU.md">Русский</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_TR.md">Türkçe</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_AR.md">العربية</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_HI.md">हिन्दी</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_ID.md">Bahasa&nbsp;Indonesia</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_TH.md">ไทย</a>
@@ -17,116 +17,167 @@
   </picture>
 </p>
 
-<p align="center"><sub>For the text edit, CAM skipped all six screenshots. To move the heart back, Codex fetched just the first mobile screenshot.</sub></p>
+<p align="center"><sub>“Keep the new layout. Put the heart back where it was in the first draft.” Codex fetched one of six screenshots.</sub></p>
+
+<a name="developers"></a>
+
+## How does CAM retrieve screenshots after context compaction?
+
+CAM indexes images locally and replaces older ones with short IDs. After compaction, Codex and Claude Code can use that index to fetch one or more originals from local chat history. Just describe the image you want.
+
+```mermaid
+flowchart TB
+    C["Codex"] --> P(["Client adapters"])
+    G["Gemini"] --> P
+    A["Claude Code"] --> P
+    Y["Your Agent"] --> S(["Node.js SDK"])
+    P --> M["CAM<br/>Multimodal context"]
+    S --> M
+    M --> I["Index assets"]
+    M --> O["Omit old images"]
+    M --> R["Fetch originals"]
+    M --> H["Share decisions"]
+    classDef core fill:#18558f,color:#fff,stroke:#144d83,stroke-width:2px
+    classDef entry fill:#eaf3ff,color:#164679,stroke:#8eb5e1
+    classDef task fill:#e4f6ef,color:#105540,stroke:#7dbba9
+    class M core
+    class P,S entry
+    class I,O,R,H task
+```
+
+<a name="handoff"></a>
+
+### Can Gemini open a draft I picked in Codex?
+
+Yes. Pick version 7 in Codex, then open the same project in Antigravity App. With CAM’s desktop handoff preview, Gemini can tell you which version you picked from the saved decision alone. Ask about the badge color and it fetches version 7 to check.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/handoff-en-dark.gif">
+    <img src="docs/images/handoff-en-light.gif" width="100%" alt="CAM SDK example. Codex selects version 7, Gemini switches to version 1, Claude Code checks the badge and Your Agent exports version 1.">
+  </picture>
+</p>
+
+<p align="center"><sub>SDK example · After you switch to version 1 in Gemini, Claude Code checks the updated style and your own agent exports the original.</sub></p>
+
+**Desktop handoff preview** · Codex ↔ Gemini in Antigravity App and Codex ↔ Claude Code keep separate histories. Use the same project folder and local CAM engine with Auto-select on. Each eligible set supports up to 20 PNGs. [Setup, limits and opt-out](INSTALL.md#visual-handoff)
+
+<details>
+<summary>How CAM keeps originals available and reduces repeat uploads</summary>
+
+A thumbnail can make small text unreadable. A summary can miss the field you ask about next. CAM leaves a stable ID where the image was and appends the original to the current turn when the agent requests it. Your local conversation and files stay intact.
+
+The chart compares four ways to send the conversation. Blue shows the prefix the provider can reuse.
+
+![Four ways to send an image-heavy conversation and how much of each request prefix can be reused.](docs/images/cache-compare.svg)
+
+The [platform adapter](https://github.com/chipfighter/context-attachment-manager/tree/main/plugin/src/adapters) identifies the session, the [protocol adapter](https://github.com/chipfighter/context-attachment-manager/tree/main/plugin/src/adapters/protocols) locates the images and the [shared core](https://github.com/chipfighter/context-attachment-manager/blob/main/plugin/src/core/session.ts) decides which originals to send. With Auto-select on, the model requests images by ID through `cam_view_image`. CAM omits the fetched copies on the next turn.
+
+![IMG-001 stays in place. The original returns at the end of the current turn and the next request omits the copy.](docs/images/cache-fetch.svg)
+
+</details>
 
 <a name="install"></a>
 
-## Get started
+## Install the plugin
 
-<a name="privacy"></a>
-
-**Before you install** · CAM’s local proxy can read request bodies and authentication headers. Requests still go to your usual provider or gateway. Model charges apply. Codex and Claude Code plugins installed from GitHub [update automatically by default](https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md#update).
-
-**Switching between Codex and Gemini in Antigravity App, or Codex and Claude Code?** In this development build, continuing a design in the same folder can automatically send descriptions, decisions and requested originals to the other provider. [Setup, limits and opt-out](INSTALL.md#visual-handoff)
-
-[Security](https://github.com/chipfighter/context-attachment-manager/blob/main/SECURITY.md) · [Local data](https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md#your-data) · [Uninstall](https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md#uninstall)
-
-**Codex or Claude Code** · [Install manually](https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md) or paste this into your chat.
+**Codex and Claude Code** · [Install manually](INSTALL.md) or paste this into your agent. [Panel and image controls](#controls)
 
 ```text
 Install Context Attachment Manager using this guide.
 https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
 ```
 
-**Google Antigravity App** · Follow the [setup guide](https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md#google-antigravity-app) and use the CAM launcher. The regular app icon connects directly to Google.
+**Google Antigravity App** · Follow the [setup guide](INSTALL.md#google-antigravity-app) and use the CAM launcher. The regular app icon still connects directly to Google.
 
-<a name="platforms"></a>
+**Other agents** · [See all 14 platforms](#platforms) · [Find setup instructions](INSTALL.md#other-agents)
+
+**Before installing** · CAM’s local proxy can read request bodies and authentication headers. Model charges apply. [Handoff](INSTALL.md#visual-handoff) can automatically send descriptions, decisions and requested originals to another provider. Codex and Claude Code plugins installed from GitHub update automatically by default. [Disable updates](INSTALL.md#update) · [Local data](INSTALL.md#your-data) · [Uninstall](INSTALL.md#uninstall)
+
+<a name="controls"></a>
 
 <details>
-<summary><b>Supported agents and configuration</b> · Codex, Claude Code, Antigravity App and more</summary>
+<summary>Panel, manual selection, audio and video</summary>
 
-CAM is free and open source. It runs on Windows, macOS and Linux. **Auto-select** is on by default in new chats. Agents can retrieve images by ID with `cam_view_image`.
-
-- [Codex](https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md#codex) · CAM backs up `~/.codex/config.toml` before adding a local proxy route. CAM may also update `NO_PROXY` in `~/.codex/.env`. If you installed from the Plugins page, [enable CAM](https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md#without-a-terminal) before restarting. Disable it before uninstalling.
-- [Claude Code](https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md#claude-desktop) uses a session-only proxy and can retrieve individual PDF pages. Restart the CLI or start a new Code session in Claude Desktop. CAM skips Bedrock, Vertex AI and Foundry.
-- [Google Antigravity App](https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md#google-antigravity-app) requires Node.js 24+. Setup registers an MCP tool. Launch through CAM to enable the proxy and on-demand access to eligible local media.
-- [Other agents and sign-in requirements](https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md#other-agents) · We tested WorkBuddy, Gemini CLI (API key), DeepSeek Harness and Hermes Agent with real clients and simulated model replies. OpenCode, pi, Qwen Code, Cline, Kilo Code, goose and Cherry Studio await live tests. These integrations have no panel.
+- Open **Context Assets** in Codex desktop or enter `/cam` in Claude Desktop’s Code tab. Pin a reference to send it on every turn.
+- In Antigravity App, Gemini can reread eligible local MP4 and MP3 files after reading them in full with `read_file`. Direct uploads are unchanged.
+- [Large requests and reconnects](INSTALL.md#long-screenshot-sessions)
 
 </details>
 
-<a name="examples"></a>
+<a name="sdk"></a>
 
-## Three ways to use CAM
+## Add image retrieval to your agent with the Node.js SDK
 
-**Compare look-alike pages.** “Compare orders FL-47247 and FL-47248. Which one is ready to ship?” Ask by order number. Your agent can request both screenshots in one call.
+**CAM SDK · Preview** · Have a storyboard agent record which character sheet and video keyframe you chose. A review agent can retrieve both originals in one call. The SDK runs in your process. Your host controls access, stores the history and coordinates handoffs.
 
-**Keep a character consistent.** Pin a character sheet so your agent sees it on every turn. To find a favorite draft, search the panel for a comment you made, like “best lighting.”
+Run the two-provider example from a full checkout with Node.js 24+ and ESM. It simulates both providers and needs no API key.
 
-<details>
-<summary>How do I pin a reference?</summary>
+```sh
+cd sdk
+npm install
+npm pack
+node examples/orders.mjs
+```
 
-Open **Context Assets** in Codex desktop or enter `/cam` in Claude Desktop’s Code tab. Open the image and select **Send every turn** to keep it in view throughout the conversation.
+Install the generated `.tgz` in your project. Register `cam_view_image`, pass requests through `prepare` and return originals with `result`. [Wire CAM into a model loop](sdk/README.md#wire-it-into-a-model-loop) · [Two-provider example](sdk/examples/orders.mjs) · [Adapt an existing client](ADAPTERS.md)
 
-[See a pinned reference in action](docs/images/hero.gif)
+<a name="use-cases"></a>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-dark.png">
-    <img src="docs/images/panel.png" alt="Example panel showing scenes, a character sheet, the shots featuring that character and an estimate of the next request size." width="100%">
-  </picture>
-</p>
+## Use cases for multimodal AI agents
 
-</details>
+**CAM provides multimodal context infrastructure for AI agents.** Your agent generates, reviews and revises content. CAM manages which assets it sends with each request.
 
-**Revisit a recording.** In Antigravity App, CAM can omit eligible local MP4 and MP3 files after Gemini reads them in full with `read_file`. Keep files in place so Gemini can reread them. Direct uploads are unchanged.
+1. **Automated short dramas and video production** · An agent creates storyboards with an image model and renders shots with a video model. If it spots a red scarf turning blue in shot 8, it can use CAM to retrieve the character sheet and the last frame of shot 7 together, check continuity and regenerate just shot 8.
+2. **Computer use with continuous screenshots** · To save space in the context window, CAM replaces older screenshots with IDs and keeps recent screens visible. If a step fails, the agent can fetch the screens just before and after it in one call.
+3. **Video and audio review** · After [Gemini in Antigravity App](INSTALL.md#google-antigravity-app) reads a local MP4 or MP3 with `read_file`, CAM can skip sending it again while you edit captions. To check a line of dialogue or a visual detail, Gemini can reopen the file at its original path.
 
-<details>
-<summary>FAQ · Image retrieval, request limits, cost and updates</summary>
+### More ways to use CAM
 
-**Did my agent open the original?** In the desktop panel, expand the request card and look for the image ID under **Fetched by the model last turn**.
-
-**Which image comes back after compaction?** Codex and Claude Code rely on local chat history to retrieve the image as it entered the conversation. CAM leaves the chat and original files intact.
-
-**Can requests still fail with a 413?** Yes. New or pinned images can still exceed [request limits](https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md#long-screenshot-sessions). Codex may [resend history](https://github.com/chipfighter/context-attachment-manager/releases/tag/v0.17.0) after reconnecting or when a tool returns different images of the same dimensions in one batch. CAM can’t recover a chat the app can’t open.
-
-**Do I need another model?** No. In Codex and Claude Code, your current model writes image descriptions in its reply. This uses output tokens. Desktop apps normally hide these notes. Check raw output if you need strict JSON or code only. Retrieval and cache misses can also increase costs. Antigravity uses IDs without these notes.
-
-**How do I disable updates?** GitHub installs of the Codex and Claude Code plugins check for updates about once a day. Choose **Turn off updates** in the desktop panel’s request card or set `CAM_AUTO_UPDATE=0`.
-
-</details>
-
-<a name="developers"></a>
-
-## Why CAM keeps image IDs in place
-
-Shrink a screenshot and an error code can become unreadable. A summary might skip it entirely. CAM replaces the image with a stable ID on follow-ups. When the agent calls `cam_view_image`, CAM returns the original **at the end of the current turn** and leaves the ID in place.
-
-**Prompt caching** depends on an unchanged prefix. The earlier a request changes, the more the provider may need to process again. The chart compares four ways to resend a full conversation. Blue marks the reusable prefix.
-
-![Resending every image preserves the prefix but repeats the upload. Rewriting the first image or dropping early turns changes the prefix. CAM keeps earlier IDs stable and replaces only the previous turn’s images in this example.](docs/images/cache-compare.svg)
-
-The [platform adapter](https://github.com/chipfighter/context-attachment-manager/tree/main/plugin/src/adapters) identifies the session, the [protocol adapter](https://github.com/chipfighter/context-attachment-manager/tree/main/plugin/src/adapters/protocols) locates images in the request, and the [shared core](https://github.com/chipfighter/context-attachment-manager/blob/main/plugin/src/core/session.ts) decides which originals to send.
-
-<details>
-<summary>What changes when the agent fetches IMG-001?</summary>
-
-![The agent fetches IMG-001 in a tool result. Its ID stays in turn one. On the next turn, a short note replaces the fetched copy.](docs/images/cache-fetch.svg)
-
-Codex can also send just the new input over WebSocket. That reduces upload traffic. Whether the provider reuses cached input is a separate question. [See the cache measurements](https://github.com/chipfighter/context-attachment-manager/blob/main/eval/long-task/README.md).
-
-</details>
-
-**Building your own agent?** The [Node.js SDK preview](sdk/README.md) runs in your process. Pass in the conversation, register the image tool and reuse the same task across providers. [Two-provider example](sdk/examples/orders.mjs) · [Proxy adapters](ADAPTERS.md)
+- **Long conversations** · After compaction in Codex or Claude Code, reopen an early screenshot to check a chart value the summary missed.
+- **Browser automation** · Compare two screenshots of the same checkout page to see which form field went blank after submission.
+- **UI design and front-end development** · Compare a mockup with the implemented page to check spacing, button placement and states.
+- **E-commerce product images** · Pin a packaging reference to check the logo and colors each time the background changes.
+- **PDF review** · With Auto-select on, Claude Code can retrieve individual pages of a PDF it read in full to check tables or footnotes.
+- **Cross-agent handoff** · Pick a draft in Codex, then [switch to Gemini or Claude Code](INSTALL.md#visual-handoff) to check a detail on that draft.
+- **Custom agents** · Use the [Node.js SDK](#sdk) to share an authorized task within one process. One agent records the choice and another fetches only the approved image for export.
 
 <a name="results"></a>
 
-## What we measured
+## Codex tests with similar screenshots
 
-In a [50-screenshot test](eval/production/README.md) of the development build, Codex fetched one page for one order and both pages in one call for a comparison. Over the full chat, total input fell **28%** and uncached input rose **85%** versus Codex alone. Smaller requests can still cost more.
+**After compaction** · Three of 24 screenshots showed the same order with different dispatch PINs. Codex with CAM asked which batch we meant. We chose the second. It retrieved only screenshot 11 and read the PIN correctly.
 
-[Sending large requests](eval/README.md#could-the-request-be-sent) · [Claude Code after compaction](eval/compaction/README.md) · [Antigravity video](https://github.com/chipfighter/context-attachment-manager/releases/tag/v0.16.1)
+**Batch retrieval** · In three tests with 50 screenshots each, Codex with CAM fetched both images for comparison in one call. Each full chat used **40–42% fewer total input tokens** (including cached tokens) than stock Codex.
 
-<p align="center"><b>Which screenshot did you ask your agent to revisit?</b><br>
+[CAM evaluations, token counts and reproduction steps →](https://github.com/chipfighter/context-attachment-manager/tree/main/eval)
+
+<a name="platforms"></a>
+
+## Supported agents and frameworks
+
+CAM has auto-select adapters for **14 clients and frameworks**. We’ve tested image retrieval in seven. [Desktop handoff](#handoff) is available for two pairs of agents.
+
+| Platform | How to connect | Testing |
+| --- | --- | --- |
+| [Codex](https://github.com/openai/codex) | [Desktop (with panel) or CLI](INSTALL.md#codex) | Live model |
+| [Claude Code](https://github.com/anthropics/claude-code) | [Code tab (with panel) or CLI](INSTALL.md#claude-desktop) | Live model |
+| [Google Antigravity App](https://antigravity.google/) | [CAM launcher for Gemini](INSTALL.md#google-antigravity-app) | Live model |
+| [WorkBuddy](https://www.workbuddy.cn) | Local proxy and MCP | Real client, simulated replies |
+| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Local proxy and MCP (API key) | Real client, simulated replies |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | Native dsh plugin | Real client, simulated replies |
+| [Hermes Agent](https://github.com/NousResearch/hermes-agent) | Native Python plugin | Real client, simulated replies |
+| [OpenCode](https://github.com/anomalyco/opencode) | Provider settings and MCP | Adapter available |
+| [pi](https://github.com/earendil-works/pi) | pi extension | Adapter available |
+| [Qwen Code](https://github.com/QwenLM/qwen-code) | Provider settings and MCP | Adapter available |
+| [Cline](https://github.com/cline/cline) | Custom provider and MCP | Adapter available |
+| [Kilo Code](https://github.com/Kilo-Org/kilocode) | Custom provider and MCP | Adapter available |
+| [goose](https://github.com/aaif-goose/goose) | Extension in `config.yaml` | Adapter available |
+| [Cherry Studio](https://github.com/CherryHQ/cherry-studio) | API host and MCP in Settings | Adapter available |
+
+[Setup and sign-in requirements](INSTALL.md#other-agents) · [Which agents can hand off to each other?](INSTALL.md#visual-handoff) · [Connect your own agent via the SDK](#sdk)
+
+<p align="center"><b>What do you want your agent to find again in a long chat?</b><br>
   <a href="https://github.com/chipfighter/context-attachment-manager/discussions/34">Join the discussion</a> · <a href="https://github.com/chipfighter/context-attachment-manager/issues/new/choose">Report a bug</a>
 </p>
 

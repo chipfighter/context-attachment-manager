@@ -2,6 +2,14 @@
 
 Give a Node.js agent a way to reopen an original screenshot after earlier turns have been reduced to text. Other agents handling the same authorized task can reuse its catalog. CAM runs in your process with no runtime dependencies, proxy, provider credentials or network calls.
 
+## Install the preview
+
+With Node.js 24+ and ESM, [download the SDK archive](https://github.com/chipfighter/context-attachment-manager/releases/download/v0.18.0/context-attachment-manager-sdk-0.1.0.tgz) into your agent project and run the following command.
+
+```sh
+npm install ./context-attachment-manager-sdk-0.1.0.tgz
+```
+
 ## Install from this checkout
 
 This preview targets Node.js 24+ and ESM. The npm registry is not required to install the built archive. From the repository root, build the tarball with the TypeScript development dependencies.

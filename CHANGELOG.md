@@ -2,33 +2,39 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
-## [Unreleased]
+## [0.18.0] - 2026-12-16
 
-You can continue a design in the same folder when you switch between Codex and Gemini in Antigravity App, or between Codex and Claude Code.
+Pick a design in Codex and review the same original in Gemini or Claude Code without uploading it again. If you build your own agents, you can now add image retrieval with the CAM SDK.
 
 ### New
 
-- Ask which version you picked. CAM can bring over your decision without sending an image. When the new agent needs to inspect details, it can request just those originals, including several at once.
-- A linked change of mind can follow you back to the first agent. If CAM cannot establish which design or decision you mean, it skips the handoff.
-- Building your own agent? The [Node.js SDK preview](sdk/README.md) lets your application keep the same image references across providers.
+- **Automatic visual handoff (preview).** Codex and Gemini in Antigravity App can pick up each other’s design choices. Codex and Claude Code can do the same. Open the same project folder and ask which version you chose. The receiving agent can answer from the selection record and fetch the original when you ask about a visual detail.
+- **Similar screenshots.** When several screenshots show the same order, Codex can ask which batch you mean before fetching the matching original. It can also retrieve several screenshots in one call to compare them.
+- **Node.js SDK (preview).** Give agents working on the same authorized task access to earlier images. [Download the SDK package](https://github.com/chipfighter/context-attachment-manager/releases/download/v0.18.0/context-attachment-manager-sdk-0.1.0.tgz) or [build it from source](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.0/sdk/README.md).
 
 ### Fixes
 
-- For similar pages, CAM asks the model to record distinguishing details such as an order number. That can help it find one page without reopening every screenshot.
-- When a new set of App designs exceeds the handoff limit, CAM can now block an older selection for the same design.
+- Long screenshot sessions in Codex can reuse earlier input more consistently when the active batch changes. The image index after compaction also contains less repeated text.
+- If a new set of designs in Antigravity App exceeds the handoff limit, CAM can block an outdated selection for the same design.
 
 ### After updating
 
-Use matching builds of CAM in both clients with the same engine. Restart Codex and reopen Antigravity App through CAM. Handoff works automatically for eligible new PNG uploads with Auto-select on. Relevant descriptions, feedback and requested originals can go to the other agent’s provider. [Check the scope or disable handoff](INSTALL.md#visual-handoff) before working on confidential material.
+Use the same CAM release and local engine in both clients. Restart Codex and reopen Antigravity App through CAM if you use it.
+
+**Privacy.** With Auto-select on, handoff is automatic for eligible new PNG uploads. Descriptions, choices and requested originals can go to the other agent’s model provider. [Review the scope or turn off handoff](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.0/INSTALL.md#visual-handoff) before working on confidential material.
 
 ### How we tested
 
-On Windows, Codex and Gemini picked up a design in both directions. Codex also found individual orders among near-identical pages. We saw longer waits and more uncached input in the largest comparison. The Claude Code client used a local simulator. [See the results and remaining errors](eval/production/README.md).
+On Windows, live Codex and Gemini models completed handoffs in both directions. We tested the Claude Code client with simulated model responses. In a separate test after compaction, Codex asked which version we meant and retrieved only the requested screenshot. [See the evaluations](https://github.com/chipfighter/context-attachment-manager/tree/v0.18.0/eval).
 
 <details>
 <summary>Technical details</summary>
 
-The engine validates the host, login profile, working directory and user turn, then checks the original records again before each fetch. It inserts images in the outbound tool result. The receiver's image index never assigns numbers to those copies. Each handoff supports up to 20 PNGs. The local index expires after seven days without an upload or a linked decision change. [Codex and Claude Code](eval/handoff/integration.md) · [Codex and Antigravity App](eval/handoff/antigravity.md)
+The two desktop pairs keep separate histories. Each handoff supports up to 20 PNGs. The local index expires seven days after the upload or a linked change of decision. [Claude Code integration](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.0/eval/handoff/integration.md) · [Antigravity App integration](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.0/eval/handoff/antigravity.md)
+
+In three paired runs with 50 screenshots each, total input tokens fell by 40.4–42.0% versus stock Codex, including cached tokens. Uncached input increased across those runs. These results do not establish a cost reduction. [Measurements and limitations](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.0/eval/production/cache.md#live-measurements)
+
+The SDK preview is version 0.1.0. It requires Node.js 24+ and ESM. The host authorizes access, retains history and coordinates handoffs.
 
 </details>
 
