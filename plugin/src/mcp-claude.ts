@@ -7,6 +7,7 @@ import { claudeImageFor, type ClaudePanelOptions } from "./adapters/claude/panel
 import { claudeSelection } from "./adapters/claude/selection.ts";
 import { claudePlatform } from "./adapters/claude/update.ts";
 import { currentLang } from "./adapters/codex/language.ts";
+import { hasRef, makeReceipt } from "./core/handoff/receipt.ts";
 import type { Lang } from "./core/lang.ts";
 import { langOf } from "./core/language.ts";
 import { say } from "./core/messages.ts";
@@ -29,8 +30,15 @@ export const claudeToolsFor = (lang: Lang) => [{
 // one Claude Code started this service for.
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-export function callClaudeTool(name: string, args: Json, options: ClaudePanelOptions = {}, env: NodeJS.ProcessEnv = process.env): Json {
+export function callClaudeTool(name: string, args: Json, options: ClaudePanelOptions = {}, env: NodeJS.ProcessEnv = process.env, meta?: Json): Json {
   const lang = langOf(args.lang) ?? currentLang();
+  if (name === "cam_view_image" && hasRef(args)) {
+    // The hook's session must agree with the MCP process. Only the engine can confirm
+    // that the native tool_use called for these exact ids in the current main turn.
+    const text = args.sessionId === env.CLAUDE_CODE_SESSION_ID && Object.keys(args).every(key => key === "ids" || key === "sessionId")
+      ? makeReceipt(options.dataRoot ?? dataDir(), "claude", args.sessionId, "", args.ids, meta?.["claudecode/toolUseId"]) : null;
+    return { content: [{ type: "text", text: text ?? fetchWords(lang).unavailable("REF") }], isError: !text };
+  }
   const sessionId = String(args.sessionId ?? env.CLAUDE_CODE_SESSION_ID ?? "");
   if (!SESSION_ID.test(sessionId)) throw new Error(say(lang, "call.noThread"));
   if (name === "cam_view_image") {
@@ -86,6 +94,6 @@ export function createClaudeHost(): McpHost {
     lang: () => currentLang(),
     tools: () => claudeToolsFor(currentLang()),
     resources: () => [],
-    callTool: (name, args) => callClaudeTool(name, args),
+    callTool: (name, args, meta) => callClaudeTool(name, args, {}, process.env, meta),
   };
 }

@@ -23,6 +23,7 @@ import { loadVerifiedThreadIndex, pixelHashOf, sessionMetaOf, sideChatOrigin, ve
 import { canonicalSelection, compactedImages } from "./recalled.ts";
 import { screenshotGroups } from "./screenshot-groups.ts";
 import { loadRequestIndex } from "./request-index.ts";
+import { applyHandoff, type Offer } from "../protocols/handoff.ts";
 import { generatedOmissions, type Access } from "./generated.ts";
 
 type Json = Record<string, any>;
@@ -99,13 +100,13 @@ export function currentAlias(index: ThreadIndex, ref: ImageRef, current: number)
 // v0.7: a side chat's request carries the history of the task it came from: that task's index, with every one of its
 // turns counting as earlier (sideChatSelection).
 // v0.12: `pre`, the body the engine already decoded and parsed (transport.ts, parseBody); it is not parsed again.
-export function rewriteBody(original: Buffer, encoding: string | undefined, threadId: string, sessionsDir: string, dir = selectionDir, turnId: string | null = null, forkedFrom: string | null = null, pre?: ParsedBody, options: { deferEncode?: boolean; resumeGroups?: boolean } = {}): { body: Buffer; raw?: Buffer; report: Json } {
+export function rewriteBody(original: Buffer, encoding: string | undefined, threadId: string, sessionsDir: string, dir = selectionDir, turnId: string | null = null, forkedFrom: string | null = null, pre?: ParsedBody, options: { deferEncode?: boolean; resumeGroups?: boolean; handoff?: Offer | null } = {}): { body: Buffer; raw?: Buffer; report: Json } {
   const decoded = pre?.decoded ?? decodeBody(original, encoding);
   if (!decoded) return { body: original, report: { skipped: "undecodable body" } };
   const text = pre?.text ?? decoded.toString("utf8");
   let json: Json;
   try { json = pre?.json ?? JSON.parse(text); } catch { return { body: original, report: { skipped: "unparsable body" } }; }
-  const { changed, report } = rewriteCodexInput({ json, text }, threadId, sessionsDir, dir, turnId, forkedFrom, undefined, options.resumeGroups);
+  const { changed, report } = rewriteCodexInput({ json, text }, threadId, sessionsDir, dir, turnId, forkedFrom, undefined, options.resumeGroups, options.handoff);
   if (!changed) return { body: original, report };
   const next = Buffer.from(JSON.stringify(json), "utf8");
   const summary = { ...report, decodedBefore: decoded.length, decodedAfter: next.length, encodedBefore: original.length };
@@ -117,7 +118,7 @@ export function rewriteBody(original: Buffer, encoding: string | undefined, thre
 // Both the buffered and streaming readers hand over the whole input sequence, including tool call pairs.
 // Only the buffered path can fall back to the original bytes when rewriting is unsafe.
 export function rewriteCodexInput({ json, text }: Pick<ParsedBody, "json" | "text">, threadId: string, sessionsDir: string, dir: string,
-  turnId: string | null, forkedFrom: string | null, access?: Access, resumeGroups = false): { changed: boolean; report: Json } {
+  turnId: string | null, forkedFrom: string | null, access?: Access, resumeGroups = false, handoff?: Offer | null): { changed: boolean; report: Json } {
   if (!Array.isArray(json.input)) return { changed: false, report: { skipped: "no input array" } };
   if (hasUnsafeInteger(text)) return { changed: false, report: { skipped: "integer beyond 2^53 would change when re-serialized" } };
   const origin = sideChatOrigin(threadId, forkedFrom, sessionsDir);
@@ -142,6 +143,15 @@ export function rewriteCodexInput({ json, text }: Pick<ParsedBody, "json" | "tex
   }
   const replay = resumeGroups && saved.auto && !origin && !index.requestAmbiguous;
   const result = rewriteIndexedInput(json, index, saved, sessionsDir, turnId, origin, { access, featureAfterTools: replay });
+  // External images live only in this outbound result, never in local numbering.
+  if (handoff && !origin && saved.auto && !index.requestAmbiguous && !index.compaction && !result.report.unknown) {
+    const applied = applyHandoff("codex", json.input, handoff);
+    if (applied) {
+      json.input = applied.list;
+      result.changed = true;
+      result.report.handoff = { images: applied.images };
+    }
+  }
   if (replay && result.changed) {
     const plan = groupOriginals(json.input, findImages(json.input), "replay");
     if ("input" in plan) json.input = plan.input;
