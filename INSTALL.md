@@ -275,6 +275,8 @@ With this build installed in both clients, discuss a set of PNG mockups, choose 
 
 Use the same CAM engine, signed-in main conversations and Auto-select. CAM checks the physical working directory, local profiles and the current request. It skips ambiguous matches, gateways, API keys, forks, side chats and unsupported or compacted histories. A login refresh or profile change may invalidate an earlier match. Only a limited set of English and Chinese design requests is recognized.
 
+Each handoff covers up to **20 PNGs in one set**. A verified larger replacement set blocks the older choice for that design. The [50-page test](eval/production/README.md) took place within a single Codex conversation.
+
 - **Codex ↔ Gemini in Antigravity App** uses ChatGPT and a personal, unmanaged Google sign-in. Launch the App through CAM with a single project folder and use Gemini. After an engine restart, fully quit and reopen the App through CAM so the engine can verify the Google session. When starting in the App, name the page and list its project PNGs in order, one per line. CAM can follow the files the App actually reads. Incidental tool screenshots are excluded. [Windows tests with two live models](eval/handoff/antigravity.md) used the App's built-in conversation API. Drag-and-drop in the desktop chat has not been verified.
 - **Codex ↔ Claude Code** uses ChatGPT and Anthropic's official service. [Windows tests](eval/handoff/integration.md) used a live Codex model and a local model simulator for Claude Code. Claude and Gemini have separate indexes and cannot look up one another's work.
 

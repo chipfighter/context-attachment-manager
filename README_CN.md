@@ -1,10 +1,10 @@
 <h1 align="center"><img src="plugin/assets/logo.png" width="36" height="36" align="absmiddle" alt=""> Context Attachment Manager</h1>
 
-<p align="center"><b>旧图不用反复传，想看哪张就让 Agent 打开哪张。</b></p>
+<p align="center"><b>想回看之前的截图？直接问 Agent，不用重新上传。</b></p>
 
-**CAM** 在本机运行，支持 Codex、Claude Code 和 Google Antigravity App 等。你追问时，它会自动用编号代替旧截图和生成图。在 Codex 和 Claude Code 里，对话压缩后也能取回原图。
+**CAM** 在本机帮 Codex、Claude Code 和 Google Antigravity App 管理截图和生成图。追问时，旧图自动换成简短编号。Agent 需要看细节时，可以只取回相关原图。在 Codex 和 Claude Code 里，对话压缩后也能取回。
 
-<p align="center"><b><a href="#install">安装</a></b> · <a href="#platforms">平台</a> · <a href="#examples">用法</a> · <a href="#developers">开发者</a></p>
+<p align="center"><b><a href="#install">安装</a></b> · <a href="#platforms">平台</a> · <a href="#examples">用法</a> · <a href="#developers">工作原理</a> · <a href="sdk/README.md">SDK 预览版</a></p>
 
 <p align="center">
   <a href="README.md">English</a> &nbsp; <b>简体中文</b> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_TW.md">繁體中文</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_JA.md">日本語</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_KO.md">한국어</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_VI.md">Tiếng&nbsp;Việt</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_ES.md">Español</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_PT_BR.md">Português&nbsp;(Brasil)</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_FR.md">Français</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_DE.md">Deutsch</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_IT.md">Italiano</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_PL.md">Polski</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_RU.md">Русский</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_TR.md">Türkçe</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_AR.md">العربية</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_HI.md">हिन्दी</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_ID.md">Bahasa&nbsp;Indonesia</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_TH.md">ไทย</a>
@@ -58,7 +58,7 @@ CAM 免费开源，支持 Windows、macOS 和 Linux。新会话默认开启“�
 
 ## 三个使用场景
 
-**检查网页**　让 Agent 连续检查多个页面，再问“重新打开第一次报错的截图，看看当时选了哪个选项？”不用记图片编号。
+**核对长得一样的网页**　“对比订单 FL-47247 和 FL-47248，哪一单可以发货了？”直接报订单号，Agent 可以一次取回两张截图，不用你去翻图。
 
 **连续改图**　固定角色设定图，让 Agent 每一轮都能看到它。想找回之前喜欢的版本，可以在面板里搜“光线最好”这样的评价。
 
@@ -116,17 +116,15 @@ Codex 还可以通过 WebSocket 只发送新增内容，减少上传量。模型
 
 </details>
 
-[为自己的 Agent 编写和测试适配器](https://github.com/chipfighter/context-attachment-manager/blob/main/ADAPTERS.md)
+**在开发自己的 Agent？** [Node.js SDK 预览版](sdk/README.md)直接在你的进程里运行。传入对话、注册取图工具，同一任务就能在不同模型间沿用素材和选稿记录。[双模型示例](sdk/examples/orders.mjs) · [代理适配器](ADAPTERS.md)
 
 <a name="results"></a>
 
-## 三项实测
+## 实测表现
 
-- [Codex](https://github.com/chipfighter/context-attachment-manager/blob/main/eval/README_CN.md#请求发不发得出去)　九张图的对话压缩后首次追问，未装 CAM 时 42.4 MB 发送失败，装了 CAM 后 0.12 MB 发送成功。
-- [Claude Code](https://github.com/chipfighter/context-attachment-manager/blob/main/eval/compaction/README_CN.md)　压缩后，用仅存于对话的图片出十道题，各问两遍。答对次数为 **20/20**（装 CAM）和 **8/20**（未装）。
-- [Antigravity App](https://github.com/chipfighter/context-attachment-manager/blob/main/docs/v0.16/plan.md#v0161-大请求)　Gemini 看完本地 MP4 后，同一次文字追问的请求正文从 **8.39 MB** 降至 **72 KB**。
+开发版的 [50 张相似网页实测](eval/production/README_CN.md)中，Codex 查一单只取一张，对比两单一次取回两张。整段对话比原生 Codex 少用 **28%** 的总输入 token，未缓存输入却多了 **85%**。请求变小也可能更贵。
 
-三项测试独立进行。请求变小不代表 token 用量或费用会同比下降。
+[大请求能否发出](eval/README_CN.md#请求发不发得出去) · [Claude Code 压缩后找图](eval/compaction/README_CN.md) · [Antigravity 视频](https://github.com/chipfighter/context-attachment-manager/releases/tag/v0.16.1)
 
 <p align="center"><b>你上次让 Agent 回看的是哪张截图？</b><br>
   <a href="https://github.com/chipfighter/context-attachment-manager/discussions/34">参与讨论</a> · <a href="https://github.com/chipfighter/context-attachment-manager/issues/new/choose">报告问题</a>

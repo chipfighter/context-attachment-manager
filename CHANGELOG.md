@@ -4,25 +4,31 @@ When a version is released, its section here becomes the GitHub release notes.
 
 ## [Unreleased]
 
-You can continue a design in the same folder when you switch between Codex and Claude Code.
+You can continue a design in the same folder when you switch between Codex and Gemini in Antigravity App, or between Codex and Claude Code.
 
 ### New
 
 - Ask which version you picked. CAM can bring over your decision without sending an image. When the new agent needs to inspect details, it can request just those originals, including several at once.
 - A linked change of mind can follow you back to the first agent. If CAM cannot establish which design or decision you mean, it skips the handoff.
+- Building your own agent? The [Node.js SDK preview](sdk/README.md) lets your application keep the same image references across providers.
+
+### Fixes
+
+- For similar pages, CAM asks the model to record distinguishing details such as an order number. That can help it find one page without reopening every screenshot.
+- When a new set of App designs exceeds the handoff limit, CAM can now block an older selection for the same design.
 
 ### After updating
 
-Use matching builds of CAM in both clients. Handoff works automatically for eligible new PNG uploads with Auto-select on. Relevant descriptions, feedback and requested originals can go to the other agent’s provider. [Check the scope or disable handoff](INSTALL.md#visual-handoff) before working on confidential material.
+Use matching builds of CAM in both clients with the same engine. Restart Codex and reopen Antigravity App through CAM. Handoff works automatically for eligible new PNG uploads with Auto-select on. Relevant descriptions, feedback and requested originals can go to the other agent’s provider. [Check the scope or disable handoff](INSTALL.md#visual-handoff) before working on confidential material.
 
 ### How we tested
 
-On Windows we checked both clients, engine restarts, unrelated tasks, source withdrawal and image order. A live Codex model identified the selected version and read the requested images. The Claude Code client used a local simulator. Live Claude model behavior remains unverified.
+On Windows, Codex and Gemini picked up a design in both directions. Codex also found individual orders among near-identical pages. We saw longer waits and more uncached input in the largest comparison. The Claude Code client used a local simulator. [See the results and remaining errors](eval/production/README.md).
 
 <details>
 <summary>Technical details</summary>
 
-The engine validates the host, login profile, working directory and user turn, then checks the original records again before each fetch. It inserts images in the outbound tool result. The receiver's image index never assigns numbers to those copies. The local index expires after seven days without an upload or a linked decision change. [Test scope and limitations](eval/handoff/integration.md)
+The engine validates the host, login profile, working directory and user turn, then checks the original records again before each fetch. It inserts images in the outbound tool result. The receiver's image index never assigns numbers to those copies. Each handoff supports up to 20 PNGs. The local index expires after seven days without an upload or a linked decision change. [Codex and Claude Code](eval/handoff/integration.md) · [Codex and Antigravity App](eval/handoff/antigravity.md)
 
 </details>
 

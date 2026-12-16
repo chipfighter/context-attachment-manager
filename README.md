@@ -1,10 +1,10 @@
 <h1 align="center"><img src="plugin/assets/logo.png" width="36" height="36" align="absmiddle" alt=""> Context Attachment Manager</h1>
 
-<p align="center"><b>Keep old screenshots handy without resending them every turn.</b></p>
+<p align="center"><b>Ask your agent about an earlier screenshot without uploading it again.</b></p>
 
-**CAM** runs locally with Codex, Claude Code and Google Antigravity App. It replaces earlier screenshots and generated images with short IDs. In Codex and Claude Code, your agent can fetch the originals even after context compaction.
+**CAM** keeps track of screenshots and generated images for Codex, Claude Code and Google Antigravity App. On follow-ups it swaps earlier images for short IDs. Your agent can fetch just the originals it needs, even after compaction in Codex and Claude Code.
 
-<p align="center"><b><a href="#install">Install</a></b> · <a href="#platforms">Agents</a> · <a href="#examples">Examples</a> · <a href="#developers">Developers</a></p>
+<p align="center"><b><a href="#install">Install</a></b> · <a href="#platforms">Agents</a> · <a href="#examples">Examples</a> · <a href="#developers">How it works</a> · <a href="sdk/README.md">SDK preview</a></p>
 
 <p align="center">
   <b>English</b> &nbsp; <a href="README_CN.md">简体中文</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_TW.md">繁體中文</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_JA.md">日本語</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_KO.md">한국어</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_VI.md">Tiếng&nbsp;Việt</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_ES.md">Español</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_PT_BR.md">Português&nbsp;(Brasil)</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_FR.md">Français</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_DE.md">Deutsch</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_IT.md">Italiano</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_PL.md">Polski</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_RU.md">Русский</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_TR.md">Türkçe</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_AR.md">العربية</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_HI.md">हिन्दी</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_ID.md">Bahasa&nbsp;Indonesia</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_TH.md">ไทย</a>
@@ -58,7 +58,7 @@ CAM is free and open source. It runs on Windows, macOS and Linux. **Auto-select*
 
 ## Three ways to use CAM
 
-**Debug a web page.** After testing several screens, ask “Open the first screenshot with an error. Which option was selected?” You don’t need the image ID.
+**Compare look-alike pages.** “Compare orders FL-47247 and FL-47248. Which one is ready to ship?” Ask by order number. Your agent can request both screenshots in one call.
 
 **Keep a character consistent.** Pin a character sheet so your agent sees it on every turn. To find a favorite draft, search the panel for a comment you made, like “best lighting.”
 
@@ -116,17 +116,15 @@ Codex can also send just the new input over WebSocket. That reduces upload traff
 
 </details>
 
-[Build and test an adapter for your agent](https://github.com/chipfighter/context-attachment-manager/blob/main/ADAPTERS.md)
+**Building your own agent?** The [Node.js SDK preview](sdk/README.md) runs in your process. Pass in the conversation, register the image tool and reuse the same task across providers. [Two-provider example](sdk/examples/orders.mjs) · [Proxy adapters](ADAPTERS.md)
 
 <a name="results"></a>
 
-## Three tests
+## What we measured
 
-- [Codex](https://github.com/chipfighter/context-attachment-manager/blob/main/eval/README.md#could-the-request-be-sent) · After compaction in a nine-image chat, the first follow-up failed to send at 42.4 MB without CAM and went through at 0.12 MB with CAM.
-- [Claude Code](https://github.com/chipfighter/context-attachment-manager/blob/main/eval/compaction/README.md) · After compaction, Claude scored **20/20** with CAM and **8/20** without on ten questions asked twice about images found only in the chat.
-- [Antigravity App](https://github.com/chipfighter/context-attachment-manager/releases/tag/v0.16.1) · After Gemini watched a local MP4, CAM reduced the request body for one text follow-up from **8.39 MB** to **72 KB**.
+In a [50-screenshot test](eval/production/README.md) of the development build, Codex fetched one page for one order and both pages in one call for a comparison. Over the full chat, total input fell **28%** and uncached input rose **85%** versus Codex alone. Smaller requests can still cost more.
 
-Each test ran separately. Smaller requests don’t guarantee fewer tokens or lower bills.
+[Sending large requests](eval/README.md#could-the-request-be-sent) · [Claude Code after compaction](eval/compaction/README.md) · [Antigravity video](https://github.com/chipfighter/context-attachment-manager/releases/tag/v0.16.1)
 
 <p align="center"><b>Which screenshot did you ask your agent to revisit?</b><br>
   <a href="https://github.com/chipfighter/context-attachment-manager/discussions/34">Join the discussion</a> · <a href="https://github.com/chipfighter/context-attachment-manager/issues/new/choose">Report a bug</a>
