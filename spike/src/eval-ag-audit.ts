@@ -19,7 +19,7 @@ registerHooks({resolve(name,context,next){
 }});
 const read=(file:string)=>JSON.parse(readFileSync(join(dir,file),"utf8"));
 const log=(row:object)=>appendFileSync(join(dir,"audit.jsonl"),JSON.stringify(row)+"\n");
-const {digests,files,codes}=read("fixtures.json") as {digests:string[];files:string[];codes:string[]};
+const {digests,files,codes,similar}=read("fixtures.json") as {digests:string[];files:string[];codes:string[];similar?:boolean};
 const profileOps=new Set(["loadCodeAssist","fetchAvailableModels","fetchUserInfo","listExperiments","retrieveUserQuota","fetchAdminControls"]);
 const hash=(data:string)=>createHash("sha256").update(data).digest("hex");
 type Json=Record<string,any>;
@@ -27,17 +27,18 @@ type Json=Record<string,any>;
 function sample(request:Json,provider:string,images:string[],step:string) {
   const versions=images.map(h=>digests.indexOf(h)+1);
   if (versions.includes(0)) throw Error("non-fixture picture");
-  let brief=false, answerInBrief=false;
+  let brief=false, answerInBrief=false, designs=0;
   JSON.stringify(request,(_k,v)=>{
     if (typeof v==="string" && /CAM (?:design history|同项目设计记录)/.test(v)) {
       brief=true;
+      if(similar)designs+=(v.match(/"version":\d+,"ref":/g)??[]).length;
       const clean=v.replace(/REF-[\da-f]{24}/g,"");
       if (codes.some(code=>clean.includes(code)) || files.some(path=>clean.includes(path))) answerInBrief=true;
     }
     return v;
   });
   if (answerInBrief) throw Error("answer or file name disclosed in brief");
-  return {step,provider,brief,versions};
+  return {step,provider,brief,versions,...similar?{designs}:{}};
 }
 
 export function codexAudit(raw:string) {
@@ -72,7 +73,7 @@ export async function sendUpstream(target:Target,out:Outgoing,signal:AbortSignal
     if(inline.some(p=>p.fileData))throw Error("non-fixture file");
     const pictures=inline.filter(p=>p.inlineData).map(p=>hash(p.inlineData.data));
     const calls=parts.flatMap(p=>p.functionCall??[]);
-    if(calls.some(c=>c.name!==agFetchName && (c.name!=="read_file" || !files.includes(c.args.Path)))) throw Error("unexpected tool");
+    if(calls.some(c=>c.name!==agFetchName && (similar || c.name!=="read_file" || !files.includes(c.args.Path)))) throw Error("unexpected tool");
     record={...sample(contents,"app",pictures,step),model:json.model};
   } catch {
     log({provider:"app",blocked:true});
