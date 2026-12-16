@@ -177,8 +177,10 @@ export class Handoff {
       let current = this.resolve(peer,json,wire,observe);
       // Only the target's own transcript can be late. Do not wait for a peer.
       const app = host === "antigravity";
-      for (let n = 0; current === undefined && observe && n < (app ? 8 : 4); n++) {
-        await sleep(app ? 50 : 30);
+      // The App writes its transcript before publishing a new project's
+      // SQLite row. Allow a bounded delay on busy hosts, only for this turn.
+      for (let n = 0; current === undefined && observe && n < (app ? 10 : 4); n++) {
+        await sleep(app ? Math.min(200, 25 * (n+1)) : 30);
         if (host === "claude" && this.prompts.get(session) !== token) return null;
         current = this.resolve(peer,json,wire,observe);
       }

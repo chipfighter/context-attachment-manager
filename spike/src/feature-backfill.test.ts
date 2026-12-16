@@ -164,3 +164,8 @@ test("the feature line note says how to write a missing line and how to correct 
   assert.match(featureNote("en"), /"\[Image IMG-xxx included, no feature line yet…\]"/);
   assert.match(featureNote("en"), /starting with "corrected:"/);
 });
+
+test("the index distinguishes records on the same screen without copying credentials", () => {
+  assert.match(featureNote("zh"), /不同记录.*逐张.*订单号.*验证码/);
+  assert.match(featureNote("en"), /different records.*one line per image.*order number.*PINs/);
+});

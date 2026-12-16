@@ -7,6 +7,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { privateOnly, safeField } from "../../core/handoff/match.ts";
 import { isRefList } from "../../core/handoff/receipt.ts";
+import { maxBatchSize } from "../../core/handoff/registry.ts";
 import { imageDigest } from "../../core/images.ts";
 import { decodePng } from "../../core/png.ts";
 import { nativeReadBudget, validPng, type NativeSession, type NativeTurn } from "../../core/handoff/native.ts";
@@ -64,10 +65,19 @@ function read(file: string, budget: Budget, max: number) {
 }
 
 const batches = new WeakMap<Upload, NativeTurn>();
-function picture(logs: string, step: number, part: number, media: Json, budget: Budget, turn: NativeTurn, note: string | null): Upload {
+// The signed witness can record that a larger set exists without reading
+// pixels. Bind the source kind and position on both sides of the observation.
+function excess(kind: "media" | "read", count: number, index: number) {
+  return count > maxBatchSize ? "oversized-" + kind + ":" + index : undefined;
+}
+function picture(logs: string, step: number, part: number, media: Json, budget: Budget, turn: NativeTurn,
+  note: string | null, marker?: string): Upload {
   const dir = join(logs,"media"), file = join(dir,"step_"+step+"_media_"+part+".png");
-  check(lstatSync(dir).isDirectory() && media?.mime_type === "image/png" && typeof media.uri === "string" &&
+  check(media?.mime_type === "image/png" && typeof media.uri === "string" &&
     /^file:\/\/\/[^/]/i.test(media.uri) && !/[?#]/.test(media.uri) && relative(fileURLToPath(media.uri),file) === "");
+  const id = "step_"+step+"_"+part;
+  if (marker) return Object.freeze({id, digest:marker, note, supported:false, data:()=>null});
+  check(lstatSync(dir).isDirectory());
   const get = (limit: Budget) => {
     check(relative(file,realpathSync.native(file)) === "" && lstatSync(dir).isDirectory());
     return read(file,limit,18 * 1024 ** 2);
@@ -75,7 +85,7 @@ function picture(logs: string, step: number, part: number, media: Json, budget: 
   const png = get(budget), data = png.toString("base64"), digest = agTurn(data);
   check(validPng(data,png));
   const upload: Upload = {
-    id:"step_"+step+"_"+part, digest, note, supported:!!note,
+    id, digest, note, supported:!!note,
     data() {
       try {
         const bytes = get(nativeReadBudget()), encoded = bytes.toString("base64");
@@ -91,7 +101,7 @@ function picture(logs: string, step: number, part: number, media: Json, budget: 
 
 export function readAgBatch(uploads: Upload[]): string[] | null {
   const batch = batches.get(uploads[0]);
-  if (!batch || !uploads.length || uploads.length > 20 || new Set(uploads).size !== uploads.length) return null;
+  if (!batch || !uploads.length || uploads.length > maxBatchSize || new Set(uploads).size !== uploads.length) return null;
   const images: string[] = [];
   let size = 0;
   for (const u of uploads) {
@@ -113,7 +123,7 @@ function pathIn(project: string, value: unknown): string {
 // File names are never opened, nor can a tool introduce a new one. Require
 // one unambiguous response per requested file, then restore the user's order.
 function order<T>(files: string[], reads: { path:string; data:T }[], project: string) {
-  check(files.length === reads.length && files.length <= 20);
+  check(files.length === reads.length);
   const index = new Map(reads.map(r=>[pathIn(project,r.path),r.data]));
   const paths = files.map(p=>pathIn(project,p));
   check(index.size === files.length && new Set(paths).size === files.length && paths.every(p=>index.has(p)));
@@ -125,8 +135,9 @@ export function agWire(contents: Json[], project?: string | (()=>string|undefine
     const wire = agPrompt(contents);
     if (!wire) return null;
     const {files,prompt} = request(wire.prompt);
-    if (!files.length) return {...wire,prompt};
-    if (wire.uploads.length || !subject(prompt)) return null;
+    if (!files.length) return {...wire,prompt,
+      uploads:wire.uploads.map((digest,i)=>excess("media",wire.uploads.length,i) ?? digest)};
+    if (wire.uploads.length || contents.length - wire.message - 1 !== files.length * 2 || !subject(prompt)) return null;
     if (typeof project === "function") project = project();
     if (!project) return null;
     const reads: { path:string; data:string }[] = [];
@@ -138,7 +149,8 @@ export function agWire(contents: Json[], project?: string | (()=>string|undefine
         response.response?.output === "Showing binary file of type image/png" && response.parts?.length === 1);
       const part = response.parts[0], image = part.inlineData;
       check(image?.mimeType === "image/png" && typeof image.data === "string");
-      reads.push({path:call.args.Path,data:imageDigest(part,image.data,image.mimeType).contentId});
+      reads.push({path:call.args.Path,data:excess("read",files.length,reads.length) ??
+        imageDigest(part,image.data,image.mimeType).contentId});
     }
     return {...wire,prompt,initial:true,uploads:order(files,reads,project)};
   } catch { return null; }
@@ -157,7 +169,7 @@ export function agNative(session: string, home: string, budget: Budget): NativeS
     check(lines.length && lines.length <= 20_000);
     const turns: NativeTurn[] = [];
     const seen = new Set<string>();
-    let current: NativeTurn | undefined, pending: Json | undefined;
+    let current: NativeTurn | undefined, pending: Json | undefined, note: string | null = null;
     let wanted:string[] = [], reads: {path:string; data:Upload}[] = [];
     function finish() {
       if (!current || !wanted.length) return;
@@ -179,10 +191,12 @@ export function agNative(session: string, home: string, budget: Budget): NativeS
         turns.push(current);
         wanted = files;
         reads = [];
+        note = subject(prompt);
         if (row.media != null) {
-          check(Array.isArray(row.media) && row.media.length <= 20 && !files.length);
+          check(Array.isArray(row.media) && !files.length);
           const turn = current;
-          turn.uploads = row.media.map((m:Json,i:number)=>picture(logs,step,i,m,budget,turn,subject(prompt)));
+          turn.uploads = row.media.map((m:Json,i:number)=>picture(logs,step,i,m,budget,turn,note,
+            excess("media",row.media.length,i)));
         }
         continue;
       }
@@ -201,7 +215,8 @@ export function agNative(session: string, home: string, budget: Budget): NativeS
         if (wanted.length) {
           check(pending.name === "read_file" && row.media?.length === 1 &&
             row.content?.endsWith("\nShowing binary file of type image/png"));
-          reads.push({path:pending.args.Path,data:picture(logs,step,0,row.media[0],budget,current,subject(current.prompt))});
+          reads.push({path:pending.args.Path,data:picture(logs,step,0,row.media[0],budget,current,note,
+            excess("read",wanted.length,reads.length))});
         } else if (pending.name === agFetchName && isRefList(pending.args?.ids)) {
           const marker = /^Created At: [^\r\n]+\r?\nCompleted At: [^\r\n]+\r?\n(\[CAM_REF_V1 [^\[\]\r\n]+\])$/.exec(row.content)?.[1];
           check(marker && !row.media);

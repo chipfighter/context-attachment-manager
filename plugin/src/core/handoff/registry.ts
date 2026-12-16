@@ -4,6 +4,7 @@ import { checkRevision, decisions, intent, matchesTopic, mayRevise, namedRevisio
   stillDiscussing, topicOf, type Design } from "./match.ts";
 import { lifetime, seal, type Batch, type Host, type Ledger, type Store, type Witness } from "./store.ts";
 
+export const maxBatchSize = 20;
 export type Upload = { id: string; digest: string; note: string | null; supported: boolean; data: () => string | null };
 export type Input = { id: string; prompt: string; uploads: Upload[]; complete: boolean };
 type Located = { witness: Witness; input: Input };
@@ -19,9 +20,10 @@ export type Match = {
 
 const participant = (w: Witness) => w.host + ":" + w.session;
 const same = (a: Witness, b: Witness) => participant(a) === participant(b) && a.turn === b.turn;
+const oversizedApp = (w: Witness, t: Input) => w.host === "antigravity" && t.uploads.length > maxBatchSize;
 function evaluate(batch: Batch, read: Read, target: Witness) {
   const source = read(batch.origin);
-  if (!source.complete || !source.uploads.length || source.uploads.length > 20) return null;
+  if (!source.complete || !source.uploads.length || source.uploads.length > maxBatchSize) return null;
   const entries = source.uploads.flatMap((upload, i) => upload.note && upload.supported
     ? [{ id: upload.id, ordinal: i + 1, note: upload.note, upload }] : []);
   // Never silently renumber a missing version. The first release only transfers
@@ -93,6 +95,7 @@ export function prepareLookup(current: Current, read: Read, observe: boolean) {
   const { store, profiles, actor, input, witness, now } = current;
   const { host } = witness;
   if (host !== "codex" && host !== store.pair) return null;
+  const oversized = oversizedApp(witness, input);
   const who = participant(witness);
   let ledger: Ledger | null = store.read();
   if (ledger?.actors.antigravity && !current.googleActor) return null;
@@ -100,7 +103,7 @@ export function prepareLookup(current: Current, read: Read, observe: boolean) {
       ledger.actors.antigravity && ledger.actors.antigravity !== current.googleActor)) {
     // A new identity can start from its own fresh upload, never by inheriting
     // associations from an earlier login.
-    if (!input.uploads.length || !observe) return null;
+    if (!input.uploads.length || oversized || !observe) return null;
     ledger = null;
   }
   ledger ??= { profiles, actors: {}, batches: [] };
@@ -116,7 +119,10 @@ export function prepareLookup(current: Current, read: Read, observe: boolean) {
     return null;
   }
   if (input.uploads.length) {
-    if (!observe || !input.uploads.some(u => u.supported) || batches.some(b => same(b.origin, witness))) return null;
+    // An oversized App set has no readable uploads. Its authenticated user
+    // caption still disqualifies older versions of the same subject.
+    if (!observe || !input.uploads.some(u => u.supported || oversized && u.note) ||
+        batches.some(b => same(b.origin, witness))) return null;
     // Never silently drop another possible match to make room for this one.
     if (batches.length >= 32) {
       for (const b of batches) b.conflict = true;
@@ -173,7 +179,11 @@ function candidateFor({ current, read, ledger, change }: Plan, sources: Set<stri
     // A complete batch of other named subjects is not a competitor. Never
     // make the same assumption for a missing or partially written source.
     const source = read(batch.origin);
-    if (source.complete && source.uploads.length && source.uploads.every(u =>
+    // The entire oversized App set shares the user's verified caption. Its
+    // subject does not depend on the model finishing its response.
+    const oversized = oversizedApp(batch.origin, source);
+    const subjects = oversized ? source.uploads.slice(0, 1) : source.uploads;
+    if ((oversized || source.complete) && subjects.length && subjects.every(u =>
       u.note && safeField(u.note) && topicOf(u.note) && !matchesTopic(input.prompt, u.note))) continue;
     // Include ineligible local or conflicting versions as negative evidence
     // across providers. Never let another pair win by failing this one.
