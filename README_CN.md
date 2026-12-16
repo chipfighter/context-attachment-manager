@@ -19,6 +19,8 @@
 
 <p align="center"><sub>「保留新版布局，把收藏按钮放回第一版的位置。」六张旧截图，Codex 只取回了第一张。</sub></p>
 
+<p align="center"><a href="#results">Codex 实测</a> · 50 张截图 · 一次取回两张原图 · 总输入 token 数（含缓存命中）<b>减少 40%～42%</b></p>
+
 <a name="developers"></a>
 
 ## 上下文压缩后，CAM 怎么找回之前的截图？
@@ -81,6 +83,12 @@ flowchart TB
 
 ## 给常用的 Agent 安装插件
 
+**安装前须知**
+
+- 按指南只为当前 Agent 安装。CAM 只读原始对话和素材。更改 Codex 连接设置前会先备份配置。
+- 本机代理能读取请求正文和认证头，模型照常计费。[自动交接](INSTALL.md#visual-handoff)可能把图片描述、选稿记录和按需取回的原图发给另一家模型服务商。
+- 通过 GitHub 安装的 Codex 和 Claude Code 插件默认自动更新。[关闭更新](INSTALL.md#update) · [本地数据](INSTALL.md#your-data) · [恢复连接与卸载](INSTALL.md#uninstall)
+
 **Codex 和 Claude Code**　按[安装指南](INSTALL.md)手动安装，或把下面这句话发给 Agent。[面板与选图](#controls)
 
 ```text
@@ -92,8 +100,6 @@ https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
 
 **其他平台**　[查看全部 14 个平台](#platforms) · [按平台安装](INSTALL.md#other-agents)
 
-**安装前须知**　本机代理能读取请求正文和认证头。模型照常计费。[跨 Agent 交接](INSTALL.md#visual-handoff)可能自动把图片描述、选稿记录和按需取回的原图发给另一家模型服务商。通过 GitHub 安装的 Codex 和 Claude Code 插件默认自动更新。[关闭更新](INSTALL.md#update) · [本地数据](INSTALL.md#your-data) · [卸载](INSTALL.md#uninstall)
-
 <a name="controls"></a>
 
 <details>
@@ -102,6 +108,19 @@ https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
 - 在 Codex 桌面版打开「上下文素材」，或在 Claude 桌面版的 Code 标签页输入 `/cam`。固定参考图可让 Agent 每轮都看到它。
 - 在 Antigravity App，Gemini 通过 `read_file` 完整读取符合条件的本地 MP4 或 MP3 后，可以按需重读。直接上传不受影响。
 - [大请求和重连限制](INSTALL.md#long-screenshot-sessions)
+
+</details>
+
+### 看看 CAM 帮你做了多少事
+
+在 Codex 或 Claude Code 的素材面板顶部点**统计**，就能看到近 7 天或 30 天省略了多少张次的图片、请求正文大小变化了多少、上下文压缩后又取回了多少张原图。统计只在本机保存日期和数字。
+
+<details>
+<summary>查看统计示例和命令行用法</summary>
+
+<img src="docs/images/stats-zh.png" width="385" alt="本机近 30 天统计示例，显示每日省略图片张次、请求正文净变化和取回原图的张次。">
+
+在源码目录里运行 `./cam stats`，Windows PowerShell 用 `.\cam.cmd stats`。加 `--json` 可导出每日数据。[统计口径与本机诊断命令 cam doctor](INSTALL.md#usage-statistics)
 
 </details>
 

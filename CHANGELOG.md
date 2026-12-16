@@ -2,6 +2,42 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.19.0] - 2026-12-16
+
+Open **Stats** in your existing Codex or Claude Code panel to see how often CAM left images out of requests and brought originals back when needed.
+
+### What's new
+
+- Switch between 7 and 30 days, then select any bar for that day's count. See how request sizes changed, how many originals came back after compaction and how many were sent across agents.
+- From a source checkout, run `./cam stats` or `.\cam.cmd stats` in PowerShell. Add `--json` for daily totals. [See examples and counting rules](https://github.com/chipfighter/context-attachment-manager/blob/v0.19.0/INSTALL.md#usage-statistics).
+- Run `./cam doctor` or `.\cam.cmd doctor` for a read-only check of the local engine and Codex connection settings. It suggests recovery steps without printing credentials or service addresses.
+
+### Fixes
+
+- Both standalone uninstall scripts now restore custom Codex provider addresses when the original CAM markers are intact. If you changed the address later, they keep your change. If the markers are damaged, they stop before removing the plugin.
+- The installation guide now checks for the current agent without asking it to print your entire environment.
+
+### After updating
+
+[Update CAM](https://github.com/chipfighter/context-attachment-manager/blob/v0.19.0/INSTALL.md#update) and restart the clients you use. Stats start with this version and do not scan old conversations. On a narrow panel, look for the bar chart icon at the top.
+
+If a previous uninstall left Codex pointing at CAM, run the [current uninstall command](https://github.com/chipfighter/context-attachment-manager/blob/v0.19.0/INSTALL.md#uninstall) again and restart Codex.
+
+### How we tested
+
+We checked installation, upgrades and recovery with a temporary Codex home on Windows. We opened both panel layouts in a browser with synthetic data, tested keyboard controls and verified that closing Stats kept the image search intact. Tests also cover partial image fetches, session isolation, concurrent writers and failed requests.
+
+<details>
+<summary>Technical details</summary>
+
+The panel and CLI share local daily counters. No image, prompt, path or session identifier is stored in these counters. Counts cover the local engine and its image tools. Native DeepSeek Harness and Hermes plugins and the standalone SDK are outside this measurement.
+
+Each image occurrence counts separately. The request body metric uses the signed difference in decoded bytes and includes attachment text and images added back. It does not estimate tokens, network usage or billing. An HTTP success means a completed transfer with a 2xx response. Managed WebSocket requests count on completion. Tool counts reflect images returned, regardless of how the model used them.
+
+The [Node.js SDK preview](https://github.com/chipfighter/context-attachment-manager/blob/v0.19.0/sdk/README.md) is unchanged.
+
+</details>
+
 ## [0.18.1] - 2026-12-16
 
 Pick a design in Codex and review the same original in Gemini or Claude Code without uploading it again. This release also addresses the black console window on Windows and blocked image requests in Claude Code Auto Mode.

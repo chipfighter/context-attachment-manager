@@ -19,6 +19,8 @@
 
 <p align="center"><sub>“Keep the new layout. Put the heart back where it was in the first draft.” Codex fetched one of six screenshots.</sub></p>
 
+<p align="center"><a href="#results">Codex benchmark</a> · 50 screenshots · 2 originals in one call · <b>40–42% fewer total input tokens</b> including cache hits</p>
+
 <a name="developers"></a>
 
 ## How does CAM retrieve screenshots after context compaction?
@@ -81,6 +83,12 @@ The [platform adapter](https://github.com/chipfighter/context-attachment-manager
 
 ## Install the plugin
 
+**Before you install**
+
+- The guide sets up the agent you're using. CAM reads original chats and files without editing them. Codex setup backs up its configuration before changing the connection.
+- The local proxy can read request bodies and authentication headers. Model charges apply. [Automatic handoff](INSTALL.md#visual-handoff) can send descriptions, decisions and requested originals to another provider.
+- Codex and Claude Code plugins installed from GitHub update automatically by default. [Disable updates](INSTALL.md#update) · [Local data](INSTALL.md#your-data) · [Restore and uninstall](INSTALL.md#uninstall)
+
 **Codex and Claude Code** · [Install manually](INSTALL.md) or paste this into your agent. [Panel and image controls](#controls)
 
 ```text
@@ -92,8 +100,6 @@ https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
 
 **Other agents** · [See all 14 platforms](#platforms) · [Find setup instructions](INSTALL.md#other-agents)
 
-**Before installing** · CAM’s local proxy can read request bodies and authentication headers. Model charges apply. [Handoff](INSTALL.md#visual-handoff) can automatically send descriptions, decisions and requested originals to another provider. Codex and Claude Code plugins installed from GitHub update automatically by default. [Disable updates](INSTALL.md#update) · [Local data](INSTALL.md#your-data) · [Uninstall](INSTALL.md#uninstall)
-
 <a name="controls"></a>
 
 <details>
@@ -102,6 +108,19 @@ https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
 - Open **Context Assets** in Codex desktop or enter `/cam` in Claude Desktop’s Code tab. Pin a reference to send it on every turn.
 - In Antigravity App, Gemini can reread eligible local MP4 and MP3 files after reading them in full with `read_file`. Direct uploads are unchanged.
 - [Large requests and reconnects](INSTALL.md#long-screenshot-sessions)
+
+</details>
+
+### See what CAM has done for you
+
+Open **Stats** in the Codex or Claude Code panel to see how often CAM omitted images, how much smaller or larger request bodies became, and how many originals your agent fetched after compaction. Switch between 7 and 30 days. Only dates and numbers are stored for stats, locally.
+
+<details>
+<summary>View example stats and terminal commands</summary>
+
+<img src="docs/images/stats-en.png" width="360" alt="Example of local usage over 30 days with daily image omissions, net request body size change and originals retrieved.">
+
+From a source checkout, run `./cam stats` on macOS or Linux, or `.\cam.cmd stats` in PowerShell. Use `--json` for daily totals. [How CAM counts and how to run a local check with cam doctor](INSTALL.md#usage-statistics)
 
 </details>
 

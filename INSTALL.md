@@ -275,6 +275,31 @@ To change the limit, set the environment variable `CAM_MAX_BODY_MIB` to a whole 
 - **Codex**: open a task, click **Toggle side panel** at the top right, open a new tab with **+**, and choose **Context Assets** under **Plugins and MCPs**. If it isn't there, restart Codex once.
 - **Claude Desktop**: once a session in the Code tab has images, the panel opens by itself in the built-in browser, next to the conversation. Type `/cam` and send it to open it any time. If `/cam` is your first message in a new session, the prompt box may say the command doesn't exist: send it anyway.
 
+## Usage statistics
+
+Open **Stats** at the top of the Codex or Claude Code panel. On narrow screens, select the bar chart icon. Choose 7 or 30 days and select a bar for a daily count. Close the view to return to your images.
+
+From a CAM source checkout, use the following commands. In Windows PowerShell replace `./cam` with `.\cam.cmd`.
+
+```sh
+./cam stats
+./cam stats --days 7 --json
+./cam doctor
+```
+
+`stats` accepts 1 to 30 local calendar days, including today. It reads the same counters as the panel. The default is 30 days. `--json` includes daily values and totals. A partial result means some counters could not be recorded or read.
+
+- **Images processed and omitted** count occurrences in measured requests. An old image omitted on five requests counts five times. An image already absent from a WebSocket update adds nothing.
+- **Net request body reduction** compares decoded request bytes before and after CAM, including the cost of inserted text and originals. The CLI reports growth as a negative reduction. This measures body size only. Network traffic, token usage and bills can differ.
+- **Originals fetched** counts images returned by the image tool, including individual results in a batch. The subset after compaction counts images marked as dropped from context in Codex or Claude Code. Panel previews, missing images and PDF page markers do not count.
+- **Originals sent across agents** counts images included in delivered handoff requests. A text briefing adds no images. This counts transmissions, so repeated deliveries can count again.
+
+Tracking starts with v0.19.0. Each CAM data directory has its own totals across sessions. The engine measures completed HTTP transfers with a successful status and completed managed WebSocket responses. A completed transfer does not confirm the model used the image. The standalone SDK and native DeepSeek Harness and Hermes plugins do not feed this view.
+
+Stats are local and best effort. Only dates and counters are kept under `state/usage` in the [data directory](#your-data). Old days are removed on subsequent writes. CAM does not reconstruct usage from earlier chats. To clear the counters, quit clients using CAM, let the engine stop and remove only that subdirectory.
+
+`doctor` checks the local engine and Codex connection settings and suggests recovery steps. It does not change settings or contact your model provider. With a custom engine port, use `./cam doctor --port 17891` with your own port number.
+
 ## Update
 
 From version 0.13 on, the plugin keeps itself up to date in Codex and Claude Code when it was installed from GitHub (the one command, the Plugins page, or the `claude plugin` commands above). About once a day it asks GitHub for the latest release and, when it is new, installs it in the background with the agent's own command line. Codex uses it after it restarts; in Claude Desktop, new sessions use it. Running tasks and sessions are not interrupted. The check carries nothing about you. An install from a local folder is not updated this way.
@@ -308,6 +333,8 @@ curl -fsSL https://github.com/chipfighter/context-attachment-manager/releases/la
 ```
 
 **If Codex can't connect** and its errors mention `localhost:17891` (for example, the plugin was removed without disabling it first), run the uninstall command above and restart Codex.
+
+**Custom providers** · If an older uninstall left a local CAM address in place, run the current uninstall command again. It can restore the original address from intact CAM markers without an installed plugin. It keeps addresses you changed later. If the markers are damaged, compare the affected settings with your local backup before editing. Avoid sharing config files, which can contain credentials.
 
 ### Claude Desktop
 
