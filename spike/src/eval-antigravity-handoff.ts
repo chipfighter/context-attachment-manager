@@ -1,7 +1,7 @@
 // Opt-in, Windows only. Drives two real, signed-in clients over one scratch
 // engine. The App gets a disposable home and project. No login file is copied.
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash, randomInt, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -100,7 +100,16 @@ async function run(){
   const engine=spawn(process.execPath,["--import",preload,import.meta.filename,"--engine","--port",String(port),"--stay",
       ...flags.includes("--http")?["--force-http"]:[]],{
     windowsHide:true,stdio:"ignore",env:{...process.env,...env,CAM_HANDOFF_AUDIT:dir}});
-  const stop=()=>{desktop?.kill();engine.kill();};
+  const stop=()=>{
+    // The App also starts sidecars under a bundled Node runtime. Stopping
+    // just the Electron parent on Windows can leave those helpers running.
+    if (desktop?.pid && desktop.exitCode===null && !desktop.signalCode) {
+      const tool=join(process.env.SystemRoot!,"System32","taskkill.exe");
+      const task=spawnSync(tool,["/PID",String(desktop.pid),"/T","/F"],{windowsHide:true,stdio:"ignore",timeout:15000});
+      if (task.status!==0) desktop.kill();
+    }
+    engine.kill();
+  };
   process.once("exit",stop);
   let all=true;
   try {

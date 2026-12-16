@@ -21,6 +21,8 @@ The receiving question omitted the correct version, code, filenames, conversatio
 
 The table counts pictures sent to the model across all requests for each question. One fetch can carry two pictures. For example, Codex needed three model requests for the first detail check. Only one contained an image.
 
+An additional Chinese run started in Gemini. Codex retrieved only version 2 and read the correct code. After the user switched to version 1, a fresh Gemini session retrieved only version 1 and read its code correctly. This shorter run omitted the comparison. All test processes exited and the original App window stayed open.
+
 ## Limits
 
 - Both clients used one CAM engine and data directory. Eligible main sessions must have a verifiable identity, turn and physical working directory. The App requires a personal Google login and one local folder. Relaunch the App through CAM after an engine restart to verify its profile again.
@@ -36,4 +38,5 @@ Sign in to both Windows clients. These commands consume model plan usage. The [r
 ```sh
 node spike/src/eval-antigravity-handoff.ts --online
 node spike/src/eval-antigravity-handoff.ts --online --app-source --en
+node spike/src/eval-antigravity-handoff.ts --online --app-source --short
 ```

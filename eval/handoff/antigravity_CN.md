@@ -21,6 +21,8 @@
 
 表中计数是每个问题实际发给模型的原图张次。一次取图调用可以包含两张图。模型请求数另算，例如 Codex 第一次核对定稿时有 3 次模型请求，其中只有一次携带原图。
 
+另跑了一轮中文的 Gemini 起稿测试。Codex 只取第二版并读对四位码。用户改选第一版后，新的 Gemini 会话只取第一版，也读对了。这个补测跳过了两图对比。结束时确认本轮测试进程全部退出，原有 App 窗口仍在运行。
+
 ## 适用范围
 
 - 两端共用同一个 CAM 引擎和数据目录。只处理同一物理目录、身份和当前轮次可核验的主会话。App 需要个人 Google 登录及单目录项目。引擎重启后，须通过 CAM 重新打开 App 完成身份核验。
@@ -36,6 +38,7 @@
 ```sh
 node spike/src/eval-antigravity-handoff.ts --online
 node spike/src/eval-antigravity-handoff.ts --online --app-source --en
+node spike/src/eval-antigravity-handoff.ts --online --app-source --short
 ```
 
 [运行脚本](../../spike/src/eval-antigravity-handoff.ts) · [App 会话驱动](../../spike/src/eval-ag-sidecar.ts) · [出站核对](../../spike/src/eval-ag-audit.ts)
