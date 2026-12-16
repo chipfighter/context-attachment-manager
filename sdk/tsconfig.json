@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "module": "NodeNext",
+    "strict": true,
+    "rewriteRelativeImportExtensions": true,
+    "declaration": true,
+    "noEmitOnError": true,
+    "types": ["node"],
+    "newLine": "lf",
+    "rootDir": "..",
+    "outDir": "dist"
+  },
+  "files": ["src/index.ts"]
+}

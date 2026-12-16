@@ -34,7 +34,13 @@ jobs:
           node-version: 24
       - name: Unit tests
         working-directory: spike
-        run: node --test
+        # Several Windows tests start a separate engine with a bounded startup time.
+        run: node --test ${{ runner.os == 'Windows' && '--test-concurrency=1' || '' }}
+      - name: Build and install the SDK in an isolated consumer
+        working-directory: sdk
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          npm run test:pack
       # The plugin as a user gets it: Codex's own command line installs it, a Codex thread starts its MCP server
       # through .mcp.json and the launcher, and the MCP server starts the engine. No login needed.
       - name: Install the Codex command line
