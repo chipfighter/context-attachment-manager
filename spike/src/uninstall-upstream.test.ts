@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { planInstall } from "../../plugin/src/adapters/codex/install.ts";
-import { routeBaseUrl } from "../../plugin/src/core/routes.ts";
+import { routeBaseUrl, validateBaseUrl } from "../../plugin/src/core/routes.ts";
 
 const windows = process.platform === "win32";
 const script = join(import.meta.dirname, "..", "..", "scripts", windows ? "uninstall.ps1" : "uninstall.sh");
@@ -18,7 +18,10 @@ function install(configText: string) {
   return planInstall({
     configText, envText: userEnv, port,
     env: { httpProxy: "http://proxy.example:8080", noProxy: null },
-    routeBaseUrl: () => routeBaseUrl(port, (++id).toString(16).padStart(32, "0")),
+    routeBaseUrl: (url) => {
+      validateBaseUrl(url, port);
+      return routeBaseUrl(port, (++id).toString(16).padStart(32, "0"));
+    },
   });
 }
 
@@ -75,6 +78,12 @@ test("standalone uninstall restores the default endpoint and the user's features
   checkRecovery(t, installed, config);
 });
 
+test("standalone uninstall preserves padding in an accepted upstream URL", (t) => {
+  const config = 'openai_base_url = " https://relay.example/v1 " # keep padding\n'
+    + 'instructions = """\nbase_url = "http://localhost:17892/__cam/routes/example/"\n"""\n';
+  checkRecovery(t, install(config), config);
+});
+
 test("standalone uninstall restores custom URLs, quotes, comments and line endings byte for byte", (t) => {
   const config = '\uFEFFopenai_base_url\t= "https://top.example/v1?a=%23\\u0026b=2"  # "原样" C:\\tmp\r\n'
     + "model_providers.'relay.one'.base_url = 'https://relay.example/v1' # one\n"
@@ -97,6 +106,9 @@ test("standalone uninstall keeps replacements for both the default and a routed 
 for (const [damage, corrupt] of [
   ["truncated original metadata", (s: string) => s.replace(/^# original: .*$/m, '# original: "truncated')],
   ["mismatched local route ID", (s: string) => s.replace(/^# managed: .*$/m, line => line.replace(/0{31}1/, "f".repeat(32)))],
+  ["truncated local route IDs", (s: string) => s.replaceAll(/0{31}1/g, "1234")],
+  ["edited route suffix", (s: string) => s.replace(/^openai_base_url = .*$/m, line => line.replace(/0{31}1/, "$&/"))],
+  ["route moved outside its block", (s: string) => s.replace(/^(openai_base_url = .*\n)(# <<< .*\n)/m, "$2$1")],
 ] as const) {
   test(`standalone uninstall stops before writes or CLI removal on ${damage}`, (t) => {
     const installed = install("openai_base_url = 'https://relay.example/v1'\n");

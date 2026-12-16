@@ -21,7 +21,8 @@
   $quoted = "(?:$json|'[^']*')"
   $key = "(?<key>[A-Za-z0-9_-]+|$quoted)"
   $assignment = [regex]"^\s*$key(?:\s*\.\s*$key)*\s*=\s*(?<value>$quoted)\s*(?:#.*)?\z"
-  $route = '^http://(?:localhost|127\.0\.0\.1|\[::1\]):[0-9]+/__cam/routes/[^/\s]+$'
+  $routePrefix = '^http://(?:localhost|127\.0\.0\.1|\[::1\]):[0-9]+/__cam/routes/'
+  $route = $routePrefix + '[a-f0-9]{32}\z'
   $defaultUrl = '^http://localhost:\d+/backend-api/codex$'
 
   function Read-Token([string]$Token) {
@@ -58,7 +59,7 @@
     $before = Get-Endpoint $line
     $expected = Get-Endpoint $local
     if (!$before -or !$expected -or !$before.Key.Equals($expected.Key) -or
-        $before.Value -notmatch '^https?://' -or $before.Value -match $route -or $expected.Value -cnotmatch $route) {
+        $before.Value.Trim() -notmatch '^https?://' -or $before.Value.Trim() -match $routePrefix -or $expected.Value -cnotmatch $route) {
       throw 'Invalid upstream setting.'
     }
     return [pscustomobject]@{ Line = $line; Key = $expected.Key; Value = $expected.Value }
@@ -139,11 +140,14 @@
           $actual = Get-Endpoint $line
           if ($actual -and $actual.Top -and $actual.Value -cmatch $defaultUrl) { continue }
         }
-      } elseif (!$inside -and $block -eq $upstream) {
+      }
+      # Only an exact match can be restored. A route moved outside its block
+      # or edited in place would otherwise outlive the plugin.
+      if (!$inside -and !$DotEnv -and ($block -eq $upstream -or $line -match '/__cam/routes/')) {
         $actual = Get-Endpoint $line
-        if ($actual -and $actual.Key.Equals($saved.Key) -and $actual.Value.Equals($saved.Value)) {
+        if ($block -eq $upstream -and $actual -and $actual.Key.Equals($saved.Key) -and $actual.Value.Equals($saved.Value)) {
           $raw = $saved.Line + $raw.Substring($line.Length)
-        } elseif ($actual -and $actual.Value -match $route) {
+        } elseif ($actual -and $actual.Value.Trim() -match $routePrefix) {
           throw $invalid
         }
       }

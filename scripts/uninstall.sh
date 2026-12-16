@@ -117,7 +117,11 @@ strip_blocks() {
     }
     function keep(s,eol) { out[++kept] = s; ending[kept] = eol; if (trim(s) != "") nonempty = 1 }
     function local_route(s) {
-      return s ~ /^http:\/\/(localhost|127\.0\.0\.1|\[::1\]):[0-9]+\/__cam\/routes\/[^\/ \t]+$/
+      return tolower(trim(s)) ~ /^http:\/\/(localhost|127\.0\.0\.1|\[::1\]):[0-9]+\/__cam\/routes\//
+    }
+    function managed_route(s) {
+      if (!sub(/^http:\/\/(localhost|127\.0\.0\.1|\[::1\]):[0-9]+\/__cam\/routes\//, "", s)) return 0
+      return length(s) == 32 && s ~ /^[a-f0-9]+$/
     }
     function restore(start,last,   original,managed,key,route,k,s,actual) {
       if (last < start + 3 || line[start+1] !~ /^# original: / || line[start+2] !~ /^# managed: /) invalid()
@@ -125,13 +129,13 @@ strip_blocks() {
       managed = decode(trim(substr(line[start+2],12)))
       key = endpoint(managed)
       route = value
-      if (!key || !local_route(route) || endpoint(original) != key) invalid()
-      if (tolower(value) !~ /^https?:\/\// || local_route(tolower(value))) invalid()
+      if (!key || !managed_route(route) || endpoint(original) != key) invalid()
+      if (tolower(trim(value)) !~ /^https?:\/\// || local_route(value)) invalid()
       for (k = start + 3; k < last; k++) {
         s = line[k]
         actual = quoted[k] ? "" : endpoint(s)
         if (actual == key && value == route) s = original
-        else if (actual && local_route(tolower(value))) invalid()
+        else if (actual && local_route(value)) invalid()
         keep(s, eol[k == last-1 ? last : k])
       }
     }
@@ -155,6 +159,8 @@ strip_blocks() {
       stop = "# <<< codex-attachment-manager <<<"
       for (i = 1; i <= NR; i++) {
         t = quoted[i] ? "" : trim(line[i])
+        # A route moved outside its upstream block must not outlive the plugin.
+        if (kind == "config" && (!start || marker == proxy) && index(tolower(t), "/__cam/routes/") && endpoint(t) && local_route(value)) invalid()
         if (t == proxy || t == mcp || t == upstream) {
           if (start || (kind == "env" && t != proxy)) invalid()
           start = i; marker = t
