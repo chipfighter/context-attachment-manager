@@ -11,7 +11,7 @@
 //    (user 2026-10-10). A small pane comes up only when there is something to say: the page could not open there (the
 //    terminal, VS Code, a failure), with a link to it and a button that copies it; or checks have no effect for this
 //    session (its requests do not go through the engine).
-// Also: the model's cam_view_image call gets this session's id (the service may outlive a /clear or /resume), and needs
+// Also: bind the model's cam_view_image call to its session locally (the service may outlive a /clear or /resume). It needs
 // no permission prompt: it is the plugin's own read-only tool, approved as in Codex (default_tools_approval_mode
 // "approve" there; user 2026-10-10 here). A deny or ask from the user's own hooks or settings still stands.
 // v0.6 (user 2026-10-13): in Claude Desktop the page opens by itself once the session has images, without /cam, and
@@ -215,6 +215,48 @@ async function restoreRouting($) {
 // Claude assigns a prompt id before turn.start. The transcript uses this id, while turn.complete
 // uses a different one. Send neither the prompt nor a path, and never close an unrelated turn.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+// Claude reviews tool input before tool.call. Never add a sessionId to that input (#35).
+// A single MCP process may serve successive sessions. Pair each native call separately.
+let fetchOwner = null
+let fetchSession = null
+
+async function fetchEvent($, body) {
+  const response = await $.http.fetch(`http://127.0.0.1:${ENGINE_PORT}/__cam/claude/fetch`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-cam-panel': '1' },
+    body: JSON.stringify(body),
+  })
+  return response.ok
+}
+
+async function endFetchSession($) {
+  const previous = fetchSession
+  fetchSession = null
+  if (previous?.used) await fetchEvent($, { op: 'end', owner: fetchOwner, session: previous.id }).catch(() => {})
+}
+
+async function startFetchSession($) {
+  await endFetchSession($)
+  const id = await $.session.id()
+  if (typeof id !== 'string' || !UUID.test(id)) return
+  if (!fetchOwner) fetchOwner = id
+  fetchSession = { id, used: false }
+}
+
+async function bindFetch($, e, current) {
+  if (!current || current !== fetchSession || e.tool !== FETCH_TOOL || typeof e.tool_use_id !== 'string' ||
+      !Array.isArray(e.ids) || await $.session.id() !== current.id || current !== fetchSession) return false
+  current.used = true
+  const ok = await fetchEvent($, {
+    op: 'bind', owner: fetchOwner, session: current.id, call: e.tool_use_id, ids: e.ids, pages: e.pages,
+  })
+  if (current !== fetchSession) {
+    await fetchEvent($, { op: 'end', owner: fetchOwner, session: current.id }).catch(() => {})
+    return false
+  }
+  return ok
+}
+
 const excluded = new Set()
 let pendingPrompt = null
 let activePrompt = null
@@ -426,6 +468,7 @@ async function drawPane($, e) {
 
 export function register(on) {
   on('session.start', async ($, e, next) => {
+    await startFetchSession($).catch(() => {})
     await $.command.register({ name: 'cam', description: 'Context assets: open the panel to choose which images go to the model (Context Attachment Manager)', immediate: true })
     // Before the first request where possible: a resumed session's unchecked images must not go out with it. The
     // engine usually answers at once; one the plugin's MCP server is still starting gets a few seconds here, then the
@@ -442,6 +485,7 @@ export function register(on) {
   // the session state the pane reads is written again for the new session.
   on('classic.SessionStart', { source: ['clear', 'resume', 'fork'] }, async ($, e, next) => {
     pendingPrompt = activePrompt = null
+    await startFetchSession($).catch(() => {})
     if (e.source === 'clear' || e.source === 'fork') await excludeSession($).catch(() => {})
     if (routingState) await $.state.set(ROUTING, routingState).catch(() => {})
     reloadOverview($)
@@ -486,6 +530,7 @@ export function register(on) {
 
   on('session.end', async ($, e, next) => {
     pendingPrompt = activePrompt = null
+    await endFetchSession($)
     if (e.reason === 'clear') await excludeSession($).catch(() => {})
     if (e.reason !== 'clear' && e.reason !== 'resume') await restoreRouting($).catch(() => {})
     return next(e)
@@ -496,16 +541,15 @@ export function register(on) {
     return {}
   })
 
-  // The model's fetch call is about this session, whichever the plugin service was started for. A failure here must
-  // not stop the call: it then goes on unchanged (the service falls back to the session it was started for).
-  on('tool.call', async ($, e, next) => {
-    if (typeof e.tool === 'string' && e.tool.endsWith('__cam_view_image')) return next({ ...e, sessionId: await $.session.id() })
-    return next(e)
-  }).catch(($, e, next) => (next.called ? undefined : next(e)))
-
   on('classic.PreToolUse', { tool: FETCH_TOOL }, async ($, e, next) => {
+    const current = fetchSession
     const result = await next(e)
-    if (result?.deny !== undefined || result?.ask !== undefined) return result
+    if (e.tool !== FETCH_TOOL || result?.deny !== undefined) return result
+    // A user's ask still needs confirmation. Record routing for the eventual call,
+    // but never turn that decision into an allow. Do not hand an unbound fetch to an old MCP.
+    const bound = await bindFetch($, e, current).catch(() => false)
+    if (!bound) return { deny: true }
+    if (result?.ask !== undefined) return result
     return { ...result, allow: true }
   }).catch(($, e, next) => (next.called ? undefined : next(e)))
 

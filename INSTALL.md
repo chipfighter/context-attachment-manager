@@ -79,6 +79,8 @@ If the duplicate is outside CAM's marked blocks, check that setting separately. 
 
 ## Claude Desktop
 
+When upgrading, fully quit Claude Desktop and restart any Claude Code CLI sessions after updating CAM. This loads the matching plugin hooks and image service. CAM verifies each image request against the current session, including after `/clear`, resume and fork. If CAM cannot verify a request, it declines the fetch. Retry it in the current session.
+
 Claude Desktop installs plugins only from marketplaces you have added, and adding one from GitHub takes the `claude` command, Claude Code's command line ([setup guide](https://code.claude.com/docs/en/setup)). Without Codex installed, the plugin also needs [Node 24 or later](https://nodejs.org).
 
 ```bash

@@ -5,6 +5,7 @@
 import { claudeStartedAt, loadClaudeIndex } from "./adapters/claude/claude-index.ts";
 import { claudeImageFor, type ClaudePanelOptions } from "./adapters/claude/panel.ts";
 import { claudeSelection } from "./adapters/claude/selection.ts";
+import { takeClaudeFetch } from "./adapters/claude/fetch-binding.ts";
 import { claudePlatform } from "./adapters/claude/update.ts";
 import { currentLang } from "./adapters/codex/language.ts";
 import { hasRef, makeReceipt } from "./core/handoff/receipt.ts";
@@ -16,7 +17,7 @@ import { setPixelCache } from "./core/pixels.ts";
 import { ensureAutoDefault, ensureStableIds, stableIdTimes } from "./core/selection.ts";
 import { startUpdater } from "./core/update.ts";
 import { claudeFetchWords, fetchedLabel, fetchWords, pdfMarker } from "./core/words.ts";
-import { versionOf } from "./engine.ts";
+import { DEFAULT_PORT, versionOf } from "./engine.ts";
 import { fetchToolFor, logMcp, type Json, type McpHost } from "./mcp-core.ts";
 
 // v0.13 (docs/design.md §14): under Claude Code it also gets pages of an omitted PDF back.
@@ -26,8 +27,15 @@ export const claudeToolsFor = (lang: Lang) => [{
   inputSchema: { type: "object", properties: { ids: { type: "array", items: { type: "string" }, description: claudeFetchWords(lang).ids }, pages: { type: "string", description: claudeFetchWords(lang).pages } }, required: ["ids"] },
 }];
 
-// v0.4: the model's fetch tool under Claude Code. The session is the one the call names (the mod adds it), else the
-// one Claude Code started this service for.
+// Only this boundary accepts raw MCP arguments. A model-supplied sessionId is never trusted.
+// CLAUDE_CODE_SESSION_ID identifies the service's initial session, not necessarily the current one.
+export async function callReviewedClaudeTool(name: string, args: Json, options: ClaudePanelOptions, env: NodeJS.ProcessEnv, meta: Json | undefined, port: number): Promise<Json> {
+  const sessionId = name === "cam_view_image" && await takeClaudeFetch(port, env.CLAUDE_CODE_SESSION_ID, meta?.["claudecode/toolUseId"], args);
+  if (!sessionId) return { isError: true, content: [{ type: "text", text: say(currentLang(), "call.claudeSession") }] };
+  return callClaudeTool(name, { ...args, sessionId }, options, env, meta);
+}
+
+// Internal, after session resolution. Only this private copy carries the session.
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export function callClaudeTool(name: string, args: Json, options: ClaudePanelOptions = {}, env: NodeJS.ProcessEnv = process.env, meta?: Json): Json {
@@ -39,8 +47,9 @@ export function callClaudeTool(name: string, args: Json, options: ClaudePanelOpt
       ? makeReceipt(options.dataRoot ?? dataDir(), "claude", args.sessionId, "", args.ids, meta?.["claudecode/toolUseId"]) : null;
     return { content: [{ type: "text", text: text ?? fetchWords(lang).unavailable("REF") }], isError: !text };
   }
-  const sessionId = String(args.sessionId ?? env.CLAUDE_CODE_SESSION_ID ?? "");
-  if (!SESSION_ID.test(sessionId)) throw new Error(say(lang, "call.noThread"));
+  const sessionId = args.sessionId;
+  if (typeof sessionId !== "string" || !SESSION_ID.test(sessionId))
+    return { isError: true, content: [{ type: "text", text: say(lang, "call.claudeSession") }] };
   if (name === "cam_view_image") {
     const words = fetchWords(lang);
     const ids: string[] = Array.isArray(args.ids) ? args.ids.map(String) : typeof args.id === "string" ? [args.id] : [];
@@ -81,7 +90,7 @@ export function callClaudeTool(name: string, args: Json, options: ClaudePanelOpt
   throw new Error(`unknown tool ${name}`);
 }
 
-export function createClaudeHost(): McpHost {
+export function createClaudeHost(port = DEFAULT_PORT): McpHost<Promise<Json>> {
   ensureAutoDefault(claudeSelectionDirOf());
   // v0.10: ids of Claude sessions resumed after a compaction stay as they were from now on (claude-index.ts).
   ensureStableIds(claudeSelectionDirOf());
@@ -94,6 +103,6 @@ export function createClaudeHost(): McpHost {
     lang: () => currentLang(),
     tools: () => claudeToolsFor(currentLang()),
     resources: () => [],
-    callTool: (name, args, meta) => callClaudeTool(name, args, {}, process.env, meta),
+    callTool: (name, args, meta) => callReviewedClaudeTool(name, args, {}, process.env, meta, port),
   };
 }
