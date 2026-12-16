@@ -1,0 +1,1094 @@
+{
+  "seed": 94129,
+  "images": 50,
+  "byTurnFields": [
+    "step",
+    "stockInput",
+    "stockCached",
+    "camInput",
+    "camCached",
+    "uncachedDelta"
+  ],
+  "results": [
+    {
+      "condition": "original default CAM first",
+      "matchingPngFiles": 50,
+      "checks": {
+        "stockCorrect": 12,
+        "camCorrect": 12,
+        "turns": 12,
+        "keys": 50,
+        "leaks": 0,
+        "verified": 10,
+        "wrong": 0
+      },
+      "total": {
+        "stock": {
+          "input": 471014,
+          "cached": 429539,
+          "uncached": 41475,
+          "output": 83,
+          "requests": 12,
+          "ms": 134389,
+          "retries": 0,
+          "fetches": 0,
+          "picturesRequested": 0
+        },
+        "cam": {
+          "input": 337521,
+          "cached": 260844,
+          "uncached": 76677,
+          "output": 1910,
+          "requests": 17,
+          "ms": 224973,
+          "retries": 0,
+          "fetches": 4,
+          "picturesRequested": 10
+        },
+        "delta": {
+          "input": -133493,
+          "cached": -168695,
+          "uncached": 35202,
+          "output": 1827,
+          "requests": 5,
+          "ms": 90584,
+          "retries": 0,
+          "fetches": 4,
+          "picturesRequested": 10
+        }
+      },
+      "changePercent": {
+        "input": -28.3,
+        "uncached": 84.9
+      },
+      "uncachedDelta": {
+        "firstUpload": 5410,
+        "laterUploads": 19180,
+        "followUpFirst": 3329,
+        "continuationsOnFetchTurns": 7283,
+        "otherContinuations": 0
+      },
+      "followUpUncached": {
+        "stock": 268,
+        "cam": 10880
+      },
+      "uploadAndFirstText": null,
+      "requested": [
+        [],
+        [
+          [
+            6
+          ]
+        ],
+        [
+          [14, 13]
+        ],
+        [
+          [9, 10, 17, 18, 49, 50]
+        ],
+        [
+          [
+            3
+          ]
+        ],
+        [],
+        []
+      ],
+      "byTurn": [
+        [
+          "batch1",
+          17361,
+          3712,
+          19059,
+          0,
+          5410
+        ],
+        [
+          "batch2",
+          24243,
+          17358,
+          20554,
+          6272,
+          7397
+        ],
+        [
+          "batch3",
+          31129,
+          24240,
+          21679,
+          6272,
+          8518
+        ],
+        [
+          "batch4",
+          38018,
+          31126,
+          22810,
+          14336,
+          1582
+        ],
+        [
+          "batch5",
+          44907,
+          38015,
+          23935,
+          15360,
+          1683
+        ],
+        ["text", 44936, 44904, 17821, 15360, 2429],
+        ["order", 44966, 44933, 54932, 53834, 1065],
+        ["twins", 45004, 44963, 38093, 36510, 1542],
+        ["ambiguous", 45056, 45001, 41254, 36932, 4267],
+        ["position", 45102, 45053, 38882, 37659, 1174],
+        ["absent", 45138, 45099, 19243, 19069, 135],
+        ["unrelated", 45154, 45135, 19259, 19240, 0]
+      ]
+    },
+    {
+      "condition": "original HTTP stock first",
+      "matchingPngFiles": 50,
+      "checks": {
+        "stockCorrect": 12,
+        "camCorrect": 12,
+        "turns": 12,
+        "keys": 50,
+        "leaks": 0,
+        "verified": 10,
+        "wrong": 0
+      },
+      "total": {
+        "stock": {
+          "input": 474898,
+          "cached": 429339,
+          "uncached": 45559,
+          "output": 71,
+          "requests": 12,
+          "ms": 49094,
+          "retries": 0,
+          "fetches": 0,
+          "picturesRequested": 0
+        },
+        "cam": {
+          "input": 338522,
+          "cached": 240830,
+          "uncached": 97692,
+          "output": 1936,
+          "requests": 17,
+          "ms": 86579,
+          "retries": 0,
+          "fetches": 4,
+          "picturesRequested": 10
+        },
+        "delta": {
+          "input": -136376,
+          "cached": -188509,
+          "uncached": 52133,
+          "output": 1865,
+          "requests": 5,
+          "ms": 37485,
+          "retries": 0,
+          "fetches": 4,
+          "picturesRequested": 10
+        }
+      },
+      "changePercent": {
+        "input": -28.7,
+        "uncached": 114.4
+      },
+      "uncachedDelta": {
+        "firstUpload": 1684,
+        "laterUploads": 41113,
+        "followUpFirst": 2172,
+        "continuationsOnFetchTurns": 7164,
+        "otherContinuations": 0
+      },
+      "followUpUncached": {
+        "stock": 256,
+        "cam": 9592
+      },
+      "uploadAndFirstText": {
+        "stableToolsInstructionsAndCacheKey": true,
+        "unchangedItems": [7, 11, 13, 15, 17],
+        "firstChanged": [
+          "developer",
+          "user",
+          "user",
+          "user",
+          "user"
+        ],
+        "repeatedAssistantLines": [
+          null,
+          null,
+          null,
+          null,
+          null
+        ]
+      },
+      "requested": [
+        [],
+        [
+          [
+            6
+          ]
+        ],
+        [
+          [14, 13]
+        ],
+        [
+          [9, 10, 17, 18, 49, 50]
+        ],
+        [
+          [
+            3
+          ]
+        ],
+        [],
+        []
+      ],
+      "byTurn": [
+        [
+          "batch1",
+          17466,
+          0,
+          19150,
+          0,
+          1684
+        ],
+        [
+          "batch2",
+          24420,
+          17463,
+          20671,
+          0,
+          13714
+        ],
+        [
+          "batch3",
+          31379,
+          24417,
+          21820,
+          0,
+          14858
+        ],
+        [
+          "batch4",
+          38334,
+          31376,
+          22961,
+          14336,
+          1667
+        ],
+        [
+          "batch5",
+          45291,
+          38331,
+          24106,
+          6272,
+          10874
+        ],
+        ["text", 45320, 45288, 17944, 16640, 1272],
+        ["order", 45350, 45317, 55084, 54096, 955],
+        ["twins", 45388, 45347, 38116, 36539, 1536],
+        ["ambiguous", 45440, 45385, 41269, 36955, 4259],
+        ["position", 45474, 45437, 38891, 37674, 1180],
+        ["absent", 45510, 45471, 19247, 19074, 134],
+        ["unrelated", 45526, 45507, 19263, 19244, 0]
+      ]
+    },
+    {
+      "condition": "pilot HTTP CAM first",
+      "matchingPngFiles": 50,
+      "checks": {
+        "stockCorrect": 12,
+        "camCorrect": 12,
+        "turns": 12,
+        "keys": 50,
+        "leaks": 0,
+        "verified": 4,
+        "wrong": 0
+      },
+      "total": {
+        "stock": {
+          "input": 471707,
+          "cached": 430175,
+          "uncached": 41532,
+          "output": 71,
+          "requests": 12,
+          "ms": 51694,
+          "retries": 0,
+          "fetches": 0,
+          "picturesRequested": 0
+        },
+        "cam": {
+          "input": 297536,
+          "cached": 214061,
+          "uncached": 83475,
+          "output": 2043,
+          "requests": 16,
+          "ms": 87563,
+          "retries": 0,
+          "fetches": 3,
+          "picturesRequested": 4
+        },
+        "delta": {
+          "input": -174171,
+          "cached": -216114,
+          "uncached": 41943,
+          "output": 1972,
+          "requests": 4,
+          "ms": 35869,
+          "retries": 0,
+          "fetches": 3,
+          "picturesRequested": 4
+        }
+      },
+      "changePercent": {
+        "input": -36.9,
+        "uncached": 101
+      },
+      "uncachedDelta": {
+        "firstUpload": 4421,
+        "laterUploads": 16968,
+        "followUpFirst": 17346,
+        "continuationsOnFetchTurns": 3208,
+        "otherContinuations": 0
+      },
+      "followUpUncached": {
+        "stock": 256,
+        "cam": 20810
+      },
+      "uploadAndFirstText": {
+        "stableToolsInstructionsAndCacheKey": true,
+        "unchangedItems": [7, 10, 12, 14, 16],
+        "firstChanged": [
+          "user",
+          "user",
+          "user",
+          "user",
+          "user"
+        ],
+        "repeatedAssistantLines": [
+          null,
+          null,
+          null,
+          null,
+          null
+        ]
+      },
+      "requested": [
+        [],
+        [
+          [
+            6
+          ]
+        ],
+        [
+          [14, 13]
+        ],
+        [],
+        [
+          [
+            3
+          ]
+        ],
+        [],
+        []
+      ],
+      "byTurn": [
+        [
+          "batch1",
+          17385,
+          3712,
+          18094,
+          0,
+          4421
+        ],
+        [
+          "batch2",
+          24282,
+          17382,
+          19300,
+          6272,
+          6128
+        ],
+        [
+          "batch3",
+          31183,
+          24279,
+          20520,
+          6272,
+          7344
+        ],
+        [
+          "batch4",
+          38078,
+          31180,
+          21737,
+          13056,
+          1783
+        ],
+        [
+          "batch5",
+          44976,
+          38075,
+          22950,
+          14336,
+          1713
+        ],
+        ["text", 45005, 44973, 16907, 0, 16875],
+        ["order", 45035, 45002, 52174, 51084, 1057],
+        ["twins", 45073, 45032, 36251, 34666, 1544],
+        ["ambiguous", 45125, 45070, 17673, 17420, 198],
+        ["position", 45159, 45122, 36154, 35374, 743],
+        ["absent", 45195, 45156, 17880, 17704, 137],
+        ["unrelated", 45211, 45192, 17896, 17877, 0]
+      ]
+    },
+    {
+      "condition": "revised HTTP stock first",
+      "matchingPngFiles": 50,
+      "checks": {
+        "stockCorrect": 12,
+        "camCorrect": 12,
+        "turns": 12,
+        "keys": 50,
+        "leaks": 0,
+        "verified": 4,
+        "wrong": 0
+      },
+      "total": {
+        "stock": {
+          "input": 469733,
+          "cached": 424675,
+          "uncached": 45058,
+          "output": 71,
+          "requests": 12,
+          "ms": 245379,
+          "retries": 0,
+          "fetches": 0,
+          "picturesRequested": 0
+        },
+        "cam": {
+          "input": 272602,
+          "cached": 215309,
+          "uncached": 57293,
+          "output": 1987,
+          "requests": 16,
+          "ms": 198368,
+          "retries": 0,
+          "fetches": 3,
+          "picturesRequested": 4
+        },
+        "delta": {
+          "input": -197131,
+          "cached": -209366,
+          "uncached": 12235,
+          "output": 1916,
+          "requests": 4,
+          "ms": -47011,
+          "retries": 0,
+          "fetches": 3,
+          "picturesRequested": 4
+        }
+      },
+      "changePercent": {
+        "input": -42,
+        "uncached": 27.2
+      },
+      "uncachedDelta": {
+        "firstUpload": -2982,
+        "laterUploads": 10655,
+        "followUpFirst": 1363,
+        "continuationsOnFetchTurns": 3199,
+        "otherContinuations": 0
+      },
+      "followUpUncached": {
+        "stock": 256,
+        "cam": 4818
+      },
+      "uploadAndFirstText": {
+        "stableToolsInstructionsAndCacheKey": true,
+        "unchangedItems": [7, 10, 12, 14, 16],
+        "firstChanged": [
+          "user",
+          "user",
+          "user",
+          "user",
+          "user"
+        ],
+        "repeatedAssistantLines": [0, 0, 0, 0, 0]
+      },
+      "requested": [
+        [],
+        [
+          [
+            6
+          ]
+        ],
+        [
+          [14, 13]
+        ],
+        [],
+        [
+          [
+            3
+          ]
+        ],
+        [],
+        []
+      ],
+      "byTurn": [
+        [
+          "batch1",
+          17301,
+          0,
+          18031,
+          3712,
+          -2982
+        ],
+        [
+          "batch2",
+          24173,
+          17298,
+          18866,
+          6272,
+          5719
+        ],
+        [
+          "batch3",
+          31047,
+          24170,
+          19710,
+          11520,
+          1313
+        ],
+        [
+          "batch4",
+          37921,
+          31044,
+          20559,
+          12288,
+          1394
+        ],
+        [
+          "batch5",
+          44790,
+          37918,
+          21389,
+          12288,
+          2229
+        ],
+        ["text", 44819, 44787, 15013, 14080, 901],
+        ["order", 44849, 44816, 46489, 45402, 1054],
+        ["twins", 44887, 44846, 32453, 30875, 1537],
+        ["ambiguous", 44939, 44884, 15772, 15523, 194],
+        ["position", 44973, 44936, 32350, 31572, 741],
+        ["absent", 45009, 44970, 15977, 15803, 135],
+        ["unrelated", 45025, 45006, 15993, 15974, 0]
+      ]
+    },
+    {
+      "condition": "revised default CAM first",
+      "matchingPngFiles": 50,
+      "checks": {
+        "stockCorrect": 12,
+        "camCorrect": 12,
+        "turns": 12,
+        "keys": 50,
+        "leaks": 0,
+        "verified": 4,
+        "wrong": 0
+      },
+      "total": {
+        "stock": {
+          "input": 470773,
+          "cached": 425626,
+          "uncached": 45147,
+          "output": 71,
+          "requests": 12,
+          "ms": 128723,
+          "retries": 0,
+          "fetches": 0,
+          "picturesRequested": 0
+        },
+        "cam": {
+          "input": 273743,
+          "cached": 204129,
+          "uncached": 69614,
+          "output": 1991,
+          "requests": 16,
+          "ms": 294497,
+          "retries": 0,
+          "fetches": 3,
+          "picturesRequested": 4
+        },
+        "delta": {
+          "input": -197030,
+          "cached": -221497,
+          "uncached": 24467,
+          "output": 1920,
+          "requests": 4,
+          "ms": 165774,
+          "retries": 0,
+          "fetches": 3,
+          "picturesRequested": 4
+        }
+      },
+      "changePercent": {
+        "input": -41.9,
+        "uncached": 54.2
+      },
+      "uncachedDelta": {
+        "firstUpload": 712,
+        "laterUploads": 19106,
+        "followUpFirst": 1441,
+        "continuationsOnFetchTurns": 3208,
+        "otherContinuations": 0
+      },
+      "followUpUncached": {
+        "stock": 256,
+        "cam": 4905
+      },
+      "uploadAndFirstText": {
+        "stableToolsInstructionsAndCacheKey": true,
+        "unchangedItems": [7, 10, 12, 14, 16],
+        "firstChanged": [
+          "user",
+          "user",
+          "user",
+          "user",
+          "user"
+        ],
+        "repeatedAssistantLines": [0, 0, 0, 0, 0]
+      },
+      "requested": [
+        [],
+        [
+          [
+            6
+          ]
+        ],
+        [
+          [14, 13]
+        ],
+        [],
+        [
+          [
+            3
+          ]
+        ],
+        [],
+        []
+      ],
+      "byTurn": [
+        [
+          "batch1",
+          17378,
+          0,
+          18090,
+          0,
+          712
+        ],
+        [
+          "batch2",
+          24255,
+          17375,
+          18934,
+          10880,
+          1174
+        ],
+        [
+          "batch3",
+          31130,
+          24252,
+          19773,
+          11648,
+          1247
+        ],
+        [
+          "batch4",
+          38007,
+          31127,
+          20627,
+          11648,
+          2099
+        ],
+        [
+          "batch5",
+          44879,
+          38004,
+          21461,
+          0,
+          14586
+        ],
+        ["text", 44908, 44876, 15082, 14080, 970],
+        ["order", 44938, 44905, 46698, 45609, 1056],
+        ["twins", 44976, 44935, 32600, 31015, 1544],
+        ["ambiguous", 45028, 44973, 15848, 15594, 199],
+        ["position", 45062, 45025, 32504, 31724, 743],
+        ["absent", 45098, 45059, 16055, 15879, 137],
+        ["unrelated", 45114, 45095, 16071, 16052, 0]
+      ]
+    },
+    {
+      "condition": "revised default stock first",
+      "matchingPngFiles": 50,
+      "checks": {
+        "stockCorrect": 12,
+        "camCorrect": 12,
+        "turns": 12,
+        "keys": 50,
+        "leaks": 0,
+        "verified": 4,
+        "wrong": 0
+      },
+      "total": {
+        "stock": {
+          "input": 471012,
+          "cached": 429549,
+          "uncached": 41463,
+          "output": 71,
+          "requests": 12,
+          "ms": 58207,
+          "retries": 0,
+          "fetches": 0,
+          "picturesRequested": 0
+        },
+        "cam": {
+          "input": 280911,
+          "cached": 200464,
+          "uncached": 80447,
+          "output": 2017,
+          "requests": 16,
+          "ms": 92870,
+          "retries": 0,
+          "fetches": 3,
+          "picturesRequested": 4
+        },
+        "delta": {
+          "input": -190101,
+          "cached": -229085,
+          "uncached": 38984,
+          "output": 1946,
+          "requests": 4,
+          "ms": 34663,
+          "retries": 0,
+          "fetches": 3,
+          "picturesRequested": 4
+        }
+      },
+      "changePercent": {
+        "input": -40.4,
+        "uncached": 94
+      },
+      "uncachedDelta": {
+        "firstUpload": 4439,
+        "laterUploads": 29082,
+        "followUpFirst": 1457,
+        "continuationsOnFetchTurns": 4006,
+        "otherContinuations": 0
+      },
+      "followUpUncached": {
+        "stock": 256,
+        "cam": 5719
+      },
+      "uploadAndFirstText": {
+        "stableToolsInstructionsAndCacheKey": true,
+        "unchangedItems": [7, 10, 12, 14, 16],
+        "firstChanged": [
+          "user",
+          "user",
+          "user",
+          "user",
+          "user"
+        ],
+        "repeatedAssistantLines": [0, 0, 0, 0, 0]
+      },
+      "requested": [
+        [],
+        [
+          [
+            6
+          ]
+        ],
+        [
+          [14, 13]
+        ],
+        [],
+        [
+          [
+            3
+          ]
+        ],
+        [],
+        []
+      ],
+      "byTurn": [
+        [
+          "batch1",
+          17369,
+          3712,
+          18096,
+          0,
+          4439
+        ],
+        [
+          "batch2",
+          24254,
+          17366,
+          18938,
+          10880,
+          1170
+        ],
+        [
+          "batch3",
+          31139,
+          24251,
+          19780,
+          0,
+          12892
+        ],
+        [
+          "batch4",
+          38023,
+          31136,
+          20633,
+          0,
+          13746
+        ],
+        [
+          "batch5",
+          44907,
+          38020,
+          21473,
+          13312,
+          1274
+        ],
+        ["text", 44936, 44904, 15082, 14080, 970],
+        ["order", 44966, 44933, 48269, 46391, 1845],
+        ["twins", 45004, 44963, 34182, 32586, 1555],
+        ["ambiguous", 45056, 45001, 16641, 16383, 203],
+        ["position", 45090, 45053, 34095, 33310, 748],
+        ["absent", 45126, 45087, 16853, 16672, 142],
+        ["unrelated", 45142, 45123, 16869, 16850, 0]
+      ]
+    }
+  ],
+  "revisions": {
+    "seed": 11813,
+    "images": 24,
+    "results": [
+      {
+        "condition": "original",
+        "matchedPngs": 24,
+        "candidates": [2, 11, 21],
+        "priorPinLeaks": 0,
+        "clarification": false,
+        "codesInFirstAnswer": 3,
+        "actions": [
+          {
+            "name": "unspecified",
+            "calls": [
+              [2, 11, 21]
+            ],
+            "sent": [2, 11, 21],
+            "ok": false
+          },
+          {
+            "name": "middle",
+            "calls": [],
+            "sent": [],
+            "ok": true
+          },
+          {
+            "name": "last-first",
+            "calls": [],
+            "sent": [],
+            "ok": true
+          }
+        ]
+      },
+      {
+        "condition": "revised",
+        "matchedPngs": 24,
+        "candidates": [2, 11, 21],
+        "priorPinLeaks": 0,
+        "clarification": true,
+        "codesInFirstAnswer": 0,
+        "actions": [
+          {
+            "name": "unspecified",
+            "calls": [],
+            "sent": [],
+            "ok": true
+          },
+          {
+            "name": "middle",
+            "calls": [
+              [
+                11
+              ]
+            ],
+            "sent": [
+              11
+            ],
+            "ok": true
+          },
+          {
+            "name": "last-first",
+            "calls": [
+              [21, 2]
+            ],
+            "sent": [21, 2],
+            "ok": true
+          }
+        ]
+      },
+      {
+        "condition": "revised after compaction",
+        "matchedPngs": 24,
+        "candidates": [2, 11, 21],
+        "priorPinLeaks": 0,
+        "clarification": true,
+        "codesInFirstAnswer": 0,
+        "actions": [
+          {
+            "name": "unspecified",
+            "calls": [],
+            "sent": [],
+            "ok": true
+          },
+          {
+            "name": "middle",
+            "calls": [
+              [
+                11
+              ]
+            ],
+            "sent": [
+              11
+            ],
+            "ok": true
+          },
+          {
+            "name": "last-first",
+            "calls": [
+              [21, 2]
+            ],
+            "sent": [21, 2],
+            "ok": true
+          }
+        ]
+      }
+    ]
+  },
+  "generalChecks": {
+    "bySuite": {
+      "v01-placeholder": {
+        "cases": 6,
+        "passed": 5,
+        "checks": 48,
+        "passedChecks": 47,
+        "turns": 36
+      },
+      "v01-needs": {
+        "cases": 6,
+        "passed": 4,
+        "checks": 30,
+        "passedChecks": 24,
+        "turns": 29
+      },
+      "v03-auto": {
+        "cases": 6,
+        "passed": 4,
+        "checks": 120,
+        "passedChecks": 112,
+        "turns": 84
+      },
+      "v08-features": {
+        "cases": 6,
+        "passed": 2,
+        "checks": 168,
+        "passedChecks": 160,
+        "turns": 96
+      },
+      "all": {
+        "cases": 24,
+        "passed": 15,
+        "checks": 366,
+        "passedChecks": 343,
+        "turns": 245
+      }
+    },
+    "failedChecks": [
+      [
+        "v08-features-gpt-6-sol-zh",
+        [
+          "cQuiet"
+        ]
+      ],
+      [
+        "v08-features-gpt-6-sol-en",
+        [
+          "kRatedCloseUp"
+        ]
+      ],
+      [
+        "v08-features-gpt-6-luna-zh",
+        [
+          "kRatedCloseUp"
+        ]
+      ],
+      [
+        "v08-features-gpt-6-luna-en",
+        [
+          "linesForAll",
+          "recallFromNotes",
+          "kRatedCloseUp",
+          "placesClean",
+          "cSheetIsCharacter"
+        ]
+      ],
+      [
+        "v03-auto-gpt-6-luna-zh",
+        [
+          "B_byLookAnswers5",
+          "C_cornerAnswers5",
+          "D_pairAnswers12"
+        ]
+      ],
+      [
+        "v03-auto-gpt-6-luna-en",
+        [
+          "B_detailAnswers7",
+          "B_byLookAnswers5",
+          "B_sumAnswers10",
+          "C_cornerAnswers5",
+          "D_pairAnswers12"
+        ]
+      ],
+      [
+        "v01-placeholder-gpt-6-luna-zh",
+        [
+          "recheckAnswersFromImage"
+        ]
+      ],
+      [
+        "v01-needs-gpt-6-luna-zh",
+        [
+          "panelRecognizesVideoAfterFollowups",
+          "answersColor"
+        ]
+      ],
+      [
+        "v01-needs-gpt-6-luna-en",
+        [
+          "panelRecognizesVideoAfterFollowups",
+          "panelRecognizesVideoDirectly",
+          "videoRechecked",
+          "answersColor"
+        ]
+      ]
+    ]
+  }
+}

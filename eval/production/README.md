@@ -2,6 +2,8 @@
 
 **English** · [简体中文](README_CN.md) · [Run data](orders.json) · [SDK](../../sdk/README.md)
 
+**Follow-up** · [Why uncached input rose 84.9% and how the revised build handles multiple versions](cache.md). The original comparison follows.
+
 This controlled Windows test used live Codex and Gemini clients with synthetic orders. Both arms of the 50-page comparison answered correctly. With CAM, Codex fetched just the pages it needed for precise questions. The chat took longer and used more uncached input.
 
 ## What counts as a mistake?

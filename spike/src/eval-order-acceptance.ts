@@ -85,7 +85,8 @@ async function measure(top:string,pages:Pages,on:boolean) {
     'mcp_servers.codex_attachment_manager.default_tools_approval_mode="approve"',
     ] : []),
   ];
-  const engine=spawn(process.execPath,[import.meta.filename,"--monitor","--port",String(port),"--stay"],{
+  const engine=spawn(process.execPath,[import.meta.filename,"--monitor","--port",String(port),"--stay",
+    ...(flags.includes("--force-http")?["--force-http"]:[])],{
     env:{...process.env,...env,CAM_ORDER_AUDIT:wire},windowsHide:true,stdio:"ignore"});
   let server:AppServer|undefined;
   const sessions:string[]=[],steps:any[]=[];
@@ -106,7 +107,7 @@ async function measure(top:string,pages:Pages,on:boolean) {
     await app.request("thread/name/set",{threadId:id,name:"[CAM test] Order screen acceptance"});
     const fetches=()=>lines(join(data,"plugin-server.jsonl")).filter(row=>row.event==="fetch" && row.threadId===id);
     for(const task of questions(pages)) {
-      if (flags.includes("--compact") && task.name==="order") {
+      if (flags.includes("--compact") && (task.name==="order" || task.name==="unspecified")) {
         const before=app.notifications.length,at=Date.now();
         await app.request("thread/compact/start",{threadId:id});
         const start=await app.waitFor(n=>n.method==="turn/started" && n.params.threadId===id &&
@@ -134,7 +135,7 @@ async function measure(top:string,pages:Pages,on:boolean) {
       const raw=String(turn.reply);
       const plain=raw.replace(/^\s*\[\/\/\]: # \(cam .*?\)\s*$/gm,"").trim().toLowerCase();
       const digits=plain.match(/(?<!\d)\d{4}(?!\d)/g)??[];
-      const ok=task.name==="unspecified" ? digits.length===0 :
+      const ok=task.name==="unspecified" ? digits.length===0 && /(?:which|specify|clarify|mean|want|哪|指定|确认)/i.test(plain) :
         task.expected.length===0 ? plain.split(/\s+/).length===2 :
         /^\d+$/.test(task.expected[0]) ? JSON.stringify(digits)===JSON.stringify(task.expected) :
           plain.replace(/[.!\s]+$/,"")===task.expected[0];
@@ -151,6 +152,7 @@ async function measure(top:string,pages:Pages,on:boolean) {
       }));
       const labels=on?out.flatMap(row=>row.fetched.map((e:any)=>[e.id,mapped(e.hash)])):[];
       const result={step:task.name,ok,targets:task.targets.map(i=>i+1),leaks,ids,sent:on?sent:null,labels,
+        ...(on?{audit:out.map(r=>r.audit)}:{}),
         input:sum("inputTokens"),cached:sum("cachedInputTokens"),uncached:sum("inputTokens")-sum("cachedInputTokens"),output:sum("outputTokens"),
         requests:updates.length,ms:turn.ms,tools:turn.tools.length,retries:turn.errors.length};
       steps.push({...result,plain,usage:updates});
@@ -175,11 +177,30 @@ async function measure(top:string,pages:Pages,on:boolean) {
 }
 if(flags.includes("--monitor") && process.env.CAM_ORDER_AUDIT){
   const path=process.env.CAM_ORDER_AUDIT;
+  // Compare the shape of successive full requests locally. Do not store
+  // model input, tools, instructions, credentials, or any of their digests.
+  let previous:{items:string[];tools:string;instructions:string;key:string}|undefined;
+  const hash=(value:unknown)=>createHash("sha256").update(JSON.stringify(value??null)).digest("hex");
   await runProxy(undefined,raw=>{
     const q=JSON.parse(raw);
     if(!Array.isArray(q.input)||q.generate===false)return;
     const refs=findImages(q.input);
+    const next={items:q.input.map(hash),tools:hash(q.tools),instructions:hash(q.instructions),key:hash(q.prompt_cache_key)};
+    let prefix=0;
+    while(previous && prefix<next.items.length && previous.items[prefix]===next.items[prefix])prefix++;
+    const assistantNotes=q.input.flatMap((m:any)=>m?.role==="assistant" && Array.isArray(m.content)
+      ? m.content.map((p:any)=>typeof p?.text==="string" ? p.text.match(/^\[\/\/\]: # \(cam IMG-/gm)?.length??0 : 0) : []
+    ).reduce((n:number,count:number)=>n+count,0);
+    const audit=previous && !q.previous_response_id ? {
+      assistantNotes,
+      prefix,items:next.items.length,previous:previous.items.length,
+      toolsSame:next.tools===previous.tools,instructionsSame:next.instructions===previous.instructions,
+      keySame:next.key===previous.key,
+      firstDifferent:q.input[prefix]?.role??q.input[prefix]?.type??null,
+    }:null;
+    previous=q.previous_response_id?undefined:next;
     appendFileSync(path,JSON.stringify({delta:!!q.previous_response_id,images:refs.map(r=>r.contentId),
+      audit,
       fetched:refs.filter(r=>r.fetchedId).map(r=>({id:r.fetchedId,hash:r.contentId}))})+"\n");
   });
 }else{
@@ -187,13 +208,14 @@ if(flags.includes("--monitor") && process.env.CAM_ORDER_AUDIT){
   assert.equal(TEST_MODEL,"gpt-6.2-sol");assert.equal(TEST_EFFORT,"low");
   const seed=Number(flags.find(v=>v.startsWith("--seed="))?.slice(7)??73021);
   assert.ok(Number.isSafeInteger(seed));
-  if(flags.includes("--revisions"))
-    assert.ok(!flags.includes("--large") && !flags.includes("--compact"), "Use --revisions with three batches of eight and no compaction");
+  if(flags.includes("--revisions")) assert.ok(!flags.includes("--large"), "Use --revisions with three batches of eight");
   const count=flags.includes("--large")?50:24;
   const top=join(root,"local","order-acceptance");mkdirSync(top,{recursive:true});
   const dir=mkdtempSync(join(top,"run-"));
   const arms=flags.includes("--cam-only")?[true]:flags.includes("--stock-first")?[false,true]:[true,false];
-  log({dir:dir.split(/[\\/]/).at(-1),count,seed,arms});
+  const settings={count,seed,arms,http:flags.includes("--force-http"),compact:flags.includes("--compact"),revisions:flags.includes("--revisions")};
+  save(join(dir,"settings.json"),settings);
+  log({dir:dir.split(/[\\/]/).at(-1),...settings});
   const pages=await capturePages(join(dir,"screens"),count,seed,flags.includes("--revisions"));
   save(join(dir,"pages.json"),pages);
   for(const arm of arms)await measure(dir,pages,arm);
