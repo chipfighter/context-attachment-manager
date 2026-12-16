@@ -43,7 +43,7 @@ for (const mode of ["upload", "read_file"]) for (const size of [21, 50]) {
         writeFileSync(path, Buffer.from(data, "base64"));
         return path;
       });
-      next.ask([title, ...paths].join("\n"));
+      next.askFiles(title, paths);
       for (const [i, path] of paths.entries()) {
         await observe(next);
         next.call("read_file", {Path: path}, "Showing binary file of type image/png", batch[i]);

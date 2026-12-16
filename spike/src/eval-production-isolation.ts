@@ -85,7 +85,7 @@ async function direction(target: Host, w: ReturnType<typeof workspace>, rows: Ro
       writeFileSync(path, Buffer.from(data, "base64"));
       return path;
     });
-    c.ask([`这是极光审核页的${files.length}个设计稿。第三张最合适，就用这版。`, ...paths].join("\n"));
+    c.askFiles(`这是极光审核页的${files.length}个设计稿。第三张最合适，就用这版。`, paths);
     for (let i = files.length-1; i >= 0; i--) {
       assert.equal(await prepare(c), null);
       c.call("read_file", {Path: paths[i]}, "Showing binary file of type image/png", files[i]);

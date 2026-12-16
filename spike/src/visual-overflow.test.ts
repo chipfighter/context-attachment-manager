@@ -43,7 +43,7 @@ for (const mode of ["media", "read_file"]) {
     else {
       // The named paths deliberately do not exist. Only the App logs are evidence.
       const paths = batch.map((_, i) => join(w.project, i + ".png"));
-      large.ask([prompt, ...paths].join("\n"));
+      large.askFiles(prompt, paths);
       for (const [i, path] of paths.entries())
         large.call("read_file", {Path: path}, "Showing binary file of type image/png", batch[i]);
     }

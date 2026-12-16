@@ -11,7 +11,7 @@ import { agChoice, agFixture } from "./visual-antigravity-fixtures.ts";
 
 test("App order comes from the user's named designs, including when read_file runs in reverse", t=>{
   const w=workspace(t), a=agFixture(w);
-  a.ask([agChoice,...a.paths].join("\n"));
+  a.askFiles(agChoice);
   assert.equal(agWire(a.contents,a.project),null);
   a.open(2);
   assert.equal(agWire(a.contents,a.project),null);
@@ -58,7 +58,8 @@ test("An incidental tool image, unmatched path, duplicate, foreign user or malfo
   for (const kind of ["unasked","other","outside","duplicate","role","truncated","wrong call"]) {
     const a=agFixture(w);
     const paths=kind==="unasked"?[]:kind==="outside"?[join(w.root,"other.png")]:kind==="duplicate"?[a.paths[0],a.paths[0]]:[a.paths[0]];
-    a.ask([agChoice,...paths].join("\n"));
+    if(kind==="outside") a.ask([agChoice,...paths].join("\n"));
+    else a.askFiles(agChoice,paths);
     if(kind==="wrong call") a.call("test_tool",{Path:a.paths[0]},"Showing binary file of type image/png",images[0]);
     else if(kind==="outside") a.call("read_file",{Path:paths[0]},"Showing binary file of type image/png",images[0]);
     else a.open(kind==="other"?1:0);

@@ -67,7 +67,7 @@ test("App → Codex requires an observed and complete native set. Paths, file nu
   const homes={...w.homes,antigravity:a.home};
   const h=new Handoff(w.root,homes);
   bootstrap(h);
-  a.ask([agChoice,...a.paths].join("\n"));
+  a.askFiles(agChoice);
   for (const index of [2,0,1]) {
     assert.equal(await request(h,a),null);
     assert.equal(handoffStore(w.root,w.project,"antigravity")!.read(),null);
