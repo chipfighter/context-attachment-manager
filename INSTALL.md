@@ -14,26 +14,82 @@ Install for the agent the user is talking to you in, and only that one. Which ag
 
 If the user names **Google Antigravity App**, go straight to [its setup instructions](#google-antigravity-app). It uses a dedicated launch command. Skip shell detection and give the user the printed commands to start CAM and the app.
 
-1. **Find the agent.** Run `env` (`Get-ChildItem Env:` in PowerShell) and look for these variables, which each agent sets for the commands you run:
-
-   | Variable | Agent | Section |
-   |---|---|---|
-   | `CODEX_THREAD_ID` | Codex | [Codex](#codex) |
-   | `CLAUDECODE=1` | Claude Code | [Claude Desktop](#claude-desktop) |
-   | `CODEBUDDY=1` | WorkBuddy (CodeBuddy's agent) | [Other agents](#other-agents) |
-   | `OPENCODE=1` | OpenCode | [Other agents](#other-agents) |
-   | `GEMINI_CLI=1` | Gemini CLI | [Other agents](#other-agents) |
-   | `PI_SESSION_ID` | pi | [Other agents](#other-agents) |
-   | `DSH_SHELL=1` | DeepSeek Harness | [Other agents](#other-agents) |
-   | `HERMES_SESSION_ID` / `HERMES_SESSION_KEY` / `HERMES_INTERACTIVE=1` | Hermes Agent | [Other agents](#other-agents) |
-   | `QWEN_CODE=1` | Qwen Code | [Other agents](#other-agents) |
-   | `CLINE_ACTIVE=true` | Cline | [Other agents](#other-agents) |
-   | `KILO=1` | Kilo Code | [Other agents](#other-agents) |
-   | `GOOSE_TERMINAL=1` | goose | [Other agents](#other-agents) |
-
-   If none matches, or more than one, ask the user which agent this is. For the other agents, `cam detect` (below) checks the same variables and prints the exact command to run next.
+1. **Find the agent.** Use [the local check](#find-the-agent) below. Only print the platform name. Never dump the environment, print variable values or ask the user to share them. They can include credentials and session IDs.
+   - For `codex`, follow [Codex](#codex). For `claude`, follow [Claude Desktop](#claude-desktop). For any other match, follow [Other agents](#other-agents).
+   - If there is no output, multiple agents match or detection fails, ask the user which agent they are using before installing. CodeBuddy alone does not identify WorkBuddy. The standalone CodeBuddy CLI has no adapter.
 2. **Follow that section only**, and run the commands yourself. Do not edit the agent's settings by hand: the commands back them up and record what they wrote, so they can be undone.
 3. **When you are done**, tell the user the one step left for them: restart the agent (in Claude Desktop, start a new session in the Code tab). For Codex and Claude Desktop, also tell them how to open the panel (see [Open the panel](#open-the-panel)); the other agents have no panel, and there is nothing to open.
+
+### Find the agent
+
+If you already have a trusted CAM checkout, run the filtered `cam detect` command from its root. The full response can include local settings in `next`.
+
+**Windows PowerShell**
+
+```powershell
+(.\cam.cmd detect | Out-String | ConvertFrom-Json).platform
+```
+
+**macOS and Linux**
+
+```sh
+sh ./cam detect | sed -n 's/^  "platform": "\([a-z-]*\)",$/\1/p'
+```
+
+If you do not have the source or a compatible Node runtime yet, use the matching check below. It runs locally without installing anything.
+
+**Windows PowerShell**
+
+```powershell
+& {
+    $agents = @(
+        if ($env:CODEX_THREAD_ID) { 'codex' }
+        if ($env:CLAUDECODE -eq '1') { 'claude' }
+        if ($env:CODEBUDDY -eq '1') {
+            if ((Test-Path Env:WORKBUDDY_*) -or $env:CODEBUDDY_CONFIG_DIR -match 'workbuddy' -or
+                $env:CODEBUDDY_NODE_BIN -match 'workbuddy' -or $env:ACC_PRODUCT_CONFIG_PATH -match 'workbuddy') {
+                'workbuddy'
+            } else { 'codebuddy' }
+        }
+        if ($env:OPENCODE -eq '1') { 'opencode' }
+        if ($env:GEMINI_CLI -eq '1') { 'gemini-cli' }
+        if ($env:PI_SESSION_ID -or $env:PI_PROVIDER) { 'pi' }
+        if ($env:DSH_SHELL -eq '1') { 'dsh' }
+        if ($env:HERMES_SESSION_ID -or $env:HERMES_SESSION_KEY -or $env:HERMES_INTERACTIVE -eq '1') { 'hermes' }
+        if ($env:QWEN_CODE -eq '1') { 'qwen-code' }
+        if ($env:CLINE_ACTIVE -ceq 'true') { 'cline' }
+        if ($env:KILO -eq '1') { 'kilo-code' }
+        if ($env:GOOSE_TERMINAL -eq '1') { 'goose' }
+    )
+    if ($agents.Count -eq 1 -and $agents[0] -ne 'codebuddy') { $agents[0] }
+}
+```
+
+**macOS and Linux**
+
+```sh
+awk '
+function add(id) { count++; agent = id }
+BEGIN {
+    if (length(ENVIRON["CODEX_THREAD_ID"])) add("codex")
+    if (ENVIRON["CLAUDECODE"] == "1") add("claude")
+    if (ENVIRON["CODEBUDDY"] == "1") {
+        for (key in ENVIRON) if (key ~ /^WORKBUDDY_/) wb = 1
+        paths = ENVIRON["CODEBUDDY_CONFIG_DIR"] " " ENVIRON["CODEBUDDY_NODE_BIN"] " " ENVIRON["ACC_PRODUCT_CONFIG_PATH"]
+        add(wb || tolower(paths) ~ /workbuddy/ ? "workbuddy" : "codebuddy")
+    }
+    if (ENVIRON["OPENCODE"] == "1") add("opencode")
+    if (ENVIRON["GEMINI_CLI"] == "1") add("gemini-cli")
+    if (length(ENVIRON["PI_SESSION_ID"]) || length(ENVIRON["PI_PROVIDER"])) add("pi")
+    if (ENVIRON["DSH_SHELL"] == "1") add("dsh")
+    if (length(ENVIRON["HERMES_SESSION_ID"]) || length(ENVIRON["HERMES_SESSION_KEY"]) || ENVIRON["HERMES_INTERACTIVE"] == "1") add("hermes")
+    if (ENVIRON["QWEN_CODE"] == "1") add("qwen-code")
+    if (ENVIRON["CLINE_ACTIVE"] == "true") add("cline")
+    if (ENVIRON["KILO"] == "1") add("kilo-code")
+    if (ENVIRON["GOOSE_TERMINAL"] == "1") add("goose")
+    if (count == 1 && agent != "codebuddy") print agent
+}'
+```
 
 ## Codex
 
@@ -107,13 +163,13 @@ Most of them need [Node.js 24 or later](https://nodejs.org) (`node --version`) a
 git clone --depth 1 https://github.com/chipfighter/context-attachment-manager.git "$HOME/context-attachment-manager"
 ```
 
-Then let it find the agent and print the command to run:
+If you still need to identify the agent, use [the filtered check](#find-the-agent) from the cloned folder. For WorkBuddy, OpenCode, Gemini CLI, pi, Qwen Code, Cline, Kilo Code and goose, replace `<agent>` with the confirmed platform name and run the following command. For Cherry Studio, DeepSeek Harness (`dsh`) and Hermes Agent (`hermes`), use their individual instructions below.
 
 ```bash
-node "$HOME/context-attachment-manager/plugin/src/cam.ts" detect
+node "$HOME/context-attachment-manager/plugin/src/cam.ts" connect <agent> --apply
 ```
 
-Run the command it prints under `next`, then restart the agent. What that command does for each agent:
+Restart the agent after setup.
 
 - **WorkBuddy**: `cam connect workbuddy --apply` sets `CODEBUDDY_BASE_URL` under `env` in `~/.workbuddy/settings.json` and adds the plugin's MCP server (with `"alwaysLoad": true` so `cam_view_image` is exposed from turn 1 rather than deferred behind ToolSearch) to `~/.workbuddy/.mcp.json`. A relay address set there before stays the destination.
 - **OpenCode**: `cam connect opencode --apply` sets `options.baseURL` of the provider your `model` uses (or `--provider <id>`) in `~/.config/opencode/opencode.json`, and adds the MCP server under `mcp`. A config file with comments is not changed; the command says so, and `cam connect opencode` without `--apply` prints the steps instead.
@@ -219,6 +275,31 @@ To change the limit, set the environment variable `CAM_MAX_BODY_MIB` to a whole 
 - **Codex**: open a task, click **Toggle side panel** at the top right, open a new tab with **+**, and choose **Context Assets** under **Plugins and MCPs**. If it isn't there, restart Codex once.
 - **Claude Desktop**: once a session in the Code tab has images, the panel opens by itself in the built-in browser, next to the conversation. Type `/cam` and send it to open it any time. If `/cam` is your first message in a new session, the prompt box may say the command doesn't exist: send it anyway.
 
+## Usage statistics
+
+Open **Stats** at the top of the Codex or Claude Code panel. On narrow screens, select the bar chart icon. Choose 7 or 30 days and select a bar for a daily count. Close the view to return to your images.
+
+From a CAM source checkout, use the following commands. In Windows PowerShell replace `./cam` with `.\cam.cmd`.
+
+```sh
+./cam stats
+./cam stats --days 7 --json
+./cam doctor
+```
+
+`stats` accepts 1 to 30 local calendar days, including today. It reads the same counters as the panel. The default is 30 days. `--json` includes daily values and totals. A partial result means some counters could not be recorded or read.
+
+- **Images processed and omitted** count occurrences in measured requests. An old image omitted on five requests counts five times. An image already absent from a WebSocket update adds nothing.
+- **Net request body reduction** compares decoded request bytes before and after CAM, including the cost of inserted text and originals. The CLI reports growth as a negative reduction. This measures body size only. Network traffic, token usage and bills can differ.
+- **Originals fetched** counts images returned by the image tool, including individual results in a batch. The subset after compaction counts images marked as dropped from context in Codex or Claude Code. Panel previews, missing images and PDF page markers do not count.
+- **Originals sent across agents** counts images included in delivered handoff requests. A text briefing adds no images. This counts transmissions, so repeated deliveries can count again.
+
+Tracking starts with v0.19.0. Each CAM data directory has its own totals across sessions. The engine measures completed HTTP transfers with a successful status and completed managed WebSocket responses. A completed transfer does not confirm the model used the image. The standalone SDK and native DeepSeek Harness and Hermes plugins do not feed this view.
+
+Stats are local and best effort. Only dates and counters are kept under `state/usage` in the [data directory](#your-data). Old days are removed on subsequent writes. CAM does not reconstruct usage from earlier chats. To clear the counters, quit clients using CAM, let the engine stop and remove only that subdirectory.
+
+`doctor` checks the local engine and Codex connection settings and suggests recovery steps. It does not change settings or contact your model provider. With a custom engine port, use `./cam doctor --port 17891` with your own port number.
+
 ## Update
 
 From version 0.13 on, the plugin keeps itself up to date in Codex and Claude Code when it was installed from GitHub (the one command, the Plugins page, or the `claude plugin` commands above). About once a day it asks GitHub for the latest release and, when it is new, installs it in the background with the agent's own command line. Codex uses it after it restarts; in Claude Desktop, new sessions use it. Running tasks and sessions are not interrupted. The check carries nothing about you. An install from a local folder is not updated this way.
@@ -252,6 +333,8 @@ curl -fsSL https://github.com/chipfighter/context-attachment-manager/releases/la
 ```
 
 **If Codex can't connect** and its errors mention `localhost:17891` (for example, the plugin was removed without disabling it first), run the uninstall command above and restart Codex.
+
+**Custom providers** · If an older uninstall left a local CAM address in place, run the current uninstall command again. It can restore the original address from intact CAM markers without an installed plugin. It keeps addresses you changed later. If the markers are damaged, compare the affected settings with your local backup before editing. Avoid sharing config files, which can contain credentials.
 
 ### Claude Desktop
 

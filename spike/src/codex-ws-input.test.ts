@@ -7,6 +7,7 @@ import test from "node:test";
 import { rewriteCodexInput } from "../../plugin/src/adapters/codex/engine.ts";
 import { rewriteWsInput, type WsContext, type WsPrefix } from "../../plugin/src/adapters/codex/ws-input.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
+import { requestUsage } from "../../plugin/src/core/engine/request-usage.ts";
 import { featureNote } from "../../plugin/src/core/words.ts";
 import { blue, line, red, startThread, THREAD, turn, upload } from "./testfixtures.ts";
 
@@ -227,6 +228,13 @@ test("a matched compaction is applied once, and the delta cannot cross a new bou
     line("compacted", { replacement_history: [c1] }));
   const base = send([c1, first]);
   assert.equal(base.report.compacted.listed, 1);
+  const bytesReduced = Buffer.byteLength(frame([c1, first])) - Buffer.byteLength(base.text);
+  assert(bytesReduced < 0);
+  for (const full of [base, send([c1, first])]) {
+    assert.deepEqual(requestUsage(full.report, Buffer.byteLength(frame([c1, first])), Buffer.byteLength(full.text)), {
+      requests: 1, images: 0, omitted: 0, handoffImages: 0, bytesReduced,
+    });
+  }
   assert.equal(rewriteWsInput(frame([{ ...c1, id: "unknown" }, first]), ctx).ok, false);
   append(call("a"), output("a", [image(blue)]));
   const d = send([output("a", [image(blue)])], base.prefix);

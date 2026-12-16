@@ -16,6 +16,7 @@ import { claudeSelectionDirOf, dataDir, pixelCacheDirOf } from "./core/paths.ts"
 import { setPixelCache } from "./core/pixels.ts";
 import { ensureAutoDefault, ensureStableIds, stableIdTimes } from "./core/selection.ts";
 import { startUpdater } from "./core/update.ts";
+import { recordUsage } from "./core/usage.ts";
 import { claudeFetchWords, fetchedLabel, fetchWords, pdfMarker } from "./core/words.ts";
 import { DEFAULT_PORT, versionOf } from "./engine.ts";
 import { fetchToolFor, logMcp, type Json, type McpHost } from "./mcp-core.ts";
@@ -66,6 +67,7 @@ export function callClaudeTool(name: string, args: Json, options: ClaudePanelOpt
     }
     const content: Json[] = [];
     const found: string[] = [];
+    let fetched = 0, afterCompaction = 0;
     for (const asked of ids) {
       const pdf = pdfId(asked) ? index.pdfs.find((candidate) => candidate.id === pdfId(asked)) : undefined;
       if (pdfId(asked)) {
@@ -83,7 +85,10 @@ export function callClaudeTool(name: string, args: Json, options: ClaudePanelOpt
       if (!parts) { content.push({ type: "text", text: words.unavailable(id) }); continue; }
       content.push({ type: "text", text: fetchedLabel(image, lang) }, { type: "image", data: parts[2], mimeType: parts[1] });
       found.push(id);
+      fetched++;
+      if (image.compacted) afterCompaction++;
     }
+    recordUsage({ fetched, afterCompaction }, options.dataRoot);
     logMcp({ event: "fetch", host: "claude", sessionId, ids, found, ...(pages ? { pages } : {}) });
     return { content, isError: ids.length > 0 && !found.length };
   }

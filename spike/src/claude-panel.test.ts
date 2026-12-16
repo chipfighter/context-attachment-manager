@@ -15,6 +15,7 @@ import { claudeNeedsRewrite, rewriteClaudeBody } from "../../plugin/src/adapters
 import { claudePanelApi, claudePanelPage } from "../../plugin/src/adapters/claude/panel-web.ts";
 import { ownRequest } from "../../plugin/src/core/engine/transport.ts";
 import { ensureAutoDefault } from "../../plugin/src/core/selection.ts";
+import { readUsage, recordUsage } from "../../plugin/src/core/usage.ts";
 import { pngC, usualRequest, usualSession } from "./claude-fixtures.ts";
 
 process.env.CAM_LANG = "zh";
@@ -58,6 +59,24 @@ test("the panel API answers only the panel: our header, no browser Origin, a ses
   assert.equal(get("/__cam/claude/panel?session=nope", options).status, 400);
   assert.equal(get(`/__cam/claude/other?session=${session}`, options).status, 404);
   assert.equal(claudePanelApi("POST", `/__cam/claude/select?session=${session}`, panelHeaders, null, options).status, 413);
+});
+
+test("usage is a separate read-only panel request with the usual origin, header and session checks", () => {
+  const { options } = setup();
+  recordUsage({ requests: 3, images: 8, omitted: 5, bytesReduced: 123456789 }, options.dataRoot);
+  const path = `/__cam/claude/stats?session=${session}`;
+  const { status, body } = get(path, options);
+  assert.equal(status, 200);
+  assert.equal(body.totals.bytesReduced, 123456789);
+  assert.equal(body.daily.length, 30);
+  assert.doesNotMatch(JSON.stringify(body), /11111111-2222|What are these/);
+  assert.doesNotMatch(JSON.stringify(get(`/__cam/claude/panel?session=${session}`, options).body), /123456789|handoffImages/);
+  for (const headers of [{ host: panelHeaders.host }, { ...panelHeaders, host: "evil.example" }, { ...panelHeaders, origin: "https://example.com" }]) {
+    assert.equal(claudePanelApi("GET", path, headers, "", options).status, 403);
+  }
+  assert.equal(get("/__cam/claude/stats", options).status, 400);
+  assert.equal(get("/__cam/claude/stats?session=nope", options).status, 400);
+  assert.equal(post(path, {}, options).status, 404);
 });
 
 test("the panel's data for a session: images, turns, title, the language", () => {
@@ -121,6 +140,7 @@ test("cam_view_image works only with automatic selection on, and returns the ori
   // The startup session alone cannot identify a request after /clear or /resume.
   const unresolved = callClaudeTool("cam_view_image", { ids: ["IMG-003"] }, options, { CLAUDE_CODE_SESSION_ID: session });
   assert.equal(unresolved.isError, true);
+  assert.equal(readUsage(options.dataRoot).totals.fetched, 1);
   assert.ok(unresolved.content.every((block: any) => block.type === "text"));
 });
 
@@ -170,9 +190,8 @@ test("the panel page is the Codex panel.html with the engine bridge before its o
   assert.ok(bridge > 0 && own > bridge);
 });
 
-test("the Claude browser bridge uses the app language and notifies an already open panel when it changes", async () => {
+function browserBridge(fetch: (path: string, init: RequestInit) => Promise<unknown>) {
   const script = readFileSync(new URL("../../plugin/src/panel/panel-web.js", import.meta.url), "utf8");
-  let language = "ja";
   const messages: any[] = [];
   const window = {
     innerHeight: 700,
@@ -181,8 +200,27 @@ test("the Claude browser bridge uses the app language and notifies an already op
     dispatchEvent: (event: MessageEvent) => { messages.push(event.data); return true; },
     camHost: null as any,
   };
-  new Function("window", "navigator", "location", "fetch", "MessageEvent", script)(window, { language: "en-US" }, { search: `?session=${session}` }, async () => ({ ok: true, json: async () => ({ lang: language }) }), MessageEvent);
-  const flush = () => new Promise(resolve => setImmediate(resolve));
+  new Function("window", "navigator", "location", "fetch", "MessageEvent", script)(window, { language: "en-US" }, { search: `?session=${session}` }, fetch, MessageEvent);
+  return { window, messages };
+}
+const flush = () => new Promise(resolve => setImmediate(resolve));
+
+test("the Claude bridge delivers usage only in panel metadata", async () => {
+  const stats = { totals: { requests: 48 }, daily: [], partial: true };
+  const { window, messages } = browserBridge(async (path, init) => {
+    assert.equal(path, `/__cam/claude/stats?session=${session}`);
+    assert.equal(init.method ?? "GET", "GET");
+    assert.equal(new Headers(init.headers).get("x-cam-panel"), "1");
+    return { ok: true, json: async () => stats };
+  });
+  window.camHost.post({ id: 1, method: "tools/call", params: { name: "cam_stats", arguments: { lang: "en" } } });
+  await flush();
+  assert.deepEqual(messages, [{ jsonrpc: "2.0", id: 1, result: { content: [], _meta: { stats } } }]);
+});
+
+test("the Claude browser bridge uses the app language and notifies an already open panel when it changes", async () => {
+  let language = "ja";
+  const { window, messages } = browserBridge(async () => ({ ok: true, json: async () => ({ lang: language }) }));
   window.camHost.post({ id: 1, method: "ui/initialize", params: {} });
   await flush();
   assert.equal(messages.find(message => message.id === 1).result.hostContext.locale, "ja");

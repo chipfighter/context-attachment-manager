@@ -320,6 +320,8 @@ function planPlatformRequest(platform: string, format: FormatName, json: Json, t
   }
   if (index.firstPrompt !== !named) { index.firstPrompt = !named; index.changed = true; }
   const current = read.turns;
+  const inputImages = read.images.length;
+  let offloadedCopies = 0;
   let restored = 0;
   let cleaned = false;
   if (platform === "antigravity" && format === "gemini" && text.includes("[Resource offloaded to file://")) {
@@ -327,6 +329,9 @@ function planPlatformRequest(platform: string, format: FormatName, json: Json, t
     if (fixed.cleaned) {
       read = readRequest(format, withContents(json, fixed.contents))!;
       restored = fixed.restored;
+      // Mixed tool results can drop earlier inline copies and restore current
+      // ones before planRewrite sees them. Paths alone never count as images.
+      offloadedCopies = inputImages + restored - read.images.length;
       cleaned = true;
     }
   }
@@ -360,7 +365,10 @@ function planPlatformRequest(platform: string, format: FormatName, json: Json, t
       restored = fixed.restored;
     }
   }
-  const summary: Json = { format, auto: true, images: report.images, replaced: report.replaced.map(({ key: _key, ...rest }) => rest), sentImageHashes: report.sentContentIds.map((id) => id.slice(0, 16)), ...(report.copies.length ? { copies: report.copies } : {}), ...(restored ? { restoredFetches: restored } : {}) };
+  const summary: Json = { format, auto: true, images: inputImages, replaced: report.replaced.map(({ key: _key, ...rest }) => rest),
+    sentImageHashes: report.sentContentIds.map((id) => id.slice(0, 16)), ...(report.copies.length ? { copies: report.copies } : {}),
+    ...(restored ? { restoredFetches: restored } : {}), ...(offloadedCopies ? { offloadedCopies } : {}),
+    ...(cleaned ? { cleanedFetches: true } : {}) };
   const ordinary = report.replaced.length || report.copies.length || restored || cleaned || media?.count
     ? changed(finalBody, summary, session) : asIs(summary, session);
   // Only the App's Gemini requests with CAM fetch enabled reach here with contents.

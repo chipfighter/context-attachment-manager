@@ -10,6 +10,7 @@ import test from "node:test";
 import { formatOf, rewritePlatformRequest, sessionOfRequest } from "../../plugin/src/adapters/protocols/any.ts";
 import { workbuddy } from "../../plugin/src/adapters/workbuddy/platform.ts";
 import { pruneDiskCaches } from "../../plugin/src/core/disk-cache.ts";
+import { requestUsage } from "../../plugin/src/core/engine/request-usage.ts";
 import { readRoute, registerRoute } from "../../plugin/src/core/routes.ts";
 import { CORE_FETCH_REF_MARKER } from "../../plugin/src/core/request-index.ts";
 import { corePlatformOf, isPlatform } from "../../plugin/src/platforms.ts";
@@ -551,6 +552,11 @@ test("gemini: Antigravity offloaded '[Resource offloaded to file://...]' MCP ima
   };
 
   const restoredTurn2 = send("antigravity", path, withOffloadedFetch, data);
+  const counts = ({ report }: ReturnType<typeof send>) => {
+    const usage = requestUsage(report, report.decodedBefore, report.decodedAfter)!;
+    return [usage.images, usage.omitted];
+  };
+  assert.deepEqual(counts(restoredTurn2), [2, 2]);
   assert.equal(restoredTurn2.report.restoredFetches, 2);
   const fnRestored = restoredTurn2.json.request.contents.at(-1).parts[0].functionResponse;
   assert.deepEqual(fnRestored.parts, [inline(red), inline(blue)]);
@@ -579,10 +585,12 @@ test("gemini: Antigravity offloaded '[Resource offloaded to file://...]' MCP ima
   mixedFetch.parts = [inline(blue)];
   mixedFetch.response.output = [...textLines, "[Resource offloaded to file:///C:/Example%20User/media_0.jpg]"].join("\n");
   const mixedOut = send("antigravity", path, mixed, data);
+  assert.deepEqual(counts(mixedOut), [3, 2]);
   assert.equal(mixedOut.report.restoredFetches, 1);
   assert.deepEqual(mixedOut.json.request.contents.at(-1).parts[0].functionResponse.parts, [inline(red), inline(blue)]);
   mixed.request.contents.push({ role: "user", parts: [{ text: "Continue" }] });
   const laterMixed = send("antigravity", path, mixed, data);
+  assert.deepEqual(counts(laterMixed), [3, 3]);
   assert.deepEqual(laterMixed.json.request.contents.at(-2).parts[0].functionResponse.parts, []);
   assert.equal(laterMixed.report.restoredFetches, undefined);
 
@@ -600,6 +608,13 @@ test("gemini: Antigravity offloaded '[Resource offloaded to file://...]' MCP ima
   };
   const turn3 = send("antigravity", path, turn3Body, data);
   assert.equal(turn3.report.restoredFetches, undefined);
+  const pathsOnly: Json = structuredClone(turn3Body);
+  for (const part of pathsOnly.request.contents[2].parts) delete part.functionResponse.parts;
+  const { report } = send("antigravity", path, pathsOnly, data);
+  assert(report.decodedBefore > report.decodedAfter);
+  assert.deepEqual(requestUsage(report, report.decodedBefore, report.decodedAfter), {
+    requests: 1, images: 0, omitted: 0, handoffImages: 0, bytesReduced: report.decodedBefore - report.decodedAfter,
+  });
   const turn2FetchInTurn3 = turn3.json.request.contents[withOffloadedFetch.request.contents.length - 1].parts[0].functionResponse;
   assert.equal(turn2FetchInTurn3.parts, undefined);
   assert.equal(turn2FetchInTurn3.response.output, fnRestored.response.output);

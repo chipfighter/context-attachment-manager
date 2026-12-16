@@ -6,6 +6,7 @@ import { Transform } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WsDecoder, wsFrame, wsFrameAsync } from "../../core/engine/ws-frames.ts";
 import { requestLimit } from "../../core/engine/request-body.ts";
+import { requestUsage, type RequestUsage } from "../../core/engine/request-usage.ts";
 import { hasUnsafeInteger } from "../../core/engine/transport.ts";
 import { findImages } from "../protocols/openai-responses/images.ts";
 import { applyHandoff, type Offer } from "../protocols/handoff.ts";
@@ -26,12 +27,13 @@ export type WsPreview = (body: Json, generated: WeakSet<object>, previous?: Tool
 type Context = Omit<WsContext, "turnId" | "calls" | "generated" | "featureAfterTools"> & Omit<WsAttempt, "fallback"> & {
   // Only isolated benchmarks override the normal grouping policy.
   transportTrial?: boolean;
+  onUsage?: (usage: RequestUsage) => void;
   handoff?: (turnId: string, json: Json, delta: boolean, available: number) => Promise<Offer | null>;
   rebaseFirstImage?: boolean; guardToolImages?: boolean; preview?: WsPreview;
 };
 type ToolImage = { width: number; height: number; contentId: string };
 type Completion = { id: string; calls: string[]; prefix?: WsPrefix; lastImage?: ToolImage };
-type Flight = { warmup: boolean; prefix?: WsPrefix; calls: Set<string>; message: boolean; id?: string; visual?: boolean; lastImage?: ToolImage; delivered?: () => void };
+type Flight = { warmup: boolean; prefix?: WsPrefix; calls: Set<string>; message: boolean; id?: string; visual?: boolean; lastImage?: ToolImage; delivered?: () => void; usage?: RequestUsage };
 const id = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length < 512;
 // A reconnect can carry the entire turn. Allow the #33 eight-image input
 // (21.45 MB of Base64) while still bounding both directions independently.
@@ -160,6 +162,7 @@ export class WsTurn {
     if (transfer && encoded.length > Math.min(INPUT_LIMIT, requestLimit(true))) throw new Refusal("handoff needs full input");
     const wireImages = refs.length;
     this.sentImages ||= wireImages > 0;
+    flight.usage = requestUsage(out.report, data.length, encoded.length);
     this.flight = flight;
     const stats: Json = { frame: "input", turnId, delta, waited, images: out.report.images, decodedBytes: data.length,
       wireImages, ...(preview === true ? { canvas: true } : {}),
@@ -204,6 +207,7 @@ export class WsTurn {
       if (f.prefix && !this.completed?.prefix) this.ctx.recovered?.();
       this.completed = { id: r.id, calls: [...f.calls], prefix: f.prefix, lastImage: f.lastImage };
       this.flight = undefined;
+      if (f.usage) this.ctx.onUsage?.(f.usage);
       return !f.warmup && ((!f.calls.size && f.message) || !!f.visual);
     }
     return false;

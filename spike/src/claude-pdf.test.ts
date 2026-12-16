@@ -4,6 +4,7 @@
 // Input: synthetic transcripts, requests and PDFs in temporary folders; output: Node test assertions only.
 
 import assert from "node:assert/strict";
+import { readUsage } from "../../plugin/src/core/usage.ts";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -175,6 +176,7 @@ test("Claude PDFs: the fetch tool marks a PDF's pages for the engine, in either 
     assert.equal(out.isError, false);
     assert.equal(out.content[0].text, "[PDF PDF-001 取回的页面｜合同.pdf｜第 3 页]");
     assert.equal(out.content[1].text, "这个任务里没有 PDF-009。");
+    assert.equal(readUsage(options.dataRoot).totals.fetched, 0);
     if (!auto) assert.equal(callClaudeTool("cam_view_image", { sessionId: session, ids: ["IMG-001"], lang: "zh" }, options).isError, true);
   }
   // Under Claude Code the tool takes pages; on other platforms it does not.

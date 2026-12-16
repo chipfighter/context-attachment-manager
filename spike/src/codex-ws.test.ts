@@ -47,6 +47,25 @@ const version = (id: string, value: number, height = 32) => ({
   ...result, call_id: id, output: [{ type: "input_image",
     image_url: "data:image/png;base64," + png(64, height, () => [value,0,0]).toString("base64") }],
 });
+test("usage waits for a successful WS completion and excludes warmups, failed responses and duplicate completions", async t => {
+  const { ctx, file } = fixture(t);
+  for (const item of [call, result]) appendFileSync(file, line("response_item", item));
+  const events: Json[] = [];
+  const create = () => new WsTurn({ ...ctx, onUsage: usage => events.push(usage) });
+  const input = request([user, call, result]);
+  const failed = create();
+  await failed.prepare(input);
+  failed.observe(buf({ type: "response.failed", response: { id: "failed" } }));
+  const flow = create();
+  await flow.prepare(warm);
+  flow.observe(done("warm"));
+  const sent = await flow.prepare(input);
+  assert.deepEqual(events, []);
+  flow.observe(done("ok"));
+  flow.observe(done("ok"));
+  assert.deepEqual(events, [{ requests: 1, images: 1, omitted: 0, handoffImages: 0, bytesReduced: input.length - sent.data.length }]);
+});
+
 test("visual guard keeps the last real tool image across text, refuses same-size edits before send and on replay", async t => {
   const { ctx, file } = fixture(t);
   const flow = new WsTurn({ ...ctx, transportTrial:true, guardToolImages: true });

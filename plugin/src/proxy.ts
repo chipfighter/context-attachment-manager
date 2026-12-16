@@ -53,6 +53,8 @@ import { LruCache } from "./core/memory.ts";
 import { migrateDataOnce } from "./core/migrate-data.ts";
 import { claudeRequestStatsDirOf, claudeSelectionDirOf, dataDir, pixelCacheDirOf, selectionDirOf } from "./core/paths.ts";
 import { recordRequest } from "./core/request-stats.ts";
+import { requestUsage } from "./core/engine/request-usage.ts";
+import { recordUsage } from "./core/usage.ts";
 import { readRoute, registerRoute, routeBaseUrl, routingPort, validateBaseUrl, type ForwardRoute, type Platform } from "./core/routes.ts";
 import { buildOf, codexRegistration, dataDirId, DEFAULT_PORT, ENGINE_SERVICE, probeEngine, startFailureFile, versionOf, watchForClients, type EngineBindFailure } from "./engine.ts";
 import { currentLang } from "./adapters/codex/language.ts";
@@ -638,6 +640,9 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         const json = raw?.toString("utf8") ?? JSON.stringify((await parseBodyAsync(body, encoding)).parsed?.json);
         if (json) observeInput(json);
       }
+      // A streamed handoff can be withdrawn and rebuilt without size fields
+      // on its report. The final uncompressed buffer is still available here.
+      const usage = requestUsage(report, decodedBytes, edited ? raw?.length ?? report?.decodedAfter : decodedBytes);
       raw = undefined;
       const target = { host: upstream, port: route.port ?? (route.protocol === "http:" ? 80 : 443), secure: route.protocol !== "http:", via: viaOf(upstream) };
       sendUpstream(target, { method: req.method ?? "GET", path: route.url, headers: outgoing, body }, connecting.signal).then((answer) => {
@@ -693,6 +698,8 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           try { writeThinkingRecord(claudeSession, thinking); } catch { /* kept in memory */ }
         }
         if (!writeHead(status, headers)) { answer.cancel(); return; }
+        // Only the final successful attempt can finish the client response.
+        if (usage && status >= 200 && status < 300) res.once("finish", () => recordUsage(usage, root));
         // Experiments only (--dump-requests): the response too, for its usage and what Anthropic changed.
         const captured: Buffer[] = [];
         stream.on("data", (chunk: Buffer) => {
@@ -964,6 +971,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         connection.busy = manageSocket(client, socket, head, {
           key: String(req.headers["sec-websocket-key"]), offer: String(req.headers["sec-websocket-extensions"] ?? ""),
           threadId: thread, sessionsDir, dir: selectionDir,
+          onUsage: usage => recordUsage(usage, root),
           handoff: peer ? async (turn, json, delta, available) => retiredAt === null && !previousWriterAlive()
             ? handoff.prepare({ ...peer, turn }, json, delta, available) : null : undefined,
           ...trial, observeInput, ...attempt,

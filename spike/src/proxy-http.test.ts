@@ -2,16 +2,20 @@
 // The child fixture replaces only the outbound TLS handshake; no remote service or model is contacted.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
+import { buffer } from "node:stream/consumers";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { WsDecoder, wsFrame } from "../../plugin/src/core/engine/ws-frames.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
+import { readUsage } from "../../plugin/src/core/usage.ts";
+import { usualRequest, usualSession } from "./claude-fixtures.ts";
 import { engineTestPort } from "./proxy-test-ports.ts";
 import { blue, line, red, startThread, THREAD, turn } from "./testfixtures.ts";
 import { png } from "./testkit.ts";
@@ -35,7 +39,7 @@ async function fixture(t: TestContext, handler: http.RequestListener, connectDel
   const upstreamPort = (upstream.address() as { port: number }).port;
   const port = await engineTestPort("http");
   const child = spawn(process.execPath, [fileURLToPath(new URL("./proxy-http-fixture.ts", import.meta.url))], {
-    env: { ...process.env, CAM_DATA_DIR: root, CODEX_HOME: root, CODEX_SQLITE_HOME: root, CAM_TEST_PROXY_PORT: String(port), CAM_TEST_UPSTREAM_PORT: String(upstreamPort), CAM_TEST_CONNECT_DELAY: String(connectDelay), CAM_TEST_ENGINE_ARGS: engineArgs.join(" "), NO_PROXY: "*", no_proxy: "*" },
+    env: { ...process.env, CAM_DATA_DIR: root, CODEX_HOME: root, CODEX_SQLITE_HOME: root, CLAUDE_CONFIG_DIR: root, CAM_TEST_PROXY_PORT: String(port), CAM_TEST_UPSTREAM_PORT: String(upstreamPort), CAM_TEST_CONNECT_DELAY: String(connectDelay), CAM_TEST_ENGINE_ARGS: engineArgs.join(" "), NO_PROXY: "*", no_proxy: "*" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
@@ -135,6 +139,60 @@ test("a complete HTTP response keeps its status, headers, and bytes", async (t) 
     });
   }), "complete response did not finish");
   assert.deepEqual(result, { status: 201, header: "unchanged", body: expected });
+});
+
+test("only a successfully delivered Claude rewrite contributes usage, once, at its final decoded size", async t => {
+  const original = Buffer.from(JSON.stringify({
+    tools: [{ name: "Read", input_schema: { type: "object" } }], messages: usualRequest(),
+  }));
+  const attempts: Buffer[] = [];
+  let mode = "";
+  const { port, root } = await fixture(t, async (req, res) => {
+    const sent = gunzipSync(await buffer(req));
+    attempts.push(sent);
+    if (mode === "error") res.writeHead(500).end("failed");
+    else if (mode === "truncated") {
+      res.writeHead(200, { "content-length": "500" });
+      res.write("partial");
+      setTimeout(() => res.destroy(), 30);
+    } else if (mode === "fallback" ? !sent.equals(original) : attempts.length === 1) {
+      res.writeHead(400).end("invalid thinking signature");
+    } else res.writeHead(200).end("{}");
+  });
+  const { t: transcript, p1 } = usualSession();
+  const dir = join(root, "projects", "synthetic");
+  mkdirSync(dir, { recursive: true });
+  let sequence = 0;
+  const run = async (scenario: string) => {
+    attempts.length = 0;
+    mode = scenario;
+    const session = "11111111-2222-4333-8444-55555555555" + ++sequence;
+    writeFileSync(join(dir, session + ".jsonl"), transcript.records.map(r => JSON.stringify(r)).join("\n") + "\n");
+    writeSelection({ threadId: session, auto: false, unchecked: { [p1 + "#1"]: { id: "IMG-002", at: new Date().toISOString() } } }, join(root, "claude", "selection"));
+    return bounded(new Promise<number>((resolve, reject) => {
+      const req = http.request({ hostname: "127.0.0.1", port, path: "/v1/messages", method: "POST",
+        headers: { "x-claude-code-session-id": session, "content-encoding": "gzip", "content-type": "application/json" } }, res => {
+        res.once("error", () => resolve(-1));
+        res.once("end", () => resolve(res.statusCode!));
+        res.resume();
+      });
+      req.once("error", reject);
+      req.end(gzipSync(original));
+    }), scenario + " did not settle", 5000);
+  };
+  assert.equal(await run("error"), 500);
+  assert.equal(await run("truncated"), -1);
+  assert.equal(await run("fallback"), 200);
+  assert(attempts.length > 1);
+  assert.deepEqual(attempts.at(-1), original);
+  assert.equal(readUsage(root).totals.requests, 0);
+  assert.equal(await run("retry"), 200);
+  assert.equal(attempts.length, 2);
+  assert.notEqual(attempts[1].length, attempts[0].length);
+  // Wait for the engine process to finish handling its last response.
+  await fetch("http://127.0.0.1:" + port + "/__cam/health").then(res => res.text());
+  const { requests, images, omitted, bytesReduced } = readUsage(root).totals;
+  assert.deepEqual([requests, images, omitted, bytesReduced], [1, 4, 1, original.length - attempts[1].length]);
 });
 
 // 2026-10-19: Node leaves an upgraded socket without an 'error' listener of its own. Codex resetting the connection
@@ -317,6 +375,10 @@ test("managed ChatGPT sockets reapply automatic selection on reconnect and refus
   await bounded(closed, "foreign request did not close the upgraded socket", 5000);
   assert.equal(destinations.length, 3);
   assert.equal(sent.length, 3, "another task's request reached the provider");
+  // The first full request, its image-bearing delta, the next full request,
+  // and a single HTTP replay. Neither the stale nor the foreign frame counted.
+  const { requests, images, omitted } = readUsage(root).totals;
+  assert.deepEqual([requests, images, omitted], [4, 7, 3]);
 });
 
 // 2026-10-22: Codex logged in with an API key sends its key through the plugin's base URL; the engine passes it on

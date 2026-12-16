@@ -111,14 +111,19 @@ for (const path of ["HTTP","stream","WS"]) test("Claude to Codex "+path+" preser
   c.ask(inspect);
   const {peer}=admit(c,w.root);
   const sessionsDir=join(w.homes.codex,"sessions"),dir=selectionDirOf(w.root);
-  const ws=new WsTurn({threadId:c.session,sessionsDir,dir,handoff:(_turn,json,delta)=>engine.prepare(peer,json,delta)});
+  const usage: number[][] = [];
+  const wsInputBytes: number[] = [];
+  const ws=new WsTurn({threadId:c.session,sessionsDir,dir,handoff:(_turn,json,delta)=>engine.prepare(peer,json,delta),
+    onUsage: event => usage.push([event.requests,event.images,event.omitted,event.handoffImages,event.bytesReduced])});
   async function send(delta=false) {
     const json=c.json;
     const body=Buffer.from(JSON.stringify(json));
     if(path==="WS") {
       const frame={...json,type:"response.create",client_metadata:{thread_id:c.session,turn_id:c.turn},
         ...delta?{previous_response_id:"resp_test",input:json.input.slice(-1)}:{}};
-      return (await ws.prepare(Buffer.from(JSON.stringify(frame)))).data.toString();
+      const input = Buffer.from(JSON.stringify(frame));
+      wsInputBytes.push(input.length);
+      return (await ws.prepare(input)).data.toString();
     }
     const offer=await engine.prepare(peer,json);
     if (path==="HTTP") return rewriteBody(body,undefined,c.session,sessionsDir,dir,c.turn,null,undefined,{handoff:offer}).body.toString();
@@ -135,6 +140,13 @@ for (const path of ["HTTP","stream","WS"]) test("Claude to Codex "+path+" preser
   c.add(call);
   c.add({type:"custom_tool_call_output",call_id:call.call_id,output:[{type:"input_text",text:marker}]});
   const second=await send(true);
+  if (path==="WS") {
+    const brief = [1,0,0,0,wsInputBytes[0]-Buffer.byteLength(first)];
+    assert(brief[4]<0);
+    assert.deepEqual(usage,[brief]);
+    ws.observe(Buffer.from(JSON.stringify({type:"response.completed",response:{id:"resp_final",status:"completed"}})));
+    assert.deepEqual(usage,[brief,[1,0,0,1,wsInputBytes[1]-Buffer.byteLength(second)]]);
+  }
   assert.ok(second.includes(images[1]));
   assert.ok(!second.includes(images[0]));
   assert.ok(!second.includes("CAM_REF_V1"));

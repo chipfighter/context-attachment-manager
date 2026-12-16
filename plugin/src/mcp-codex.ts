@@ -19,8 +19,9 @@ import { langOf } from "./core/language.ts";
 import { say } from "./core/messages.ts";
 import { dataDir, pixelCacheDirOf, selectionDirOf } from "./core/paths.ts";
 import { setPixelCache } from "./core/pixels.ts";
-import { ensureAutoDefault } from "./core/selection.ts";
+import { ensureAutoDefault, THREAD_ID } from "./core/selection.ts";
 import { changeUpdate, startUpdater, updateView } from "./core/update.ts";
+import { readUsage, recordUsage } from "./core/usage.ts";
 import { fetchedLabel, fetchWords } from "./core/words.ts";
 import { DEFAULT_PORT, versionOf } from "./engine.ts";
 import { fetchToolFor, logMcp, type Json, type McpHost } from "./mcp-core.ts";
@@ -81,6 +82,13 @@ export function toolsFor(lang: Lang) {
       title: say(lang, "tool.update.title"),
       description: say(lang, "tool.update.description"),
       inputSchema: { type: "object", properties: { ...shared, auto: { type: "boolean" }, seen: { type: "string" } } },
+      _meta: APP_ONLY,
+    },
+    {
+      name: "cam_stats",
+      title: say(lang, "tool.stats.title"),
+      description: say(lang, "tool.stats.description"),
+      inputSchema: { type: "object", properties: langArg, additionalProperties: false },
       _meta: APP_ONLY,
     },
     // For the model (no app-only visibility); its words are text for the model, so they live in core/words.ts.
@@ -157,6 +165,15 @@ function newTasks(sessionsDir: string, shown: unknown): Json[] {
 export function callTool(name: string, args: Json, meta: Json | undefined, sessionsDir = join(codexHome(), "sessions")): Json {
   // The panel sends the language it shows; calls without one (Codex's first call, the model's) get the remembered one.
   const lang = langOf(args.lang) ?? currentLang();
+  if (name === "cam_stats") {
+    // Usage spans all tasks. Require the panel's host metadata and keep it out of the ordinary panel result.
+    const ids = [meta?.threadId, meta?.thread_id].filter(id => id !== undefined);
+    if (fromModel(meta) || typeof ids[0] !== "string" || !THREAD_ID.test(ids[0]) ||
+        ids.some(id => id !== ids[0]) || Object.keys(args).some(key => key !== "lang")) {
+      throw new Error(say(lang, "call.statsDenied"));
+    }
+    return { content: [], _meta: { stats: readUsage() } };
+  }
   if (name === "cam_view_image" && hasRef(args)) {
     const text = codexReceipt(args, meta);
     return { content: [{ type: "text", text: text ?? fetchWords(lang).unavailable("REF") }], isError: !text };
@@ -227,6 +244,7 @@ export function callTool(name: string, args: Json, meta: Json | undefined, sessi
     }
     const content: Json[] = [];
     const found: string[] = [];
+    let afterCompaction = 0;
     const originals = verifiedImages(index);
     for (const asked of ids) {
       const id = asked.trim().toUpperCase();
@@ -236,7 +254,9 @@ export function callTool(name: string, args: Json, meta: Json | undefined, sessi
       if (!data) { content.push({ type: "text", text: words.unavailable(id) }); continue; }
       content.push({ type: "text", text: fetchedLabel(image, lang) }, { type: "image", data, mimeType: image.mime });
       found.push(id);
+      if (image.compacted) afterCompaction++;
     }
+    recordUsage({ fetched: found.length, afterCompaction });
     logMcp({ event: "fetch", threadId, ...(origin ? { from: origin } : {}), ids, found });
     return { content, isError: ids.length > 0 && !found.length };
   }

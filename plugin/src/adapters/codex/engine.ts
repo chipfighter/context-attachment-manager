@@ -137,7 +137,7 @@ export function rewriteCodexInput({ json, text }: Pick<ParsedBody, "json" | "tex
         return mark ? { ...ref, id: mark.id, turn: null } : undefined;
       }, new Set(Object.keys(saved.unchecked)), () => null, currentLang());
       json.input = rewritten.items;
-      return { changed: !!rewritten.report.replaced.length, report: { historyUnavailable: true,
+      return { changed: !!rewritten.report.replaced.length, report: { historyUnavailable: true, images: rewritten.report.images,
         replaced: rewritten.report.replaced.map(({ key: _key, ...rest }) => rest) } };
     }
     return { changed: false, report: { historyUnavailable: true } };
