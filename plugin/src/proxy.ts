@@ -23,7 +23,8 @@
 import http, { type IncomingHttpHeaders } from "node:http";
 import type net from "node:net";
 import { mkdirSync, readFileSync, watch, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import type { Duplex } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { childOf, recordChild } from "./adapters/codex/children.ts";
@@ -51,7 +52,7 @@ import { LruCache } from "./core/memory.ts";
 import { migrateDataOnce } from "./core/migrate-data.ts";
 import { claudeRequestStatsDirOf, claudeSelectionDirOf, dataDir, pixelCacheDirOf, selectionDirOf } from "./core/paths.ts";
 import { recordRequest } from "./core/request-stats.ts";
-import { readRoute, registerRoute, routeBaseUrl, routingPort, validateBaseUrl, type Platform } from "./core/routes.ts";
+import { readRoute, registerRoute, routeBaseUrl, routingPort, validateBaseUrl, type ForwardRoute, type Platform } from "./core/routes.ts";
 import { buildOf, codexRegistration, dataDirId, DEFAULT_PORT, ENGINE_SERVICE, probeEngine, startFailureFile, versionOf, watchForClients, type EngineBindFailure } from "./engine.ts";
 import { currentLang } from "./adapters/codex/language.ts";
 import { say } from "./core/messages.ts";
@@ -60,6 +61,10 @@ import { formatOf, rewriteAntigravityStream, rewritePlatformRequest } from "./ad
 import { antigravityRequestReader } from "./adapters/protocols/gemini/request-reader.ts";
 import { corePlatformOf, isPlatform } from "./platforms.ts";
 import { ensureAutoDefault, ensureStableIds, selectionDir, stableIdTimes } from "./core/selection.ts";
+import { Handoff } from "./handoff.ts";
+import { profileLimit } from "./adapters/antigravity/handoff-profile.ts";
+import { handoffPeer } from "./handoff-scope.ts";
+import { pruneHandoffs } from "./core/handoff/store.ts";
 
 type Json = Record<string, any>;
 
@@ -67,7 +72,7 @@ type Json = Record<string, any>;
 // chatgpt-account-id), which chatgpt.com does not take: those requests go to api.openai.com, /backend-api/codex/
 // becoming /v1/ (2026-10-22, seen with a fake key against a local server). The request bodies are the same Responses
 // requests, so they are rewritten as before.
-export type ForwardRoute = { host: string; url: string; platform?: Platform; protocol?: string; port?: number; clientPath?: string };
+export type { ForwardRoute };
 export function routeOf(url: string, headers: IncomingHttpHeaders, root = dataDir()): ForwardRoute | null {
   const claude = !!(headers["x-claude-code-session-id"] || headers["anthropic-version"] || headers["anthropic-beta"] || /^Bearer sk-ant-/i.test(String(headers.authorization ?? "")));
   const codex = !!(headers["chatgpt-account-id"] || headers["x-codex-turn-metadata"] || headers["x-codex-window-id"]);
@@ -197,6 +202,8 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
   const wsRecovery = new WsRecovery();
   const dumpDir = process.argv.includes("--dump-requests") ? join(dataDir(), "p2", "requests") : null;
   const sessionsDir = join(codexHome(), "sessions");
+  const handoff = new Handoff(root, { codex: codexHome(), claude: claudeHome(),
+    antigravity: resolve(process.env.GEMINI_HOME?.trim() || join(homedir(),".gemini")) });
   setPixelCache(pixelCacheDirOf());
   // v0.4: NO_PROXY may name one upstream host and not the other. v0.12: read again after a minute, so turning the
   // system proxy on or off (a VPN app does) reaches a running engine; it used to keep the setting it started with.
@@ -369,6 +376,23 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       res.end(JSON.stringify({ ok: true, service: ENGINE_SERVICE, pid: process.pid, startedAt, port, build, version, dataDirId: rootId, codexMaintenance: supervised ? !!checkCodexAtExit : undefined, routingVersion: 1, routingPort: providerPort, upstream: UPSTREAM_HOST, upstreams: [UPSTREAM_HOST, CLAUDE_HOST, OPENAI_API_HOST], via: now ? `${now.host}:${now.port}` : "direct" }));
       return;
     }
+    if (req.url === "/__cam/handoff") {
+      if (req.method !== "POST" || !ownRequest(req.headers) || req.headers.origin !== undefined ||
+          req.headers["x-cam-panel"] !== "1" || req.headers["content-type"] !== "application/json") {
+        req.resume(); res.writeHead(403); res.end(); return;
+      }
+      let body = "";
+      req.setEncoding("utf8");
+      req.on("data", (part: string) => { if (body.length <= 1024) body += part; });
+      req.on("end", () => {
+        let accepted = false;
+        try {
+          accepted = retiredAt === null && !previousWriterAlive() && body.length <= 1024 && handoff.event(JSON.parse(body));
+        } catch { /* host will skip this turn */ }
+        res.writeHead(accepted ? 204 : 400); res.end();
+      });
+      return;
+    }
     if (req.url === "/__cam/routes") {
       if (req.method !== "POST" || !ownRequest(req.headers) || req.headers.origin !== undefined || req.headers["x-cam-panel"] !== "1") {
         req.resume(); res.writeHead(403, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "forbidden" })); return;
@@ -384,7 +408,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           validateBaseUrl(input.baseUrl, port);
           const route = registerRoute(input);
           res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-          res.end(JSON.stringify({ id: route.id, baseUrl: routeBaseUrl(port, route.id).replace("localhost", "127.0.0.1") }));
+          res.end(JSON.stringify({ id: route.id, baseUrl: routeBaseUrl(port, route.id).replace("localhost", "127.0.0.1"), handoffVersion: 1 }));
         } catch { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: say(currentLang(), "proxy.invalidRoute") })); }
       });
       return;
@@ -446,6 +470,12 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     const upstream = route.host;
     const platform = route.platform ?? (upstream === CLAUDE_HOST ? "claude" : "codex");
     const identity = requestIdentity(req.headers);
+    const peer = req.method === "POST" ? handoffPeer(route, req.headers) : null;
+    const appProfile = req.method === "POST" && platform === "antigravity" ? handoff.google.bootstrap(route,req.headers) : null;
+    const prepareHandoff = (json: Json, available: number) => {
+      const sender = peer ?? (platform === "antigravity" && req.method === "POST" ? handoff.google.peer(route,req.headers,json) : null);
+      return sender && retiredAt === null && !previousWriterAlive() ? handoff.prepare(sender,json,false,available) : null;
+    };
     const rewrite = platform === "codex" && req.method === "POST" && /\/responses(\/compact)?$/.test(path) && needsRewrite(identity.threadId, selectionDir, sessionsDir, identity.forkedFrom);
     const resumeGroups = rewrite && !!identity.threadId && !!identity.turnId && !identity.forkedFrom &&
       route.host === UPSTREAM_HOST && !route.platform && path === CODEX_BASE + "responses" &&
@@ -457,7 +487,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     // Once the engine has sent the session a changed history, every request of it is looked at, even with nothing left
     // out now: thinking made after a changed history no longer fits the history as it was.
     const thinking = claudeSession ? thinkingOf(claudeSession) : null;
-    const claudeRewrite = claudeNeedsRewrite(claudeSession) || !!thinking?.edited;
+    const claudeRewrite = claudeNeedsRewrite(claudeSession) || !!thinking?.edited || !!(claudeSession && peer?.host === "claude");
     const claudeFields = claude ? { claudeSessionId: claude.sessionId, claudeAgentId: claude.agentId } : {};
     // v0.11: a platform using the core alone (platforms.ts): every model request but its side requests, automatic
     // selection always on (adapters/protocols/any.ts).
@@ -524,6 +554,9 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     const hasBody = req.headers["content-length"] !== undefined || req.headers["transfer-encoding"] !== undefined;
     const coding = req.headers["content-encoding"]?.trim().toLowerCase();
     const encoding = coding === "x-gzip" ? "gzip" : coding;
+    let withoutTransfer: (() => Attempt[]) | undefined;
+    let validTransfer: (() => boolean) | undefined;
+    let deliveredTransfer: (() => void) | undefined;
     const send = async (attempts: Attempt[], fallbackBody: Buffer | null, at = 0): Promise<void> => {
       if (res.destroyed) { attempts.length = 0; return; }
       const entry = attempts[at];
@@ -563,6 +596,16 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         attempts.length = 0;
       }
       if (res.destroyed) { attempts.length = 0; return; }
+      // Encoding a large request or retrying Claude's signed thinking may take
+      // long enough for /clear, opt-out or another edit. Rebuild the ordinary
+      // single-session request, including all manual exclusions, in that case.
+      if (edited && report?.handoff && validTransfer && withoutTransfer &&
+          (retiredAt !== null || previousWriterAlive() || !validTransfer() || (raw && raw.length > limit))) {
+        const rebuilt = withoutTransfer();
+        withoutTransfer = validTransfer = undefined;
+        attempts.length = 0;
+        return send(rebuilt, fallbackBody);
+      }
       const outgoing = forwardHeaders(req.headers, upstream, route.platform);
       const hostname = upstream.includes(":") ? `[${upstream}]` : upstream;
       outgoing.host = route.port && route.port !== (route.protocol === "http:" ? 80 : 443) ? `${hostname}:${route.port}` : hostname;
@@ -586,6 +629,8 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         // The client can cancel while the request is on its way.
         if (res.destroyed) { attempts.length = 0; answer.cancel(); return; }
         status = answer.status;
+        if (status >= 200 && status < 300 && edited && report?.handoff) deliveredTransfer?.();
+        if (status !== 400) withoutTransfer = validTransfer = deliveredTransfer = undefined;
         // v0.12: how the request went out, for diagnosing (connectMs is 0 on a connection already open).
         extra = { ...extra, proto: answer.proto, reused: answer.reused, connectMs: answer.connectMs, ttfbMs: Date.now() - started, ...(answer.retries ? { retries: answer.retries } : {}) };
         const headers = answer.headers;
@@ -635,9 +680,17 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         if (!writeHead(status, headers)) { answer.cancel(); return; }
         // Experiments only (--dump-requests): the response too, for its usage and what Anthropic changed.
         const captured: Buffer[] = [];
-        stream.on("data", (chunk: Buffer) => { responseBytes += chunk.length; if (dumpDir && claudeSession && responseBytes <= 8 * 1024 * 1024) captured.push(chunk); });
+        stream.on("data", (chunk: Buffer) => {
+          responseBytes += chunk.length;
+          if (appProfile ? responseBytes <= profileLimit : dumpDir && claudeSession && responseBytes <= 8 * 1024 * 1024) captured.push(chunk);
+        });
         stream.pipe(res);
         stream.on("end", () => {
+          if (appProfile) {
+            if (responseBytes <= profileLimit) appProfile(status,Buffer.concat(captured),headers["content-encoding"] as string | undefined);
+            finish();
+            return;
+          }
           if (captured.length) {
             const rawResponse = Buffer.concat(captured);
             void decodeBodyAsync(rawResponse, headers["content-encoding"] as string | undefined)
@@ -706,18 +759,45 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           measure(incoming.decodedBytes, incoming.parsed.json);
           let raw: Buffer, report: Json;
           if (gemini) {
+            const offer = await prepareHandoff(incoming.parsed.json, limit - incoming.decodedBytes);
+            if (res.destroyed) return;
             if (retiredAt !== null || previousWriterAlive()) throw new Error("core index writer unavailable");
             coreWriteGen++;
-            ({ raw, report } = rewriteAntigravityStream(gemini, incoming.parsed, coreSession, root, currentLang(), limit));
-            gemini.payloads.clear();
+            const reader = gemini;
+            ({ raw, report } = rewriteAntigravityStream(reader, incoming.parsed, coreSession, root, currentLang(), limit, offer));
+            if (offer && report.handoff) {
+              validTransfer = offer.valid;
+              deliveredTransfer = offer.delivered;
+              withoutTransfer = () => {
+                if (retiredAt !== null || previousWriterAlive()) throw Error("core index writer unavailable");
+                coreWriteGen++;
+                const ordinary = rewriteAntigravityStream(reader, incoming.parsed, coreSession, root, currentLang(), limit);
+                reader.payloads.clear();
+                return [{ kind:"plain", body:ordinary.raw, raw:ordinary.raw, report:ordinary.report, edited:true }];
+              };
+            } else reader.payloads.clear();
           } else {
-            ({ report } = rewriteCodexInput(incoming.parsed, identity.threadId!, sessionsDir, selectionDir, identity.turnId, identity.forkedFrom, undefined, resumeGroups));
+            const offer = await prepareHandoff(incoming.parsed.json, limit - incoming.decodedBytes);
+            const originalInput = incoming.parsed.json.input;
+            ({ report } = rewriteCodexInput(incoming.parsed, identity.threadId!, sessionsDir, selectionDir, identity.turnId, identity.forkedFrom, undefined, resumeGroups, offer));
             if (report.skipped) throw new Error("unsafe rewrite");
             raw = Buffer.from(JSON.stringify(incoming.parsed.json));
+            if (offer && report.handoff) {
+              validTransfer = offer.valid;
+              deliveredTransfer = offer.delivered;
+              withoutTransfer = () => {
+                incoming.parsed.json.input = originalInput;
+                const fallback = rewriteCodexInput(incoming.parsed, identity.threadId!, sessionsDir, selectionDir,
+                  identity.turnId, identity.forkedFrom, undefined, resumeGroups);
+                if (fallback.report.skipped) throw Error("unsafe rewrite");
+                const ordinary = Buffer.from(JSON.stringify(incoming.parsed.json));
+                return [{ kind: "plain", body: ordinary, raw: ordinary, report: fallback.report, edited: true }];
+              };
+            }
           }
           const body = await encodeBodyAsync(raw, encoding);
           const sizes = { decodedBefore: incoming.decodedBytes, decodedAfter: raw.length, encodedBefore: requestBytes, encodedAfter: body.length };
-          void send([{ kind: "plain", body, report: { ...report, ...sizes }, edited: true }], null);
+          void send([{ kind: "plain", body, report: { ...report, ...sizes }, edited: true }], null).catch(block);
           return;
         }
         ({ original, decoded, parsed } = incoming);
@@ -742,6 +822,8 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         return;
       }
       // Reuse the already-decoded body on retries (late images, below), re-parsing a fresh JSON object without re-decompressing.
+      let offer = await prepareHandoff(parsed.json, limit - parsed.decoded.length);
+      if (res.destroyed) return;
       let pre: ParsedBody | undefined = parsed;
       const nextParsed = (): ParsedBody => {
         if (pre) { const given = pre; pre = undefined; return given; }
@@ -755,12 +837,12 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         try {
           if (coreRewrite) {
             coreWriteGen++;
-            return rewritePlatformRequest(core!.name, path, original, encoding, coreSession, root, currentLang(), given, true);
+            return rewritePlatformRequest(core!.name, path, original, encoding, coreSession, root, currentLang(), given, true, offer);
           }
           if (claudeRewrite) {
-            return rewriteClaudeBody(original, encoding, claudeSession!, undefined, undefined, undefined, thinking, sentPrefixes.get(claudeSession!) ?? [], currentLang(), missedImages.get(claudeSession!), given, true);
+            return rewriteClaudeBody(original, encoding, claudeSession!, undefined, undefined, undefined, thinking, sentPrefixes.get(claudeSession!) ?? [], currentLang(), missedImages.get(claudeSession!), given, true, offer);
           }
-          return rewriteBody(original, encoding, identity.threadId!, sessionsDir, selectionDir, identity.turnId, identity.forkedFrom, given, { deferEncode: true, resumeGroups });
+          return rewriteBody(original, encoding, identity.threadId!, sessionsDir, selectionDir, identity.turnId, identity.forkedFrom, given, { deferEncode: true, resumeGroups, handoff: offer });
         } catch (error) {
           return { body: original, report: { skipped: `rewrite failed: ${String(error)}` } };
         }
@@ -777,10 +859,15 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       // v0.12: still not there: they go out without ids, and the next turn sends them once more for their lines.
       if (claudeRewrite && Array.isArray(out.report?.lateContent) && out.report.lateContent.length) rememberMissed(claudeSession!, out.report.lateContent);
       const withWait = (report: Json) => (waited ? { ...report, waitedMs: waited } : report);
-      const attempts: Attempt[] = out.attempts?.length
-        ? out.attempts.map((attempt) => ({ kind: "claude", attempt, waited }))
-        : [{ kind: "plain", body: out.body, raw: out.raw, report: withWait(out.report), edited: out.body !== original || !!out.raw, prefix: out.prefix }];
-      void send(attempts, original);
+      const buildAttempts = (result: typeof out): Attempt[] => result.attempts?.length
+        ? result.attempts.map((attempt) => ({ kind: "claude", attempt, waited }))
+        : [{ kind: "plain", body: result.body, raw: result.raw, report: withWait(result.report), edited: result.body !== original || !!result.raw, prefix: result.prefix }];
+      if (offer && out.report.handoff) {
+        validTransfer = offer.valid;
+        deliveredTransfer = offer.delivered;
+        withoutTransfer = () => { offer = null; return buildAttempts(rewriteNow()); };
+      }
+      void send(buildAttempts(out), original).catch(block);
     };
     void handleBody().catch(block);
   };
@@ -858,9 +945,12 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       socket.once("data", (chunk: Buffer) => { upstreamStatus = chunk.toString("latin1", 0, Math.min(chunk.length, 40)).split("\r\n")[0]; });
       socket.on("data", (chunk: Buffer) => { down += chunk.length; connection.last = Date.now(); });
       if (attempt && thread) {
+        const peer = handoffPeer(route, req.headers, true);
         connection.busy = manageSocket(client, socket, head, {
           key: String(req.headers["sec-websocket-key"]), offer: String(req.headers["sec-websocket-extensions"] ?? ""),
           threadId: thread, sessionsDir, dir: selectionDir,
+          handoff: peer ? async (turn, json, delta, available) => retiredAt === null && !previousWriterAlive()
+            ? handoff.prepare({ ...peer, turn }, json, delta, available) : null : undefined,
           ...trial, observeInput, ...attempt,
           log({ imageSizes, ...stats }) {
             up += stats.upBytes ?? 0;
@@ -949,6 +1039,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     sweepingDisk = true;
     try {
       try { await pruneDiskCaches(root); } catch { /* a cache maintenance failure does not interrupt the proxy */ }
+      try { if (retiredAt === null && !previousWriterAlive()) pruneHandoffs(root); } catch { /* best effort */ }
       try {
         await prunePlatformOrphans(root, {
           canWrite: () => retiredAt === null && !previousWriterAlive(),

@@ -12,7 +12,7 @@
 
 import { planRewrite, type RewriteReport } from "../../../core/plan.ts";
 import type { Lang } from "../../../core/lang.ts";
-import { autoNote, codexCompactedNote, compactRows, featureNote, includedLabel, omissionNote, type Described } from "../../../core/words.ts";
+import { autoNote, codexCompactedNote, compactRows, featureNote, includedLabel, omissionNote, uploadBatchNote, type Described } from "../../../core/words.ts";
 import { findImages, type ImageRef } from "./images.ts";
 
 type Json = Record<string, any>;
@@ -97,6 +97,8 @@ export type RewriteOptions = {
   features?: boolean;
   // WS append mode must reconstruct the same position on a full replay.
   featureAfterTools?: boolean;
+  // Only the host can verify an opening batch. Never infer it from a delta.
+  uploadBatch?: boolean;
   allowRef?: boolean;
 };
 
@@ -164,10 +166,45 @@ export function rewriteItems(
       while (output(featureAt)) featureAt++;
     }
   }
+  const batch = typeof options !== "string" && options.uploadBatch && auto && features && featureAt !== null && marker < 0;
+  if (batch) {
+    // The same instructions already explain retrieval on the first upload.
+    noteAt = null;
+    // Drop only a verbatim copy of CAM's own metadata on the outgoing wire.
+    // Keep original replies, corrections, ratings, grouped or clipped lines
+    // and anything that can't be proven to be present in its placeholder.
+    const represented = new Map<number, string[]>();
+    const placeholders = new Map(plan.actions.filter(a => a.what === "placeholder").map(a => [a.slot, a.text]));
+    for (const {slot, image} of plan.plain) {
+      const ref = refs[slot], line = image.notes?.line;
+      if (ref.kind !== "upload" || !line || line.length > 160 || /[()\r\n]/.test(line) ||
+          image.notes?.run || image.now || image.notes?.ratings.length ||
+          placeholders.get(slot)?.split("\n")[1] !== (lang === "zh" ? "特征：" : "Features: ") + line) continue;
+      const list = represented.get(ref.item) ?? [];
+      list.push("[//]: # (cam " + image.id + " " + line + ")");
+      represented.set(ref.item, list);
+    }
+    for (const [at, lines] of represented) {
+      // Codex can place a configuration_update between the first upload
+      // and the assistant's reply. Never cross another message or a tool.
+      const after = at + (next[at+1]?.type === "configuration_update" ? 2 : 1);
+      const parent = next[at], reply = next[after];
+      if (lines.length < 4 || parent.role !== "user" || reply?.role !== "assistant" ||
+          reply.type !== "message" || !Array.isArray(reply.content) || reply.content.length !== 1) continue;
+      const part = reply.content[0];
+      if (part?.type !== "output_text" || typeof part.text !== "string" ||
+          Object.keys(part).some(k => k !== "text" && k !== "type" &&
+            (!(k === "annotations" || k === "logprobs") ||
+              !(part[k] == null || (Array.isArray(part[k]) && !part[k].length))))) continue;
+      const prefix = lines.join("\n") + "\n\n";
+      if (!part.text.startsWith(prefix) || !part.text.slice(prefix.length).trim()) continue;
+      next[after] = { ...reply, content: [{ ...part, text: part.text.slice(prefix.length) }] };
+    }
+  }
   if (noteAt !== null) next.splice(noteAt, 0, developer(auto ? autoNote(lang) : omissionNote(lang)));
   if (featureAt !== null) {
     const at = featureAt + Number(noteAt !== null && noteAt < featureAt);
-    next.splice(at, 0, developer(featureNote(lang)));
+    next.splice(at, 0, developer(batch ? uploadBatchNote(lang) : featureNote(lang)));
     report.featureAt = at;
   }
   if (noteAt !== null) report.noteAt = noteAt + Number(featureAt !== null && featureAt <= noteAt);

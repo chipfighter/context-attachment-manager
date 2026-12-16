@@ -1,5 +1,7 @@
 # Connecting an agent
 
+If you control the model loop, start with the [Node.js SDK preview](sdk/README.md). It runs in memory, accepts native request bodies and handles ordered image retrieval within a host-authorized task. The [example](sdk/examples/orders.mjs) switches providers without a proxy. For an existing client whose requests go through CAM, use the adapter guide below.
+
 Context Attachment Manager can work with any agent through a thin adapter: earlier turns' images go out as short placeholders, and the model pulls back the one it needs by its id. The plugin has three layers:
 
 - **The core** (`plugin/src/core`) knows no platform. It decides what to leave out, numbers the images and keeps them for the fetch tool.
@@ -10,7 +12,7 @@ The panel (pick images, pin, search) is only in Codex and Claude Desktop. Every 
 
 ## Agents you can connect now
 
-- **[Google Antigravity App](INSTALL.md#google-antigravity-app)** supports automatic image selection with Google sign-in on Windows, macOS and Linux. The integration test covered the desktop app, local engine and MCP tool with real Google account discovery and simulated model replies.
+- **[Google Antigravity App](INSTALL.md#google-antigravity-app)** supports automatic image selection with Google sign-in on Windows, macOS and Linux. On Windows we also verified [two-way visual handoff with live Gemini and Codex](eval/handoff/antigravity.md) through the App's built-in conversation API. Desktop drag-and-drop remains unverified.
 - **Tested live:** WorkBuddy, Gemini CLI (API-key auth; Google Code Assist wrapping is covered by unit tests), DeepSeek Harness, Hermes Agent.
 - **Written from code and docs (not tested live yet):** OpenCode, pi, Qwen Code, Cline, Kilo Code, goose, Cherry Studio.
 

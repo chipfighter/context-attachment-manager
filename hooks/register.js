@@ -184,6 +184,7 @@ async function startRouting($, attempts = 60) {
     active: true, port: ROUTING_PORT,
     originalBaseUrl: current ?? null, originalNoProxy: originalNoProxy ?? null, originalNoProxyLower: originalNoProxyLower ?? null,
     managedBaseUrl: route.baseUrl, managedNoProxy: loopbackAdded(originalNoProxy), managedNoProxyLower: loopbackAdded(originalNoProxyLower),
+    handoff: route.handoffVersion === 1,
     reason: null,
   }
   await writeRouting($, saving)
@@ -209,6 +210,30 @@ async function restoreRouting($) {
   if (await $.env.get('no_proxy') === (saved.managedNoProxyLower ?? loopbackAdded(saved.originalNoProxyLower))) await $.env.set('no_proxy', saved.originalNoProxyLower ?? undefined)
   routingState = { ...saved, active: false, reason: null }
   await $.state.set(ROUTING, routingState)
+}
+
+// Claude assigns a prompt id before turn.start. The transcript uses this id, while turn.complete
+// uses a different one. Send neither the prompt nor a path, and never close an unrelated turn.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const excluded = new Set()
+let pendingPrompt = null
+let activePrompt = null
+
+async function notifyHandoff($, event, session, promptId) {
+  if (!routingState?.active || !routingState.handoff || typeof session !== 'string' || !UUID.test(session)) return
+  if (await $.env.get('ANTHROPIC_BASE_URL') !== routingState.managedBaseUrl) return
+  const response = await $.http.fetch(`http://127.0.0.1:${ENGINE_PORT}/__cam/handoff`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-cam-panel': '1' },
+    body: JSON.stringify({ session, event, promptId }),
+  })
+  return response.ok
+}
+
+async function excludeSession($) {
+  const session = await $.session.id()
+  excluded.add(session)
+  await notifyHandoff($, 'clear', session)
 }
 
 // ---- The panel page and the pane ----
@@ -416,26 +441,52 @@ export function register(on) {
   // /clear, /resume and /branch end a session but not this process: its requests keep going through the engine, and
   // the session state the pane reads is written again for the new session.
   on('classic.SessionStart', { source: ['clear', 'resume', 'fork'] }, async ($, e, next) => {
+    pendingPrompt = activePrompt = null
+    if (e.source === 'clear' || e.source === 'fork') await excludeSession($).catch(() => {})
     if (routingState) await $.state.set(ROUTING, routingState).catch(() => {})
     reloadOverview($)
     pageLater($, () => followSession($))
     return next(e)
   })
 
+  on('classic.UserPromptSubmit', async ($, e, next) => {
+    pendingPrompt = null
+    if (routingState?.active && routingState.handoff && !e.agent_id && !e.agent_type && typeof e.prompt_id === 'string' && UUID.test(e.prompt_id)) {
+      try {
+        const session = await $.session.id()
+        if (session === e.session_id && !excluded.has(session) && await notifyHandoff($, 'prompt', session, e.prompt_id)) {
+          pendingPrompt = { session, promptId: e.prompt_id }
+        }
+      } catch { /* a missing local engine must not block the host */ }
+    }
+    return next(e)
+  })
+
   // v0.6: the page is a convenience: whatever happens to it, the turn goes on.
   on('turn.start', async ($, e, next) => {
+    activePrompt = pendingPrompt && typeof e.turnId === 'string' && e.turnId ? { ...pendingPrompt, turnId: e.turnId } : null
+    pendingPrompt = null
     await pageTurnStarts($).catch(() => {})
     return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
+    const done = activePrompt?.turnId === e.turnId ? activePrompt : null
+    if (done) activePrompt = null
     const result = await next(e)
+    if (done) {
+      try {
+        if (done.session === await $.session.id()) await notifyHandoff($, 'end', done.session, done.promptId)
+      } catch { /* session switched or engine stopped */ }
+    }
     reloadOverview($)
     await pageTurnEnds($).catch(() => {})
     return result
   })
 
   on('session.end', async ($, e, next) => {
+    pendingPrompt = activePrompt = null
+    if (e.reason === 'clear') await excludeSession($).catch(() => {})
     if (e.reason !== 'clear' && e.reason !== 'resume') await restoreRouting($).catch(() => {})
     return next(e)
   })

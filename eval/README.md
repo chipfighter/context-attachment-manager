@@ -1,8 +1,16 @@
-# Evaluation: a keyframe chat in Codex, with and without the plugin
+# Context Attachment Manager (CAM) evaluations
 
 **English** · [简体中文](README_CN.md)
 
+## Screenshot retrieval and agent handoff
+
+- **24 similar screenshots.** After compaction, Codex with CAM clarified which version we meant and retrieved only screenshot 11 for batch two. [Three versions of one order](production/cache.md#three-versions-of-the-same-order)
+- **50 screenshots per chat.** In three paired tests, Codex with CAM used 40.4–42.0% fewer total input tokens, including cached tokens, than stock Codex. [Token breakdown and test conditions](production/cache.md#live-measurements) · [Run data](production/cache.json)
+- **Cross-agent handoff.** [Codex and Gemini in Antigravity App](handoff/antigravity.md) ran in both directions with live models. The [Claude Code integration test](handoff/integration.md) used a real client with simulated Claude replies.
+
 Related evaluations include [incremental image delivery in long Codex tasks](issue33/production_CN.md) (2026-12-14, in Chinese), [media history and prompt caching in Codex](media-cache/README.md) (2026-12-12) and [a long task in Claude Code, compacted twice and then forked](long-task/README.md) (2026-11-01).
+
+## Codex keyframe chat with and without CAM
 
 Run on 2026-10-24. Plugin 0.9.0, plus 0.7.1 for comparison. Codex app-server from Codex desktop (`codex-cli 0.163.0-alpha.11`), model `gpt-6-sol` at low reasoning effort, Windows 11. This is a small test: one scenario, one final run per setup, plus two pilot runs that shaped it.
 

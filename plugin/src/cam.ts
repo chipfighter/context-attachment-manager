@@ -30,6 +30,7 @@ import { MARKETPLACE, PLUGIN, PLUGIN_ID, pluginStatus } from "./adapters/codex/i
 import { applySelection, loadPanelState } from "./adapters/codex/panel.ts";
 import type { PanelState } from "./panel/panel-state.ts";
 import { dataDir, selectionDirOf } from "./core/paths.ts";
+import { handoffEnabled, handoffStore, setHandoff } from "./core/handoff/store.ts";
 import { preservingPluginCache } from "./adapters/codex/plugin-cache.ts";
 import { backupConfig, connectDirectly, planEngine, readConfig, readEnv, useEngine } from "./adapters/codex/setup.ts";
 import { readRoute, registerRoute, routeBaseUrl, routingPort, validateBaseUrl } from "./core/routes.ts";
@@ -187,6 +188,20 @@ async function main(): Promise<void> {
   // The same port the plugin's MCP server uses: --port, else CAM_ENGINE_PORT, else the default.
   const port = Number(process.argv.includes("--port") ? process.argv[process.argv.indexOf("--port") + 1] : process.env.CAM_ENGINE_PORT ?? DEFAULT_PORT);
 
+  if (command === "handoff") {
+    const action = threadId ?? "status";
+    if (!["status", "on", "off"].includes(action) || ids.length > 1 || (ids.length && ids[0] !== "--project"))
+      throw new Error(t("cli.handoff.usage"));
+    const project = ids.length ? process.cwd() : undefined;
+    const root = dataDir();
+    try {
+      if (action !== "status") setHandoff(root, action === "on", project);
+      const enabled = project ? !!handoffStore(root, project) : handoffEnabled(root);
+      console.log(JSON.stringify({ command, scope: project ? "project" : "all", enabled,
+        message: t(enabled ? "cli.handoff.enabled" : "cli.handoff.disabled") }, null, 2));
+    } catch { throw new Error(t("cli.handoff.unavailable")); }
+    return;
+  }
   if (command === "install") {
     if (!existsSync(join(repository, ".agents", "plugins", "marketplace.json"))) throw new Error(t("cli.runInRepo"));
     const cli = findCodexCli();
@@ -205,6 +220,7 @@ async function main(): Promise<void> {
       codex(cli, ["plugin", "add", PLUGIN_ID]);
     });
     steps.push(t("cli.step.install"));
+    if (handoffEnabled(dataDir())) steps.push(t("cli.handoff.enabled"));
     const installed = pluginCacheDir(pluginVersion());
     const test = await selfTest(installed);
     if (!test.ok) throw new Error(t("cli.selfTest.failed", { error: test.error ?? "" }));
@@ -248,6 +264,7 @@ async function main(): Promise<void> {
     console.log(JSON.stringify({
       command,
       proxy: proxyStatus(config),
+      handoffEnabled: handoffEnabled(dataDir()),
       plugin: { ...pluginStatus(config), version, cached: existsSync(pluginCacheDir(version)) },
       legacyMcpServer: config.split(/\r?\n/).some((line) => line.trim() === MCP_BEGIN),
       dotenv: noProxyStatus(readEnv() ?? ""),

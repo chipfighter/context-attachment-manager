@@ -9,7 +9,8 @@
 import type { IncomingHttpHeaders } from "node:http";
 import { join } from "node:path";
 import { decodeBody, encodeBody, hasUnsafeInteger, type ParsedBody } from "../../core/engine/transport.ts";
-import type { Described } from "../../core/words.ts";
+import { revisionQuestion, type Described } from "../../core/words.ts";
+import { ambiguousRevisions } from "../../core/revision-match.ts";
 import { groupOriginals } from "./ws-images.ts";
 import { currentLang } from "./language.ts";
 import { effectiveSelection, sideChatSelection } from "./selection.ts";
@@ -23,6 +24,7 @@ import { loadVerifiedThreadIndex, pixelHashOf, sessionMetaOf, sideChatOrigin, ve
 import { canonicalSelection, compactedImages } from "./recalled.ts";
 import { screenshotGroups } from "./screenshot-groups.ts";
 import { loadRequestIndex } from "./request-index.ts";
+import { applyHandoff, type Offer } from "../protocols/handoff.ts";
 import { generatedOmissions, type Access } from "./generated.ts";
 
 type Json = Record<string, any>;
@@ -99,13 +101,13 @@ export function currentAlias(index: ThreadIndex, ref: ImageRef, current: number)
 // v0.7: a side chat's request carries the history of the task it came from: that task's index, with every one of its
 // turns counting as earlier (sideChatSelection).
 // v0.12: `pre`, the body the engine already decoded and parsed (transport.ts, parseBody); it is not parsed again.
-export function rewriteBody(original: Buffer, encoding: string | undefined, threadId: string, sessionsDir: string, dir = selectionDir, turnId: string | null = null, forkedFrom: string | null = null, pre?: ParsedBody, options: { deferEncode?: boolean; resumeGroups?: boolean } = {}): { body: Buffer; raw?: Buffer; report: Json } {
+export function rewriteBody(original: Buffer, encoding: string | undefined, threadId: string, sessionsDir: string, dir = selectionDir, turnId: string | null = null, forkedFrom: string | null = null, pre?: ParsedBody, options: { deferEncode?: boolean; resumeGroups?: boolean; handoff?: Offer | null } = {}): { body: Buffer; raw?: Buffer; report: Json } {
   const decoded = pre?.decoded ?? decodeBody(original, encoding);
   if (!decoded) return { body: original, report: { skipped: "undecodable body" } };
   const text = pre?.text ?? decoded.toString("utf8");
   let json: Json;
   try { json = pre?.json ?? JSON.parse(text); } catch { return { body: original, report: { skipped: "unparsable body" } }; }
-  const { changed, report } = rewriteCodexInput({ json, text }, threadId, sessionsDir, dir, turnId, forkedFrom, undefined, options.resumeGroups);
+  const { changed, report } = rewriteCodexInput({ json, text }, threadId, sessionsDir, dir, turnId, forkedFrom, undefined, options.resumeGroups, options.handoff);
   if (!changed) return { body: original, report };
   const next = Buffer.from(JSON.stringify(json), "utf8");
   const summary = { ...report, decodedBefore: decoded.length, decodedAfter: next.length, encodedBefore: original.length };
@@ -117,7 +119,7 @@ export function rewriteBody(original: Buffer, encoding: string | undefined, thre
 // Both the buffered and streaming readers hand over the whole input sequence, including tool call pairs.
 // Only the buffered path can fall back to the original bytes when rewriting is unsafe.
 export function rewriteCodexInput({ json, text }: Pick<ParsedBody, "json" | "text">, threadId: string, sessionsDir: string, dir: string,
-  turnId: string | null, forkedFrom: string | null, access?: Access, resumeGroups = false): { changed: boolean; report: Json } {
+  turnId: string | null, forkedFrom: string | null, access?: Access, resumeGroups = false, handoff?: Offer | null): { changed: boolean; report: Json } {
   if (!Array.isArray(json.input)) return { changed: false, report: { skipped: "no input array" } };
   if (hasUnsafeInteger(text)) return { changed: false, report: { skipped: "integer beyond 2^53 would change when re-serialized" } };
   const origin = sideChatOrigin(threadId, forkedFrom, sessionsDir);
@@ -142,6 +144,15 @@ export function rewriteCodexInput({ json, text }: Pick<ParsedBody, "json" | "tex
   }
   const replay = resumeGroups && saved.auto && !origin && !index.requestAmbiguous;
   const result = rewriteIndexedInput(json, index, saved, sessionsDir, turnId, origin, { access, featureAfterTools: replay });
+  // External images live only in this outbound result, never in local numbering.
+  if (handoff && !origin && saved.auto && !index.requestAmbiguous && !index.compaction && !result.report.unknown) {
+    const applied = applyHandoff("codex", json.input, handoff);
+    if (applied) {
+      json.input = applied.list;
+      result.changed = true;
+      result.report.handoff = { images: applied.images };
+    }
+  }
   if (replay && result.changed) {
     const plan = groupOriginals(json.input, findImages(json.input), "replay");
     if ("input" in plan) json.input = plan.input;
@@ -240,7 +251,16 @@ export function rewriteIndexedInput(json: Json, index: ThreadIndex, saved: Selec
       if (requestImages.some(ref => retired.has(ref.key) && leaveOut.has(ref.key))) featureAfterTools = false;
     }
   }
-  const rewritten = rewriteItems(json.input, describe, leaveOut, pixels, { lang: currentLang(), copies, features, featureAfterTools,
+  const primary = selection.auto && features && !!turnId && !!index.requestTurn && !index.requestAmbiguous &&
+    !index.requestTurn.disabled?.some(id => id.split("@")[0] === "codex-attachment-manager");
+  // Decide from the first upload alone. Later batches, edits and changing
+  // tool output must not move or replace the opening instructions.
+  const opening = requestImages[0];
+  const uploadBatch = !!primary && !index.compaction && opening?.source === "upload" &&
+    json.input[opening.item]?.role === "user" && requestImages.length >= 4 &&
+    requestImages.slice(0,4).every(r => r.item === opening.item && r.source === "upload" &&
+      r.replaceable && r.base64Chars > 0 && index.byKey.get(r.key)?.contentId === r.contentId);
+  const rewritten = rewriteItems(json.input, describe, leaveOut, pixels, { lang: currentLang(), copies, features, featureAfterTools, uploadBatch,
     generated: generated && { anchors: generated.anchors,
       earlierTools: end => new Set(inTurnOut(index, current, selection.pinned ?? {}, () => batches(end))) },
     restoredBatch: generated?.restoredBatch,
@@ -250,6 +270,7 @@ export function rewriteIndexedInput(json: Json, index: ThreadIndex, saved: Selec
   // v0.10: after Codex compacted the task, the images its compaction did not keep (thread-index.ts), right after its
   // compaction item: pinned ones (in manual mode, checked ones) as originals, the others by ID.
   let compacted: Json | null = null;
+  let manifest: Set<string> | undefined;
   if (features && index.compaction) {
     const needed = compactedImages(index, current, !!selection.auto, requestImages, report.replaced, leaveOut);
     const listed = needed.listed.map(image => describe(image)!).filter(Boolean);
@@ -265,8 +286,43 @@ export function rewriteIndexedInput(json: Json, index: ThreadIndex, saved: Selec
       new Set(Object.values(selection.pinned ?? {}).map(pin => pin.id))).map(group => group.map(image => image.id)) : [];
     const added = addCodexCompacted(items, listed, resend, { lang: currentLang(), auto: !!selection.auto, groups });
     if (added.at !== null) {
+      manifest = allowed;
       items = added.items;
       compacted = { at: added.at, listed: listed.length, resent: resend.map(({ image }) => image.id) };
+    }
+  }
+  // Only a verified current user question may cause a clarification. Match
+  // visible, already omitted uploads and never echo their notes into policy.
+  let conflict: string[] = [];
+  if (primary && !report.unknown && index.items && index.requestTurn && report.replaced.length + (manifest?.size ?? 0) >= 2) {
+    const question = (item: Json) => item?.type === "message" && item.role === "user" &&
+      Array.isArray(item.content) && item.content.length === 1 && item.content[0]?.type === "input_text" &&
+      typeof item.content[0].text === "string" ? item.content[0].text as string : null;
+    function lastUser(list: Json[]) {
+      for (let i = list.length - 1; i >= 0; i--) if (list[i]?.role === "user") return i;
+      return -1;
+    }
+    const at = lastUser(items);
+    const prompt = question(items[at]);
+    const last = lastUser(index.items);
+    if (prompt && prompt.length <= 2048 && last >= index.requestTurn.start && question(index.items[last]) === prompt) {
+      const visible = new Set(report.replaced.filter(r => r.mode === "plain").map(r => r.id));
+      // Freeze evidence at the question. A correction or new tool result
+      // later in its turn cannot insert a new instruction before the question.
+      const candidates = index.images.flatMap(im => {
+        if ((!visible.has(im.id) && !manifest?.has(im.id)) || im.source !== "upload" ||
+            im.item >= last || im.turn == null || im.turn >= current) return [];
+        const note = index.compaction && im.item < index.compaction.before
+          ? index.compaction.notes.get(im.id)?.line : notesBy(index.notes.get(im.id), null, last)?.line;
+        const digest = im.pixelSha256 ? im.width + "x" + im.height + ":" + im.pixelSha256 : im.contentId;
+        return note ? [{id: im.id, digest, note}] : [];
+      });
+      conflict = ambiguousRevisions(prompt, candidates);
+      if (conflict.length) {
+        items.splice(at, 0, { type: "message", role: "developer", content: [
+          {type: "input_text", text: revisionQuestion(conflict, currentLang())},
+        ] });
+      }
     }
   }
   const summary: Json = {
@@ -275,6 +331,8 @@ export function rewriteIndexedInput(json: Json, index: ThreadIndex, saved: Selec
     locked: report.locked,
     sentImageHashes: report.sentContentIds.map((id) => id.slice(0, 16)),
     ...(selection.auto ? { auto: true } : {}),
+    ...(uploadBatch ? { uploadBatch: true } : {}),
+    ...(conflict.length ? { revisionConflict: conflict } : {}),
     ...(report.copies.length ? { copies: report.copies } : {}),
     ...(origin ? { sideChatOf: origin } : {}),
     ...(report.featureAt !== undefined ? { featureAt: report.featureAt, labeled: report.labeled ?? 0 } : {}),

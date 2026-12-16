@@ -2,6 +2,42 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.18.0] - 2026-12-16
+
+Pick a design in Codex and review the same original in Gemini or Claude Code without uploading it again. If you build your own agents, you can now add image retrieval with the CAM SDK.
+
+### New
+
+- **Automatic visual handoff (preview).** Codex and Gemini in Antigravity App can pick up each other’s design choices. Codex and Claude Code can do the same. Open the same project folder and ask which version you chose. The receiving agent can answer from the selection record and fetch the original when you ask about a visual detail.
+- **Similar screenshots.** When several screenshots show the same order, Codex can ask which batch you mean before fetching the matching original. It can also retrieve several screenshots in one call to compare them.
+- **Node.js SDK (preview).** Give agents working on the same authorized task access to earlier images. [Download the SDK package](https://github.com/chipfighter/context-attachment-manager/releases/download/v0.18.0/context-attachment-manager-sdk-0.1.0.tgz) or [build it from source](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.0/sdk/README.md).
+
+### Fixes
+
+- Long screenshot sessions in Codex can reuse earlier input more consistently when the active batch changes. The image index after compaction also contains less repeated text.
+- If a new set of designs in Antigravity App exceeds the handoff limit, CAM can block an outdated selection for the same design.
+
+### After updating
+
+Use the same CAM release and local engine in both clients. Restart Codex and reopen Antigravity App through CAM if you use it.
+
+**Privacy.** With Auto-select on, handoff is automatic for eligible new PNG uploads. Descriptions, choices and requested originals can go to the other agent’s model provider. [Review the scope or turn off handoff](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.0/INSTALL.md#visual-handoff) before working on confidential material.
+
+### How we tested
+
+On Windows, live Codex and Gemini models completed handoffs in both directions. We tested the Claude Code client with simulated model responses. In a separate test after compaction, Codex asked which version we meant and retrieved only the requested screenshot. [See the evaluations](https://github.com/chipfighter/context-attachment-manager/tree/v0.18.0/eval).
+
+<details>
+<summary>Technical details</summary>
+
+The two desktop pairs keep separate histories. Each handoff supports up to 20 PNGs. The local index expires seven days after the upload or a linked change of decision. [Claude Code integration](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.0/eval/handoff/integration.md) · [Antigravity App integration](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.0/eval/handoff/antigravity.md)
+
+In three paired runs with 50 screenshots each, total input tokens fell by 40.4–42.0% versus stock Codex, including cached tokens. Uncached input increased across those runs. These results do not establish a cost reduction. [Measurements and limitations](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.0/eval/production/cache.md#live-measurements)
+
+The SDK preview is version 0.1.0. It requires Node.js 24+ and ESM. The host authorizes access, retains history and coordinates handoffs.
+
+</details>
+
 ## [0.17.2] - 2026-12-15
 
 This update fixes a duplicate setting that could stop Codex from starting, even when you used CAM only in Codex.
