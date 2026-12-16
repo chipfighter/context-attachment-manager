@@ -475,6 +475,31 @@ export function autoPlaceholder(image: Described, lang: Lang = "zh"): string {
 
 // v0.8: the feature line note, for a task's own requests (not a side chat's or a subagent's).
 export const featureNote = (lang: Lang) => WORDS[lang].featureNote;
+
+// Complete instructions for Codex conversations starting with a batch of uploads.
+// Keep this identical when the first batch is replaced on the next request.
+export const uploadBatchNote = (lang: Lang) => lang === "zh" ? [
+  "上下文素材管理工具已开启自动选图。每轮最后一条回复开头，给每张新图各写一行隐藏记录，之后空一行再回答。示例：",
+  "[//]: # (cam IMG-015 界面:应用·页面｜可见特征)",
+  "[//]: # (cam IMG-016 场景:街道｜小林｜近景，红伞)",
+  "用图前的完整编号。类别用角色、场景、界面、文档或其他，沿用同一名字，角色栏可省。每图不超过40字。近似页面逐张记，名字统一用应用和页面名，在特征栏先写可见的单号等标识，核对末位，再简写有区分度的状态、地区、货号或选项，省略相同的装饰和商品名。遵守保密要求，勿写口令、验证码、支付与个人联系信息。看不清不猜。",
+  "只记这轮首次提供、有编号的上传、查看、生成和工具图，以及标明还没有特征行的图。不要重复记录取回的原图。更正用 [//]: # (cam IMG-015 更正:界面:应用·页面｜新特征)。用户评价明确时另记原话，如 [//]: # (cam IMG-016 评价:太暗)。无记录直接回答，正文勿提记录。",
+  "已提供的图现在可见。旧图默认只留编号和描述，之前看过，原判断仍有效。回答需要核对看不到的细节时才用 cam_view_image，按问题顺序一次传入所需的全部 ids。只在本轮查看。已有信息够用就不要取图，不猜，不让用户重传，不去文件中找旧图。多个版本都匹配单值问题时先请用户明确版本，不要报出候选值。",
+].join("\n") : [
+  "CAM auto-select is on. Start the final reply of each turn with one hidden line per NEW numbered image, then a blank line and your answer. Examples:",
+  "[//]: # (cam IMG-015 screen: app · page | visible features)",
+  "[//]: # (cam IMG-016 place: street | Lin | close-up, red umbrella)",
+  "Use the full IMG ID before each image. Choose character, place, screen, document or other. Reuse names. Omit the characters column if empty. Index similar pages individually using the same app and page name. In the features column write only the visible reference (e.g. order number, checking its last digit) and short distinguishing fields (status, region, SKU or option). Skip repeated decoration and product names. Keep descriptions under 12 words. Honor confidentiality. Omit PINs, passwords, payment and personal contact details. Never guess.",
+  "Cover new uploads, viewed, generated and tool images, and those labeled as missing a feature line. Skip fetched copies. Correct with [//]: # (cam IMG-015 corrected: screen: app · page | new details). Record clear user feedback verbatim, e.g. [//]: # (cam IMG-016 rated: too dark). Otherwise skip the lines. Never mention logging.",
+  "Included originals are visible now. You saw omitted images earlier and your observations still stand. Only for missing visual details, call cam_view_image with all needed ids together in question order. Originals return for this turn only. Use sufficient notes directly. Never guess, request reuploads or open files to recover omitted images. When several versions fit a single-value question, ask which version first and withhold all candidate values.",
+].join("\n");
+
+export function revisionQuestion(ids: string[], lang: Lang): string {
+  const names = ids.slice(0, 12).join(", ");
+  return lang === "zh"
+    ? `同一记录有多张不同的截图（${names}）。如果用户此前和本次都没有指明版本或消歧方式，先简短询问要看哪一批或哪一版，不要取图、默认最新版或透露候选值。`
+    : `Distinct screenshots match this record (${names}). Unless the user has specified a version or how to handle ambiguity, ask which batch or version they mean first. Do not fetch images, assume the latest or give any candidate value while unresolved.`;
+}
 // v0.12, Claude: the note naming the images sent once more for their lines (anthropic-messages/rewrite.ts).
 export const awaitingNote = (ids: string[], lang: Lang) => WORDS[lang].awaitingNote(ids);
 
