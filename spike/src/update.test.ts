@@ -5,13 +5,14 @@
 // Input: temporary folders, a local HTTP server. Output: Node test assertions only.
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import test from "node:test";
 import { changeUpdate, compareVersions, due, isOurRepo, latestRelease, parseVersion, readUpdateState, releaseFromLocation, updateOnce, updateView, DAY_MS, RETRY_MS, type Installed, type Platform, type Release } from "../../plugin/src/core/update.ts";
-import { setMarketplaceRef } from "../../plugin/src/adapters/codex/update.ts";
+import { codexPlatform, gitSourceUrl, isFullGitSha, parseLsRemoteTagCommit, readMarketplaceSource, setMarketplaceRef } from "../../plugin/src/adapters/codex/update.ts";
 import { cliEnv, findClaudeCli } from "../../plugin/src/adapters/claude/update.ts";
 
 const root = () => mkdtempSync(join(tmpdir(), "cam-update-"));
@@ -236,4 +237,210 @@ test("a command still running at its time limit is stopped with what it started"
   const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
   for (let wait = 0; wait < 50 && alive(); wait++) await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(alive(), false, "stopped with the command");
+});
+
+// Issue #36: Codex compares `git ls-remote <source> <ref>`'s first SHA (annotated tag object) with `git rev-parse HEAD`
+// (peeled commit), causing repeated same-version cache refresh failures (os error 5 on Windows). Pinning `ref` to the
+// peeled 40-char commit SHA lets Codex recognize the revision directly without `ls-remote` or cache replacement.
+test("tag commit parsing prefers peeled ^{} commits, ignores sibling tags, and normalizes SHAs and sources (#36)", () => {
+  const tagObj = "37B865FE835EA5B6E7F1815C54C6302FD3EEC932";
+  const peeled = "865FF178B7E331E58A69518FCC4FEB3CFDB59B92";
+  const other = "a6027e753f6efa496d727abdba5a770fd3289778";
+  assert.equal(isFullGitSha(peeled), true);
+  assert.equal(isFullGitSha("v0.19.0"), false);
+  assert.equal(isFullGitSha("865ff17"), false);
+  assert.equal(parseLsRemoteTagCommit(`${tagObj}\trefs/tags/v0.19.0\n${peeled}\trefs/tags/v0.19.0^{}\n`, "v0.19.0"), peeled.toLowerCase());
+  assert.equal(parseLsRemoteTagCommit(`${peeled}\trefs/tags/v0.19.0^{}\n${tagObj}\trefs/tags/v0.19.0\n`, "v0.19.0"), peeled.toLowerCase());
+  assert.equal(parseLsRemoteTagCommit(`${other}\trefs/tags/v0.19.0-rc1^{}\n${peeled}\trefs/tags/v0.19.0\n`, "v0.19.0"), peeled.toLowerCase());
+  assert.equal(parseLsRemoteTagCommit(`${other}\trefs/tags/v0.19.0-rc1\nnot-a-sha\trefs/tags/v0.19.0\n`, "v0.19.0"), null);
+  assert.equal(gitSourceUrl("chipfighter/context-attachment-manager"), "https://github.com/chipfighter/context-attachment-manager.git");
+  assert.equal(gitSourceUrl("https://github.com/chipfighter/context-attachment-manager.git"), "https://github.com/chipfighter/context-attachment-manager.git");
+  assert.equal(gitSourceUrl("git@github.com:chipfighter/context-attachment-manager.git"), "git@github.com:chipfighter/context-attachment-manager.git");
+  assert.equal(readMarketplaceSource('\uFEFF[marketplaces."codex-attachment-manager"]\nsource = "chipfighter/context-attachment-manager"\n', "codex-attachment-manager"), "chipfighter/context-attachment-manager");
+  assert.equal(readMarketplaceSource('[marketplaces.codex-attachment-manager]\nref = "v0.19.0"\n', "codex-attachment-manager"), null);
+  assert.equal(readMarketplaceSource("not valid = [ toml", "codex-attachment-manager"), null);
+});
+
+test("Codex update resolves annotated and lightweight release tags to peeled commit SHAs and rolls back on failure (#36)", async (t) => {
+  const dir = root();
+  const repo = join(dir, "remote-repo");
+  const home = join(dir, "codex-home");
+  const data = join(dir, "data");
+  const snapshotRoot = join(dir, "snapshot");
+  for (const each of [repo, home, data, join(snapshotRoot, ".agents", "plugins"), join(snapshotRoot, "plugin", ".codex-plugin")]) {
+    mkdirSync(each, { recursive: true });
+  }
+  const git = (args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8", windowsHide: true }).trim();
+  git(["init", "-b", "main"]);
+  git(["config", "user.name", "cam-test"]);
+  git(["config", "user.email", "cam-test@example.com"]);
+  writeFileSync(join(repo, "file.txt"), "v0.19.0\n");
+  git(["add", "."]);
+  git(["commit", "-m", "v0.19.0"]);
+  const sha190 = git(["rev-parse", "HEAD"]);
+  git(["tag", "-a", "v0.19.0", "-m", "annotated 0.19.0"]);
+  writeFileSync(join(repo, "file.txt"), "v0.19.1\n");
+  git(["add", "."]);
+  git(["commit", "-m", "v0.19.1"]);
+  const sha191 = git(["rev-parse", "HEAD"]);
+  git(["tag", "-a", "v0.19.1", "-m", "annotated 0.19.1"]);
+  git(["tag", "v0.19.1-rc1", sha190]);
+  writeFileSync(join(repo, "file.txt"), "v0.19.2\n");
+  git(["add", "."]);
+  git(["commit", "-m", "v0.19.2"]);
+  const sha192 = git(["rev-parse", "HEAD"]);
+  git(["tag", "v0.19.2", sha192]); // lightweight tag
+
+  writeFileSync(join(snapshotRoot, ".agents", "plugins", "marketplace.json"), JSON.stringify({
+    name: "codex-attachment-manager",
+    plugins: [{ name: "codex-attachment-manager", source: { path: "./plugin" } }],
+  }));
+  const writeSnapshotVersion = (ver: string) => {
+    writeFileSync(join(snapshotRoot, "plugin", ".codex-plugin", "plugin.json"), JSON.stringify({ version: ver }));
+    const cacheDir = join(home, "plugins", "cache", "codex-attachment-manager", "codex-attachment-manager", ver, "src");
+    mkdirSync(cacheDir, { recursive: true });
+    writeFileSync(join(cacheDir, "cam.ts"), `// ${ver}\n`);
+  };
+
+  // Fake codex CLI: reads config.toml ref during upgrade and checks that ref is the expected commit SHA.
+  const stateFile = join(dir, "fake-state.json");
+  const fakeScript = join(dir, "fake-codex.mjs");
+  writeFileSync(fakeScript, `
+    import { readFileSync, writeFileSync } from "node:fs";
+    const state = JSON.parse(readFileSync(${JSON.stringify(stateFile)}, "utf8"));
+    const args = process.argv.slice(2);
+    if (args[0] === "plugin" && args[1] === "marketplace" && args[2] === "upgrade") {
+      if (state.failUpgrade) { console.error("simulated upgrade failure"); process.exit(1); }
+      const cfg = readFileSync(${JSON.stringify(join(home, "config.toml"))}, "utf8");
+      state.seenRefs.push((cfg.match(/^ref\\s*=\\s*"([^"]+)"/m) || [])[1] ?? null);
+      state.installedVersion = state.nextVersion;
+      writeFileSync(${JSON.stringify(stateFile)}, JSON.stringify(state));
+      console.log(JSON.stringify({ upgradedRoots: [${JSON.stringify(snapshotRoot)}], errors: [] }));
+      process.exit(0);
+    }
+    if (args[0] === "plugin" && args[1] === "marketplace" && args[2] === "list") {
+      console.log(JSON.stringify({ marketplaces: [{ name: "codex-attachment-manager", root: ${JSON.stringify(snapshotRoot)} }] }));
+      process.exit(0);
+    }
+    if (args[0] === "plugin" && args[1] === "list") {
+      console.log(JSON.stringify({ installed: [{ pluginId: "codex-attachment-manager@codex-attachment-manager", version: state.installedVersion, marketplaceSource: { sourceType: "git", source: ${JSON.stringify(repo)} } }] }));
+      process.exit(0);
+    }
+    process.exit(1);
+  `);
+  const fakeCli = process.platform === "win32" ? join(dir, "fake-codex.cmd") : join(dir, "fake-codex.sh");
+  writeFileSync(fakeCli, process.platform === "win32"
+    ? `@echo off\r\n"${process.execPath}" "${fakeScript}" %*\r\n`
+    : `#!/bin/sh\nexec "${process.execPath}" "${fakeScript}" "$@"\n`);
+  if (process.platform !== "win32") chmodSync(fakeCli, 0o755);
+
+  const saved = { CODEX_HOME: process.env.CODEX_HOME, CAM_DATA_DIR: process.env.CAM_DATA_DIR };
+  process.env.CODEX_HOME = home;
+  process.env.CAM_DATA_DIR = data;
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  });
+
+  const configPath = join(home, "config.toml");
+  const initialConfig = `[marketplaces.codex-attachment-manager]\nsource_type = "git"\nsource = ${JSON.stringify(repo)}\nref = "v0.19.0"\n`;
+  writeFileSync(configPath, initialConfig);
+
+  // 1. Annotated tag v0.19.1 resolves to peeled commit sha191 (not the tag object SHA and not "v0.19.1").
+  writeSnapshotVersion("0.19.1");
+  writeFileSync(stateFile, JSON.stringify({ failUpgrade: false, installedVersion: "0.19.0", nextVersion: "0.19.1", seenRefs: [] }));
+  const installed1 = await codexPlatform({ cli: fakeCli, anySource: true }).apply({ tag: "v0.19.1", version: "0.19.1" });
+  assert.equal(installed1, "0.19.1");
+  assert.equal(readFileSync(configPath, "utf8"), `[marketplaces.codex-attachment-manager]\nsource_type = "git"\nsource = ${JSON.stringify(repo)}\nref = "${sha191}"\n`);
+  assert.deepEqual(JSON.parse(readFileSync(stateFile, "utf8")).seenRefs, [sha191]);
+
+  // 2. Lightweight tag v0.19.2 resolves to sha192.
+  writeSnapshotVersion("0.19.2");
+  writeFileSync(stateFile, JSON.stringify({ failUpgrade: false, installedVersion: "0.19.1", nextVersion: "0.19.2", seenRefs: [] }));
+  const installed2 = await codexPlatform({ cli: fakeCli, anySource: true }).apply({ tag: "v0.19.2", version: "0.19.2" });
+  assert.equal(installed2, "0.19.2");
+  assert.equal(readFileSync(configPath, "utf8"), `[marketplaces.codex-attachment-manager]\nsource_type = "git"\nsource = ${JSON.stringify(repo)}\nref = "${sha192}"\n`);
+
+  // 3. When upgrade fails after writing the resolved SHA, rollback restores the previous ref (sha192).
+  writeFileSync(stateFile, JSON.stringify({ failUpgrade: true, installedVersion: "0.19.2", nextVersion: "0.19.0", seenRefs: [] }));
+  await assert.rejects(codexPlatform({ cli: fakeCli, anySource: true }).apply({ tag: "v0.19.0", version: "0.19.0" }), /marketplace upgrade failed/);
+  assert.equal(readFileSync(configPath, "utf8"), `[marketplaces.codex-attachment-manager]\nsource_type = "git"\nsource = ${JSON.stringify(repo)}\nref = "${sha192}"\n`);
+});
+
+test("release workflow writes commit hashes into release install scripts and scripts/install.ps1 stays ASCII-only (#36)", () => {
+  const repoRoot = join(import.meta.dirname, "..", "..");
+  const workflow = readFileSync(join(repoRoot, ".github", "workflows", "release.yml"), "utf8");
+  assert.doesNotMatch(workflow, /s\/__CAM_REF__\/\$GITHUB_REF_NAME\//, "release scripts must pin the commit SHA, not the tag name");
+  assert.match(workflow, /git rev-parse/, "release workflow resolves the tagged commit hash");
+  const ps1 = readFileSync(join(repoRoot, "scripts", "install.ps1"));
+  for (let i = 0; i < ps1.length; i++) assert.ok(ps1[i] <= 0x7f, `install.ps1 byte ${i} must be ASCII`);
+});
+
+test("install script resolves an annotated CAM_REF tag to its peeled commit SHA and keeps branches untouched (#36)", () => {
+  const repoRoot = join(import.meta.dirname, "..", "..");
+  const dir = root();
+  const fakeBin = join(dir, "bin");
+  mkdirSync(fakeBin, { recursive: true });
+  const peeledSha = "865ff178b7e331e58a69518fcc4feb3cfdb59b92";
+  const tagObjectSha = "37b865fe835ea5b6e7f1815c54c6302fd3eec932";
+  const logFile = join(dir, "calls.log");
+
+  const fakeGitScript = join(dir, "fake-git.mjs");
+  writeFileSync(fakeGitScript, `
+    import { appendFileSync } from "node:fs";
+    const args = process.argv.slice(2);
+    appendFileSync(${JSON.stringify(logFile)}, "git " + JSON.stringify(args) + "\\n");
+    if (args.includes("refs/tags/v0.19.0")) {
+      console.log("${tagObjectSha}\\trefs/tags/v0.19.0");
+      console.log("${peeledSha}\\trefs/tags/v0.19.0^{}");
+    }
+  `);
+  const fakeCodexScript = join(dir, "fake-codex.mjs");
+  writeFileSync(fakeCodexScript, `
+    import { appendFileSync } from "node:fs";
+    const args = process.argv.slice(2);
+    appendFileSync(${JSON.stringify(logFile)}, "codex " + JSON.stringify(args) + "\\n");
+    if (args[1] === "marketplace" && args[2] === "add") process.exit(42);
+    process.exit(0);
+  `);
+
+  const win = process.platform === "win32";
+  const fakeGit = join(fakeBin, win ? "git.cmd" : "git");
+  const fakeCodex = join(fakeBin, win ? "codex.cmd" : "codex");
+  writeFileSync(fakeGit, win ? `@echo off\r\n"${process.execPath}" "${fakeGitScript}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${fakeGitScript}" "$@"\n`);
+  writeFileSync(fakeCodex, win ? `@echo off\r\n"${process.execPath}" "${fakeCodexScript}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${fakeCodexScript}" "$@"\n`);
+  if (!win) { chmodSync(fakeGit, 0o755); chmodSync(fakeCodex, 0o755); }
+
+  const runInstall = (scriptPath: string, camRef: string | undefined) => {
+    writeFileSync(logFile, "");
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      CODEX_HOME: join(dir, "home"),
+      CODEX_CLI_PATH: fakeCodex,
+      PATH: `${fakeBin}${delimiter}${process.env.PATH ?? ""}`,
+    };
+    delete env.CAM_SOURCE;
+    if (camRef === undefined) delete env.CAM_REF; else env.CAM_REF = camRef;
+    const [cmd, args] = win
+      ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath]]
+      : ["sh", [scriptPath]];
+    spawnSync(cmd, args, { env, windowsHide: true, encoding: "utf8" });
+    return readFileSync(logFile, "utf8").trim().split(/\r?\n/).filter(Boolean);
+  };
+
+  const rawScript = join(repoRoot, "scripts", win ? "install.ps1" : "install.sh");
+  // 1. Explicit annotated tag in CAM_REF resolves via git ls-remote to the peeled commit SHA.
+  const tagCalls = runInstall(rawScript, "v0.19.0");
+  assert.ok(tagCalls.some((line) => line.startsWith("git ")), "resolves tag via git ls-remote");
+  assert.ok(tagCalls.some((line) => line === `codex ${JSON.stringify(["plugin", "marketplace", "add", "chipfighter/context-attachment-manager", "--ref", peeledSha])}`), `expected peeled SHA in codex add, got: ${tagCalls.join(" | ")}`);
+
+  // 2. Branch name in CAM_REF has no matching tag and stays unchanged.
+  const branchCalls = runInstall(rawScript, "main");
+  assert.ok(branchCalls.some((line) => line === `codex ${JSON.stringify(["plugin", "marketplace", "add", "chipfighter/context-attachment-manager", "--ref", "main"])}`), `expected branch ref untouched, got: ${branchCalls.join(" | ")}`);
+
+  // 3. Release script with commit SHA already substituted passes it directly without calling git.
+  const releaseScript = join(dir, win ? "release-install.ps1" : "release-install.sh");
+  writeFileSync(releaseScript, readFileSync(rawScript, "utf8").replaceAll("__CAM_REF__", peeledSha));
+  const releaseCalls = runInstall(releaseScript, undefined);
+  assert.equal(releaseCalls.some((line) => line.startsWith("git ")), false, "release commit SHA skips git ls-remote");
+  assert.ok(releaseCalls.some((line) => line === `codex ${JSON.stringify(["plugin", "marketplace", "add", "chipfighter/context-attachment-manager", "--ref", peeledSha])}`), `expected commit SHA in codex add, got: ${releaseCalls.join(" | ")}`);
 });

@@ -2,6 +2,33 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.19.1] - 2026-12-18
+
+Stops Codex on Windows from repeatedly trying to refresh CAM after it is already up to date, avoiding the startup `os error 5` cache backup warning.
+
+### Fixes
+
+- **Codex startup refresh warning on Windows ([#36](https://github.com/chipfighter/context-attachment-manager/issues/36)).** When installing or auto-updating CAM in Codex, CAM now pins the marketplace entry to the release's exact commit instead of an annotated tag name. Once installed, Codex recognizes that the local copy already matches and skips redundant refreshes on startup while keeping future automatic updates working.
+
+### After updating
+
+[Update CAM](https://github.com/chipfighter/context-attachment-manager/blob/v0.19.1/INSTALL.md#update) (or wait for Codex's automatic update to finish) and restart Codex. No manual edits to `config.toml` are needed.
+
+### How we tested
+
+On Windows, we reproduced the exact `os error 5` refresh failure against a local Git HTTP server and a real Codex CLI while the plugin cache directory was held open, verified that the updated auto-update flow moves cleanly to the next release and turns subsequent refreshes into zero-network no-ops, and ran the unit test suite, SDK pack check, and install/upgrade smoke tests.
+
+<details>
+<summary>Technical details</summary>
+
+Codex compares the first SHA returned by `git ls-remote <source> <ref>` with `git rev-parse HEAD` stored in its marketplace metadata. For an annotated tag, the first line is the tag object SHA while `HEAD` is the peeled commit SHA, so Codex treated the marketplace as stale on every startup and failed to back up the running plugin cache on Windows (see [openai/codex#34128](https://github.com/openai/codex/issues/34128)).
+
+CAM now resolves release tags to their peeled 40-character lowercase commit SHA via `git ls-remote --tags` (`refs/tags/<tag>^{}` with fallback to `refs/tags/<tag>`) in `plugin/src/adapters/codex/update.ts`, `scripts/install.ps1` and `scripts/install.sh`, and embeds the release commit hash into the release install scripts in `.github/workflows/release.yml`. The `v0.19.1` tag itself is also published as a lightweight tag so existing `v0.19.0` installations that auto-update before loading the new updater immediately stop triggering the mismatch on their first restart into `v0.19.1`.
+
+The [Node.js SDK preview](https://github.com/chipfighter/context-attachment-manager/blob/v0.19.1/sdk/README.md) is unchanged.
+
+</details>
+
 ## [0.19.0] - 2026-12-16
 
 Open **Stats** in your existing Codex or Claude Code panel to see how often CAM left images out of requests and brought originals back when needed.
