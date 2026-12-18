@@ -45,8 +45,13 @@ jobs:
       - name: Install scripts for this release
         run: |
           mkdir dist
+          commit=$(git rev-parse HEAD)
+          case "$commit" in
+            *[!0-9a-f]*) echo "unexpected commit hash: $commit"; exit 1 ;;
+          esac
+          if [ "${#commit}" -ne 40 ]; then echo "unexpected commit hash length: $commit"; exit 1; fi
           for file in install.sh uninstall.sh install.ps1 uninstall.ps1; do
-            sed "s/__CAM_REF__/$GITHUB_REF_NAME/g" "scripts/$file" > "dist/$file"
+            sed "s/__CAM_REF__/$commit/g" "scripts/$file" > "dist/$file"
           done
       - name: Release notes from CHANGELOG.md
         run: |

@@ -26,15 +26,61 @@ find_codex() {
   command -v codex
 }
 
+# Pin tags to their peeled commit SHA so Codex does not treat annotated tags as stale on startup (#36).
+resolve_tag_commit() {
+  repo_url=$1
+  target=$2
+  case "$target" in
+    *[!0-9A-Fa-f]*) ;;
+    *)
+      if [ "${#target}" -eq 40 ]; then
+        printf '%s\n' "$target" | tr 'A-F' 'a-f'
+        return 0
+      fi
+      ;;
+  esac
+  if ! command -v git >/dev/null 2>&1; then
+    printf '%s\n' "$target"
+    return 0
+  fi
+  resolved=$(GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 git ls-remote --tags -- "$repo_url" "refs/tags/$target" "refs/tags/$target^{}" 2>/dev/null | awk -v tag="$target" '
+    length($1) == 40 && $1 ~ /^[0-9A-Fa-f]+$/ && $2 == "refs/tags/" tag "^{}" { peeled = tolower($1) }
+    length($1) == 40 && $1 ~ /^[0-9A-Fa-f]+$/ && $2 == "refs/tags/" tag { direct = tolower($1) }
+    END { if (peeled != "") print peeled; else if (direct != "") print direct }
+  ' || true)
+  if [ -n "$resolved" ]; then
+    printf '%s\n' "$resolved"
+  else
+    printf '%s\n' "$target"
+  fi
+}
+
 codex=$(find_codex) || {
   printf '%s\n' 'Codex command line not found. Install Codex (the desktop app, or the command line), or set CODEX_CLI_PATH.' >&2
   exit 1
 }
 codex_home=${CODEX_HOME:-$HOME/.codex}
-# A release replaces the placeholder with its own tag; a copy from the repository follows the default branch.
+# A release replaces the placeholder with its commit; a copy from the repository follows the default branch.
 ref=${CAM_REF:-__CAM_REF__}
 case "$ref" in __*) ref= ;; esac
 source=${CAM_SOURCE:-$repo}
+use_ref=no
+if [ -n "$ref" ]; then
+  if [ -z "${CAM_SOURCE:-}" ]; then
+    use_ref=yes
+  elif [ -n "${CAM_REF:-}" ]; then
+    case "$source" in
+      http://*|https://*|ssh://*|git@*) use_ref=yes ;;
+    esac
+  fi
+fi
+if [ "$use_ref" = yes ]; then
+  case "$source" in
+    http://*|https://*|ssh://*|git@*) git_url=$source ;;
+    *) git_url="https://github.com/$source.git" ;;
+  esac
+  ref=$(resolve_tag_commit "$git_url" "$ref")
+fi
 
 printf 'Installing the plugin with %s ...\n' "$codex"
 # Keep older runtimes usable if Codex's cache cleanup meets files still in use.
@@ -54,7 +100,7 @@ restore_caches() {
 trap restore_caches 0
 # Refresh marketplace metadata without deleting the working plugin first.
 "$codex" plugin marketplace remove "$name" >/dev/null 2>&1 || true
-if [ -n "${CAM_SOURCE:-}" ] || [ -z "$ref" ]; then
+if [ "$use_ref" != yes ]; then
   "$codex" plugin marketplace add "$source"
 else
   "$codex" plugin marketplace add "$source" --ref "$ref"

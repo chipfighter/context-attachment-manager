@@ -36,11 +36,46 @@
     if ($PassThru) { return $output }
   }
 
+  # Pin tags to their peeled commit SHA so Codex does not treat annotated tags as stale on startup (#36).
+  function Resolve-TagCommit([string]$RepoUrl, [string]$Tag) {
+    if ($Tag -match '^[0-9a-fA-F]{40}$') { return $Tag.ToLowerInvariant() }
+    $git = Get-Command git -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $git) { return $Tag }
+    $ErrorActionPreference = 'Continue'
+    $prevPrompt = $env:GIT_TERMINAL_PROMPT
+    $prevLocks = $env:GIT_OPTIONAL_LOCKS
+    $env:GIT_TERMINAL_PROMPT = '0'
+    $env:GIT_OPTIONAL_LOCKS = '0'
+    try {
+      $lines = @(& $git.Source ls-remote --tags -- $RepoUrl "refs/tags/$Tag" "refs/tags/$Tag^{}" 2>$null)
+      if ($LASTEXITCODE -ne 0) { return $Tag }
+      $direct = $null
+      foreach ($line in $lines) {
+        if ("$line" -match '^([0-9a-fA-F]{40})\trefs/tags/(.+)$') {
+          if ($Matches[2] -eq "$Tag^{}") { return $Matches[1].ToLowerInvariant() }
+          if ($Matches[2] -eq $Tag) { $direct = $Matches[1].ToLowerInvariant() }
+        }
+      }
+      if ($direct) { return $direct }
+    } catch {
+      return $Tag
+    } finally {
+      $env:GIT_TERMINAL_PROMPT = $prevPrompt
+      $env:GIT_OPTIONAL_LOCKS = $prevLocks
+    }
+    return $Tag
+  }
+
   $codex = Find-Codex
   $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
-  # A release replaces the placeholder with its own tag; a copy from the repository follows the default branch.
+  # A release replaces the placeholder with its commit; a copy from the repository follows the default branch.
   $ref = if ($env:CAM_REF) { $env:CAM_REF } elseif ('__CAM_REF__' -notlike '__*') { '__CAM_REF__' } else { $null }
   $source = if ($env:CAM_SOURCE) { $env:CAM_SOURCE } else { $repo }
+  $useRef = $ref -and (-not $env:CAM_SOURCE -or ($env:CAM_REF -and $source -match '^(https?|ssh)://|^git@'))
+  if ($useRef) {
+    $gitUrl = if ($source -match '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') { "https://github.com/$source.git" } else { $source }
+    $ref = Resolve-TagCommit $gitUrl $ref
+  }
 
   Write-Host "Installing the plugin with $codex ..."
   $root = Join-Path $codexHome "plugins\cache\$name\$name"
@@ -54,7 +89,7 @@
     # Refresh marketplace metadata without deleting the working plugin first.
     Invoke-Codex @('plugin', 'marketplace', 'remove', $name) -AllowFailure
     $add = @('plugin', 'marketplace', 'add', $source)
-    if ($ref -and -not $env:CAM_SOURCE) { $add += @('--ref', $ref) }
+    if ($useRef) { $add += @('--ref', $ref) }
     Invoke-Codex $add
     $result = Invoke-Codex @('plugin', 'add', '--json', $plugin) -PassThru | ConvertFrom-Json
     if ($result.version -notmatch '^\d+\.\d+\.\d+([-+][\w.-]+)?$') { throw 'Invalid installed plugin version.' }
