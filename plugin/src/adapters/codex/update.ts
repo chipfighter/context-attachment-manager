@@ -19,10 +19,13 @@ import { readConfig, writeConfig } from "./setup.ts";
 const FULL_GIT_SHA = /^[0-9a-f]{40}$/i;
 export const isFullGitSha = (value: string): boolean => FULL_GIT_SHA.test(value.trim());
 
-// Normalize GitHub owner/repo shorthand to the HTTPS address git expects; leave URLs and local paths unchanged.
+// Normalize GitHub owner/repo shorthand to the HTTPS address git expects, and strip trailing slashes on Git URLs; leave local paths unchanged.
 export function gitSourceUrl(source: string): string {
   const trimmed = source.trim();
-  return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(trimmed) ? `https://github.com/${trimmed}.git` : trimmed;
+  const shorthand = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/*$/.exec(trimmed);
+  if (shorthand) return `https://github.com/${shorthand[1].replace(/\.git$/i, "")}.git`;
+  if (/^(?:https?|ssh):\/\/|^git@/i.test(trimmed)) return trimmed.replace(/\/+$/, "");
+  return trimmed;
 }
 
 // Prefer the peeled commit (`^{}`) of an annotated tag; fall back to the direct tag ref for lightweight tags.

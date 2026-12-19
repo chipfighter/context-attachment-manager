@@ -4,7 +4,7 @@ import { mkdtempDisposableSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { readVerifiedThreadHistory, loadVerifiedThreadIndex, verifiedImages } from "../../plugin/src/adapters/codex/thread-index.ts";
+import { lazyImageUrls, readVerifiedThreadHistory, loadVerifiedThreadIndex, verifiedImages } from "../../plugin/src/adapters/codex/thread-index.ts";
 import { codexRequestReader } from "../../plugin/src/adapters/codex/request-reader.ts";
 import { line, THREAD, turn } from "./testfixtures.ts";
 
@@ -89,4 +89,19 @@ test("long streams use the exact recorded original and reject a later disk subst
   rmSync(path);
   assert.throws(() => result.input.at(-1).content[0].image_url);
   assert.equal(result.input[0].content[0].image_url, big);
+});
+
+test("lazyImageUrls returns verified readers directly and large non-ASCII text survives without corruption", t => {
+  const { dir, path } = fixture(t);
+  const url = "data:image/jpeg;base64," + "A".repeat(80000);
+  const chinese = "中文测试段落".repeat(15000);
+  writeFileSync(path, meta(THREAD) + turn("t") + line("response_item", { ...body(url), detail: chinese }));
+  const rows = readVerifiedThreadHistory(dir, THREAD);
+  assert.equal(rows[2].payload.detail, chinese);
+  const readers = lazyImageUrls(dir, THREAD);
+  assert.equal(readers.size, 1);
+  const [read] = readers.values();
+  assert.equal(read(), url);
+  writeFileSync(path, meta(THREAD) + turn("t") + line("response_item", { ...body("data:image/jpeg;base64," + "B".repeat(80000)), detail: chinese }));
+  assert.throws(() => read());
 });

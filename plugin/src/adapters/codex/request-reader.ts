@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { imageDigest, rememberImageDigest, type ImageDigest } from "../../core/images.ts";
-import { loadThreadIndex, sideChatOrigin } from "./thread-index.ts";
+import { lazyImageUrls, sideChatOrigin } from "./thread-index.ts";
 
 type Deferred = { digest: ImageDigest; read: () => string };
 type Json = Record<string, any>;
@@ -21,18 +21,10 @@ function keepUrl(url: string) {
 // For longer streams use only verified-on-read field accessors. A reader
 // waiting for the rest of its upload must not hold every message in the index.
 function storedUrls(sessionsDir: string, thread: string) {
-  const fields = new Map<string, () => string>();
   try {
-    const index = loadThreadIndex(sessionsDir, thread);
-    for (const image of index.images) {
-      if (image.part === null) continue;
-      const item = index.items?.[image.item];
-      const part = (item?.content ?? item?.output)?.[image.part];
-      const get = part && Object.getOwnPropertyDescriptor(part, "image_url")?.get;
-      if (get) fields.set(image.contentId, get);
-    }
+    return lazyImageUrls(sessionsDir, thread);
   } catch { /* Unavailable rollout: keep the input URL. */ }
-  return fields;
+  return new Map<string, () => string>();
 }
 
 function fromRollout(get: () => string, mime: string) {
