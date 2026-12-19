@@ -69,6 +69,7 @@ const indexedPixels = new WeakMap<object, string | null>();
 // serialized item and record the offset in the decompressed byte stream.
 type Source = { file: string; offset: number; length: number };
 const sources = new WeakMap<object, Source>();
+const deferredImageUrls = new WeakMap<object, () => string>();
 
 // A single non-Latin character can make a JSON source containing many MB
 // of base64 a two-byte V8 string. Separate long, unescaped ASCII values
@@ -94,7 +95,7 @@ function parseLine(line: Buffer): Json {
     while ([9, 10, 13, 32].includes(line[next])) next++;
     if (line[next] === 58) continue;
     const bytes = line.subarray(start + 1, end);
-    if (bytes.includes(92)) continue;
+    if (!isAscii(bytes) || bytes.includes(92)) continue;
     const value = bytes.toString("latin1");
     if (/[^\x20-\x7e]/.test(value)) continue;
     const key = randomUUID();
@@ -149,7 +150,9 @@ function parseRecord(line: Buffer, offset: number, file: string, cache: RowCache
         let owner = record.payload;
         for (const step of path.slice(0, -1)) owner = owner[step];
         if (digest) { rememberImageDigest(owner, digest); indexedPixels.set(owner, pixels ?? null); }
-        Object.defineProperty(owner, path.at(-1)!, { enumerable: true, get: loadField(file, offset, length, path, digest?.contentId) });
+        const loader = loadField(file, offset, length, path, digest?.contentId);
+        if (path.at(-1) === "image_url") deferredImageUrls.set(owner, loader);
+        Object.defineProperty(owner, path.at(-1)!, { enumerable: true, get: loader });
       }
     }
   }
@@ -228,22 +231,21 @@ function records(plain: string, until = Infinity): FileCache {
   // Index only complete lines through the inherited boundary. A later read of
   // the same file may extend that prefix or ask for the whole active segment.
   const end = compressed ? until : Math.min(stat.size, until);
-  if (cache.parsedTo < end) {
+  if (cache.parsedTo < end && (cache.scannedTo ?? 0) < end) {
     if (compressed) {
-      if ((cache.scannedTo ?? 0) < end) {
-        const raw = archiveData(file);
-        const data = raw.subarray(0, end);
-        let offset = cache.parsedTo;
-        for (let nl = data.indexOf(10, offset); nl >= 0; nl = data.indexOf(10, offset)) {
-          parseRecord(data.subarray(offset, nl), offset, file, cache);
-          offset = nl + 1;
-        }
-        cache.parsedTo = offset;
-        cache.scannedTo = data.length === raw.length ? Infinity : data.length;
+      const raw = archiveData(file);
+      const data = raw.subarray(0, end);
+      let offset = cache.parsedTo;
+      for (let nl = data.indexOf(10, offset); nl >= 0; nl = data.indexOf(10, offset)) {
+        parseRecord(data.subarray(offset, nl), offset, file, cache);
+        offset = nl + 1;
       }
+      cache.parsedTo = offset;
+      cache.scannedTo = data.length === raw.length ? Infinity : data.length;
     } else {
       const target = cache;
       cache.parsedTo = readLines(file, cache.parsedTo, end, (line, offset) => parseRecord(line, offset, file, target));
+      cache.scannedTo = end;
     }
     cache.size = stat.size;
     cache.mtimeMs = stat.mtimeMs;
@@ -328,29 +330,99 @@ function withSegments<T>(sessionsDir: string, read: (tree: Tree) => T): T {
 
 const baseOf = (first?: Parsed): Json | null => first?.type === "session_meta" ? first.payload.history_base ?? null : null;
 
-type SharedCut = { child: Json; parent: Json };
+type SharedCut = { child: Json; parents: Json[] };
 
-// A nested fork can start inside the inherited part of its direct parent.
-// Require a unique parent with the same segment and ancestor. Read its
-// metadata only. Never merge any of its own messages into the child.
-function sharedPrefix(tree: Tree, fork: string, child: Json, ancestor: string): SharedCut {
-  const file = tree.segments.get(fork);
-  const alternatives = tree.duplicates?.get(fork);
-  if (!file || tree.threadOf.get(fork) !== fork ||
+function validCut(cut: Json | null): cut is Json {
+  return !!cut && typeof cut.thread_id === "string" && !!cut.thread_id &&
+    Number.isSafeInteger(cut.end_byte_offset) && cut.end_byte_offset > 0 &&
+    Number.isSafeInteger(cut.end_ordinal_exclusive) && cut.end_ordinal_exclusive > 0;
+}
+
+function uniqueSegmentFile(tree: Tree, id: string, expectedOwner: string): string {
+  const file = tree.segments.get(id);
+  const alternatives = tree.duplicates?.get(id);
+  if (!file || tree.threadOf.get(id) !== expectedOwner ||
       (alternatives && [...alternatives].some(p => p !== file && existing(p)))) {
     throw new Error("conflicting rollout parent");
   }
-  const meta = firstRecord(file, true);
-  const parent = baseOf(meta ?? undefined);
-  if (!meta || meta.payload.id !== fork || meta.payload.forked_from_id !== ancestor ||
-      !parent || parent.thread_id !== child.thread_id ||
-      !Number.isSafeInteger(parent.end_byte_offset) || parent.end_byte_offset < child.end_byte_offset ||
-      !Number.isSafeInteger(child.end_ordinal_exclusive) || child.end_ordinal_exclusive <= 0 ||
-      !Number.isSafeInteger(parent.end_ordinal_exclusive) ||
-      parent.end_ordinal_exclusive < child.end_ordinal_exclusive) {
-    throw new Error("conflicting rollout parent");
+  return file;
+}
+
+// Walk from a later paginated segment of `ancestor` back to `target`, verifying every
+// intermediate cutoff's bytes and record count before accepting a cross-page nested fork.
+function ancestorCutOn(tree: Tree, ancestor: string, startCut: Json, target: string): Json {
+  const seen = new Set<string>();
+  let cut = startCut;
+  for (let depth = 0; depth < 32; depth++) {
+    if (cut.thread_id === target) return cut;
+    if (seen.has(cut.thread_id)) throw new Error("rollout inheritance cycle");
+    seen.add(cut.thread_id);
+    const file = uniqueSegmentFile(tree, cut.thread_id, ancestor);
+    const page = records(file, cut.end_byte_offset);
+    const first = page.records[0];
+    if (first?.type !== "session_meta" || first.offset !== 0 ||
+        (first.payload.id !== ancestor && first.payload.id !== cut.thread_id)) {
+      throw new Error("conflicting rollout parent");
+    }
+    completeRange(page, cut.end_byte_offset);
+    const base = baseOf(first);
+    if (!validCut(base) || tree.threadOf.get(base.thread_id) !== ancestor) {
+      throw new Error("conflicting rollout parent");
+    }
+    const count = page.records.filter(r => r.offset < cut.end_byte_offset).length;
+    if (count !== cut.end_ordinal_exclusive - base.end_ordinal_exclusive) {
+      throw new Error("conflicting rollout parent");
+    }
+    cut = base;
   }
-  return { child, parent };
+  throw new Error("conflicting rollout parent");
+}
+
+// A nested fork can start inside the inherited part of its direct parent (including across
+// multiple fork levels or an earlier paginated segment of the same ancestor). Require a unique
+// verified parent header chain confirming the ancestor and never expose any parent's own messages.
+function sharedPrefix(tree: Tree, owner: string, fork: string, child: Json, ancestor: string): SharedCut {
+  if (!validCut(child)) throw new Error("conflicting rollout parent");
+  const parents: Json[] = [];
+  const seen = new Set<string>([owner]);
+  let current = fork;
+  let prevBase: Json | null = null;
+  let minByte = child.end_byte_offset;
+  let minOrdinal = child.end_ordinal_exclusive;
+  for (let depth = 0; depth < 32; depth++) {
+    if (seen.has(current)) throw new Error("rollout inheritance cycle");
+    seen.add(current);
+    const file = uniqueSegmentFile(tree, current, current);
+    const meta = firstRecord(file, true);
+    const parentBase = baseOf(meta ?? undefined);
+    if (!meta || meta.type !== "session_meta" || meta.payload.id !== current || !validCut(parentBase)) {
+      throw new Error("conflicting rollout parent");
+    }
+    if (prevBase && prevBase.thread_id === parentBase.thread_id &&
+        (parentBase.end_byte_offset < prevBase.end_byte_offset ||
+         parentBase.end_ordinal_exclusive < prevBase.end_ordinal_exclusive)) {
+      throw new Error("conflicting rollout parent");
+    }
+    const cutOnTarget = parentBase.thread_id === child.thread_id
+      ? parentBase
+      : tree.threadOf.get(parentBase.thread_id) === ancestor
+        ? ancestorCutOn(tree, ancestor, parentBase, child.thread_id)
+        : null;
+    if (!cutOnTarget || cutOnTarget.end_byte_offset < minByte || cutOnTarget.end_ordinal_exclusive < minOrdinal) {
+      throw new Error("conflicting rollout parent");
+    }
+    parents.push(cutOnTarget);
+    prevBase = parentBase;
+    minByte = cutOnTarget.end_byte_offset;
+    minOrdinal = cutOnTarget.end_ordinal_exclusive;
+    const nextFork = meta.payload.forked_from_id;
+    if (nextFork === ancestor) return { child, parents };
+    if (typeof nextFork !== "string" || !nextFork || nextFork === current) {
+      throw new Error("conflicting rollout parent");
+    }
+    current = nextFork;
+  }
+  throw new Error("conflicting rollout parent");
 }
 
 function completeRange(page: FileCache, end: number) {
@@ -378,7 +450,7 @@ function verifyPage(page: FileCache, owner: string, segment: string, end: number
     const fork = first.payload.forked_from_id;
     if (fork && parent && parent !== owner && parent !== fork && base.thread_id !== fork) {
       if (segment !== owner || fork === owner || typeof fork !== "string") throw new Error("conflicting rollout parent");
-      return sharedPrefix(tree, fork, base, parent);
+      return sharedPrefix(tree, owner, fork, base, parent);
     }
   }
   return null;
@@ -399,7 +471,8 @@ function effective(tree: Tree, head: string, strict: boolean, missing: string[] 
     try {
       const file = tree.segments.get(id);
       if (!file) throw Object.assign(new Error(`rollout segment not found: ${id}`), { code: "ENOENT" });
-      page = records(file, pending ? pending.parent.end_byte_offset : end);
+      const readUntil = pending ? Math.max(end, ...pending.parents.map(p => p.end_byte_offset)) : end;
+      page = records(file, readUntil);
       // A move is fine. If both paths still exist, a bare number could refer
       // to either version. Plain and compressed forms of one path count once.
       const paths = tree.duplicates?.get(id);
@@ -412,12 +485,16 @@ function effective(tree: Tree, head: string, strict: boolean, missing: string[] 
     const base = baseOf(page.records[0]);
     const visible = end === Infinity ? page.records : page.records.filter(record => record.offset < end);
     if (pending) {
-      const { child, parent } = pending;
-      completeRange(page, parent.end_byte_offset);
-      const count = page.records.filter(r => r.offset < parent.end_byte_offset).length;
-      if ((base && base.end_ordinal_exclusive !== child.end_ordinal_exclusive - visible.length) ||
-          count - visible.length !== parent.end_ordinal_exclusive - child.end_ordinal_exclusive) {
+      const { child, parents } = pending;
+      if (base && base.end_ordinal_exclusive !== child.end_ordinal_exclusive - visible.length) {
         throw new Error("conflicting rollout parent");
+      }
+      for (const parent of parents) {
+        completeRange(page, parent.end_byte_offset);
+        const count = page.records.filter(r => r.offset < parent.end_byte_offset).length;
+        if (count - visible.length !== parent.end_ordinal_exclusive - child.end_ordinal_exclusive) {
+          throw new Error("conflicting rollout parent");
+        }
       }
       ordinals.set(visible, child.end_ordinal_exclusive);
     }
@@ -867,4 +944,18 @@ export function loadVerifiedThreadIndex(sessionsDir: string, threadId: string): 
 
 export function loadThreadIndex(sessionsDir: string, threadId: string): ThreadIndex {
   return buildIndex(threadId, readThreadHistory(sessionsDir, threadId));
+}
+
+// Verified-on-read lazy readers for already-indexed inline images, without retaining the index itself.
+export function lazyImageUrls(sessionsDir: string, threadId: string): Map<string, () => string> {
+  const fields = new Map<string, () => string>();
+  const index = loadThreadIndex(sessionsDir, threadId);
+  for (const image of index.images) {
+    if (image.part === null) continue;
+    const item = index.items?.[image.item];
+    const part = (item?.content ?? item?.output)?.[image.part];
+    const reader = part ? deferredImageUrls.get(part) : undefined;
+    if (reader) fields.set(image.contentId, reader);
+  }
+  return fields;
 }

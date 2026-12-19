@@ -254,8 +254,12 @@ test("tag commit parsing prefers peeled ^{} commits, ignores sibling tags, and n
   assert.equal(parseLsRemoteTagCommit(`${other}\trefs/tags/v0.19.0-rc1^{}\n${peeled}\trefs/tags/v0.19.0\n`, "v0.19.0"), peeled.toLowerCase());
   assert.equal(parseLsRemoteTagCommit(`${other}\trefs/tags/v0.19.0-rc1\nnot-a-sha\trefs/tags/v0.19.0\n`, "v0.19.0"), null);
   assert.equal(gitSourceUrl("chipfighter/context-attachment-manager"), "https://github.com/chipfighter/context-attachment-manager.git");
+  assert.equal(gitSourceUrl("chipfighter/context-attachment-manager/"), "https://github.com/chipfighter/context-attachment-manager.git");
   assert.equal(gitSourceUrl("https://github.com/chipfighter/context-attachment-manager.git"), "https://github.com/chipfighter/context-attachment-manager.git");
+  assert.equal(gitSourceUrl("https://github.com/chipfighter/context-attachment-manager.git/"), "https://github.com/chipfighter/context-attachment-manager.git");
+  assert.equal(gitSourceUrl("ssh://git@github.com/chipfighter/context-attachment-manager.git/"), "ssh://git@github.com/chipfighter/context-attachment-manager.git");
   assert.equal(gitSourceUrl("git@github.com:chipfighter/context-attachment-manager.git"), "git@github.com:chipfighter/context-attachment-manager.git");
+  assert.equal(gitSourceUrl("D:\\work\\codex-attachment-manager\\"), "D:\\work\\codex-attachment-manager\\");
   assert.equal(readMarketplaceSource('\uFEFF[marketplaces."codex-attachment-manager"]\nsource = "chipfighter/context-attachment-manager"\n', "codex-attachment-manager"), "chipfighter/context-attachment-manager");
   assert.equal(readMarketplaceSource('[marketplaces.codex-attachment-manager]\nref = "v0.19.0"\n', "codex-attachment-manager"), null);
   assert.equal(readMarketplaceSource("not valid = [ toml", "codex-attachment-manager"), null);

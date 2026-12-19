@@ -221,3 +221,64 @@ test("a warm multi-page archive reuses verified headers and notices a changed pa
   writeFileSync(join(f.archive, basename(f.parent) + ".zst"), zstdCompressSync(Buffer.from(invalid)));
   assert.throws(f.history);
 });
+
+test("three-level nested forks verify every ancestor cutoff and reject exceeding an intermediate parent", t => {
+  const f = fixture(t);
+  const MID = "01a0d301-0000-7000-8000-0000000000a5";
+  const GRAND = "01a0d301-0000-7000-8000-0000000000a6";
+  const extra = f.longer + turn("third") + upload("third", "third", [["third.png", red]]);
+  const originEnd = f.childCut.end_ordinal_exclusive - count(f.common);
+  const grandCut = cut(PAGE, extra, originEnd);
+  writeFileSync(f.shared, extra + turn("past-grand-cut"));
+  const file = (id: string) => join(f.sessions, "rollout-2026-12-14T00-00-00-" + id + ".jsonl");
+  writeFileSync(file(GRAND), meta(GRAND, { forked_from_id: ROOT, history_base: grandCut }) + turn("grand-private"));
+  writeFileSync(file(MID), meta(MID, { forked_from_id: GRAND, history_base: f.parentCut }) + turn("mid-private"));
+  const body = meta(THREAD, { forked_from_id: MID, history_base: f.childCut }) + turn("child");
+  writeFileSync(file(THREAD), body);
+  writeFileSync(file(THREAD + "_" + HEAD), meta(THREAD, { history_base: cut(THREAD, body, f.childCut.end_ordinal_exclusive) }) +
+    upload("child", "child", [["child.png", blue]]));
+  checkVisible(f);
+  // Forged intermediate parent exceeding its own parent must fail.
+  writeFileSync(file(GRAND), meta(GRAND, { forked_from_id: ROOT, history_base: f.childCut }) + turn("grand-private"));
+  assert.throws(f.history);
+});
+
+test("cross-page nested fork into an earlier ancestor segment verifies intermediate segment bounds", t => {
+  const f = fixture(t);
+  const file = (id: string) => join(f.sessions, "rollout-2026-12-14T00-00-00-" + id + ".jsonl");
+  const rootPrefix = meta(ROOT) + turn("root") + upload("root_img", "root", [["root.png", red]]);
+  const rootFull = rootPrefix + turn("root_later");
+  const rootCut = cut(ROOT, rootFull);
+  const childCutOnRoot = cut(ROOT, rootPrefix);
+  const pageBody = meta(ROOT, { history_base: rootCut }) + turn("page_turn");
+  const parentCutOnPage = cut(PAGE, pageBody, rootCut.end_ordinal_exclusive);
+  writeFileSync(file(ROOT), rootFull + turn("past-root"));
+  writeFileSync(f.shared, pageBody + turn("past-page"));
+  writeFileSync(f.parent, meta(PARENT, { forked_from_id: ROOT, history_base: parentCutOnPage }) + turn("parent-private"));
+  const childBody = meta(THREAD, { forked_from_id: PARENT, history_base: childCutOnRoot }) + turn("child");
+  writeFileSync(file(THREAD), childBody);
+  writeFileSync(file(THREAD + "_" + HEAD), meta(THREAD, { history_base: cut(THREAD, childBody, childCutOnRoot.end_ordinal_exclusive) }) +
+    upload("child", "child", [["child.png", blue]]));
+  const rows = f.history();
+  assert.deepEqual(rows.filter(r => r.type === "response_item").map(r => r.payload.id), ["root_img", "child"]);
+  assert.deepEqual(rows.filter(r => r.type === "event_msg").map(r => r.payload.turn_id), ["root", "child"]);
+  // Forged parent cutoff on the later page must be rejected.
+  writeFileSync(f.parent, meta(PARENT, { forked_from_id: ROOT, history_base: { ...parentCutOnPage, end_byte_offset: parentCutOnPage.end_byte_offset - 1 } }));
+  assert.throws(f.history);
+});
+
+test("polling an unchanged plain rollout with an incomplete trailing line does not re-read until it grows", t => {
+  const tmp = mkdtempDisposableSync(join(tmpdir(), "cam-tail-poll-"));
+  t.after(() => tmp.remove());
+  const path = join(tmp.path, "rollout-2026-12-14T00-00-00-" + THREAD + ".jsonl");
+  const complete = meta(THREAD) + turn("t1");
+  const partial = turn("t2");
+  writeFileSync(path, complete + partial.slice(0, -1));
+  assert.equal(readVerifiedThreadHistory(tmp.path, THREAD).length, 2);
+  const parse = t.mock.method(JSON, "parse");
+  assert.equal(readVerifiedThreadHistory(tmp.path, THREAD).length, 2);
+  assert.equal(parse.mock.calls.length, 0);
+  parse.mock.restore();
+  appendFileSync(path, "\n");
+  assert.equal(readVerifiedThreadHistory(tmp.path, THREAD).length, 3);
+});
