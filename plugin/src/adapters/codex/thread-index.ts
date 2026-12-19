@@ -15,8 +15,8 @@
 // before it: they stay as they are until the next compaction, so the prompt cache reads past them.
 // Input: the sessions directory and a thread id. Output: ThreadIndex (in memory; files are parsed incrementally).
 
-import { isUtf8 } from "node:buffer";
-import { createHash } from "node:crypto";
+import { isAscii, isUtf8 } from "node:buffer";
+import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, toNamespacedPath } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
@@ -70,11 +70,49 @@ const indexedPixels = new WeakMap<object, string | null>();
 type Source = { file: string; offset: number; length: number };
 const sources = new WeakMap<object, Source>();
 
+// A single non-Latin character can make a JSON source containing many MB
+// of base64 a two-byte V8 string. Separate long, unescaped ASCII values
+// before decoding that source. Leave every delimiter and all keys intact.
+function parseLine(line: Buffer): Json {
+  const large = 64 * 1024;
+  if (line.length < large || isAscii(line)) return JSON.parse(line.toString("utf8"));
+  const chunks: Buffer[] = [];
+  const values = new Map<string, string>();
+  let from = 0, previous = 0;
+  for (let start = line.indexOf(34); start >= 0; start = line.indexOf(34, previous)) {
+    let end = start;
+    for (;;) {
+      end = line.indexOf(34, end + 1);
+      if (end < 0) throw new Error("incomplete JSON string");
+      let i = end;
+      while (line[i - 1] === 92) i--;
+      if ((end - i) % 2 === 0) break;
+    }
+    previous = end + 1;
+    if (end - start <= large) continue;
+    let next = previous;
+    while ([9, 10, 13, 32].includes(line[next])) next++;
+    if (line[next] === 58) continue;
+    const bytes = line.subarray(start + 1, end);
+    if (bytes.includes(92)) continue;
+    const value = bytes.toString("latin1");
+    if (/[^\x20-\x7e]/.test(value)) continue;
+    const key = randomUUID();
+    values.set(key, value);
+    chunks.push(line.subarray(from, start + 1), Buffer.from(key));
+    from = end;
+  }
+  if (from === 0) return JSON.parse(line.toString("utf8"));
+  chunks.push(line.subarray(from));
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"), (_, v) =>
+    typeof v === "string" && v.length === 36 ? values.get(v) ?? v : v);
+}
+
 type RowCache = Pick<FileCache, "weight" | "records" | "firstInvalid">;
 function parseRecord(line: Buffer, offset: number, file: string, cache: RowCache, parsed?: Json): void {
   const compactAll = parsed !== undefined;
   let record: Json;
-  try { record = parsed ?? JSON.parse(line.toString("utf8")); } catch { cache.firstInvalid ??= offset; return; }
+  try { record = parsed ?? parseLine(line); } catch { cache.firstInvalid ??= offset; return; }
   // The panel may skip a damaged line. A subsequent fetch from that same cache
   // must know about the gap, but a fork ending before the damage is unaffected.
   if (!record || typeof record !== "object") { cache.firstInvalid ??= offset; return; }
@@ -149,8 +187,8 @@ function archiveData(file: string, verifyBytes = false): Buffer {
 
 function readAt(file: string, offset: number, length: number): Json {
   return file.endsWith(".zst")
-    ? JSON.parse(archiveData(file).toString("utf8", offset, offset + length))
-    : readRecord(file, offset, length);
+    ? parseLine(archiveData(file).subarray(offset, offset + length))
+    : readRecord(file, offset, length, parseLine);
 }
 
 function loadField(file: string, offset: number, length: number, path: string[], contentId?: string) {
@@ -446,7 +484,7 @@ function checkedRow(file: string, { offset, length }: Source, hashOnly: boolean,
       }
     } finally { closeSync(fd); }
   }
-  return { digest: hash.digest("hex"), raw: hashOnly ? undefined : JSON.parse(bytes.toString("utf8")) as Json };
+  return { digest: hash.digest("hex"), raw: hashOnly ? undefined : parseLine(bytes) };
 }
 
 function occurrence(index: ThreadIndex, image: IndexedImage) {
