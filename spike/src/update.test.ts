@@ -19,8 +19,8 @@ const root = () => mkdtempSync(join(tmpdir(), "cam-update-"));
 const NOW = Date.parse("2026-11-23T08:00:00Z");
 
 test("only installs from this repository on GitHub count, under its current or its old name", () => {
-  for (const source of ["chipfighter/context-attachment-manager", "https://github.com/chipfighter/context-attachment-manager.git", "git@github.com:chipfighter/context-attachment-manager.git", "https://github.com/chipfighter/codex-attachment-manager", "chipfighter/Context-Attachment-Manager/"]) assert.equal(isOurRepo(source), true, source);
-  for (const source of ["D:\\work\\codex-attachment-manager", "someone/context-attachment-manager", "https://gitlab.com/chipfighter/context-attachment-manager", undefined]) assert.equal(isOurRepo(source), false, String(source));
+  for (const source of ["chipfighter/context-attachment-manager", "https://github.com/chipfighter/context-attachment-manager.git", "git@github.com:chipfighter/context-attachment-manager.git", "https://github.com/chipfighter/codex-attachment-manager", "chipfighter/Context-Attachment-Manager/", "https://github.com/chipfighter/context-attachment-manager.git/", "https://github.com/chipfighter/context-attachment-manager.git//", "https://github.com/chipfighter/context-attachment-manager.GIT/", "ssh://git@github.com/chipfighter/context-attachment-manager.git", "ssh://git@github.com/chipfighter/context-attachment-manager", "ssh://git@github.com/chipfighter/context-attachment-manager.git/"]) assert.equal(isOurRepo(source), true, source);
+  for (const source of ["D:\\work\\codex-attachment-manager", "someone/context-attachment-manager", "https://gitlab.com/chipfighter/context-attachment-manager", "ssh://git@gitlab.com/chipfighter/context-attachment-manager.git", "https://github.com/chipfighter/context-attachment-manager.git?ref=main", "https://github.com/chipfighter/context-attachment-manager#readme", "https://github.com/chipfighter/context-attachment-manager.git/extra", undefined]) assert.equal(isOurRepo(source), false, String(source));
 });
 
 test("versions: x.y.z with or without v; pre-releases and dev builds are not versions here", () => {
