@@ -15,6 +15,7 @@ import { engineHealth } from "../../plugin/src/engine.ts";
 import { runProxy } from "../../plugin/src/proxy.ts";
 import { capturePages } from "./acceptance-pages.ts";
 import { AppServer } from "./appserver.ts";
+import { longReview, ReviewMeter, type Question } from "./eval-v20-long.ts";
 import { archiveThreads, runTurn, text, TEST_MODEL, TEST_EFFORT } from "./testkit.ts";
 
 const root=resolve(import.meta.dirname,"../..");
@@ -28,8 +29,9 @@ const log=(o:unknown)=>console.log(JSON.stringify(o));
 const save=(file:string,v:unknown)=>writeFileSync(file,JSON.stringify(v,null,2));
 const lines=(path:string):any[]=>existsSync(path)?readFileSync(path,"utf8").trim().split(/\r?\n/).filter(Boolean).map(s=>JSON.parse(s)):[];
 type Pages=Awaited<ReturnType<typeof capturePages>>;
-type Question={name:string;prompt:string; targets:number[]; upload?:number[]; expected:string[]};
+const paired=flags.includes("--v20");
 function questions(p:Pages) {
+  if (paired) return longReview(p);
   const steps:Question[]=[];
   const pick=p.length===50?10:8;
   for(let i=0;i<p.length;i+=pick) {
@@ -65,15 +67,22 @@ async function measure(top:string,pages:Pages,on:boolean) {
   const folder=join(top,on?"cam":"stock"),work=join(folder,"project"),data=join(folder,"engine"),wire=join(folder,"wire.jsonl");
   mkdirSync(work,{recursive:true});mkdirSync(selectionDirOf(data),{recursive:true});
   if (!on) save(join(selectionDirOf(data),"auto-default.json"),{since:"2999-01-01T00:00:00.000Z"});
-  const env={CAM_DATA_DIR:data,CODEX_HOME:codexHome(),CAM_NO_ENGINE:"1",CAM_AUTO_UPDATE:"0",CAM_LANG:"en",
+  const env={CAM_DATA_DIR:data,CODEX_HOME:codexHome(),CAM_NO_ENGINE:"1",CAM_AUTO_UPDATE:"0",CAM_LANG:paired?"zh":"en",
     GEMINI_HOME:join(folder,"absent"),CLAUDE_CONFIG_DIR:join(folder,"absent")};
   const hashes=pages.map(p=>createHash("sha256").update(readFileSync(p.path).toString("base64")).digest("hex"));
   assert.equal(new Set(hashes).size,pages.length);
   let port=0;
   for(let i=0;i<25;i++){const p=randomInt(19000,37000);if(await free(p)&&await free(p+1)){port=p;break;}}
   assert.ok(port);
+  const direct=paired && !on;
+  const meter=paired?new ReviewMeter():null;
+  const url=direct?"https://chatgpt.com/backend-api/codex":"http://localhost:"+port+"/backend-api/codex";
   const options = [
-    'openai_base_url="http://localhost:'+port+'/backend-api/codex"','features.respect_system_proxy=true','notify=[]',
+    "openai_base_url="+JSON.stringify(url),'features.respect_system_proxy=true','notify=[]',
+    ...(paired ? ['service_tier="default"','model_reasoning_effort="low"','project_doc_max_bytes=0',
+      'model_provider="openai"','features.apps=false','features.hooks=false',
+      ...["documents","pdf","spreadsheets","presentations","template-creator"].map(k=>"plugins."+k+"@openai-primary-runtime.enabled=false"),
+      "plugins.visualize@openai-bundled.enabled=false","plugins.plan@openai-bundled.enabled=false"] : []),
     'web_search="disabled"','features.shell_tool=false','features.multi_agent=false','features.image_generation=false',
     ...["node_repl","blender","codegraph","drawio"].map(n=>"mcp_servers."+n+".enabled=false"),
     ...["computer-use@openai-bundled","unified-computer-use@openai-bundled","chrome@openai-bundled","browser@openai-bundled",
@@ -85,20 +94,31 @@ async function measure(top:string,pages:Pages,on:boolean) {
     'mcp_servers.codex_attachment_manager.default_tools_approval_mode="approve"',
     ] : []),
   ];
-  const engine=spawn(process.execPath,[import.meta.filename,"--monitor","--port",String(port),"--stay",
+  const engine=direct?null:spawn(process.execPath,[import.meta.filename,"--monitor","--port",String(port),"--stay",
     ...(flags.includes("--force-http")?["--force-http"]:[])],{
     env:{...process.env,...env,CAM_ORDER_AUDIT:wire},windowsHide:true,stdio:"ignore"});
   let server:AppServer|undefined;
   const sessions:string[]=[],steps:any[]=[];
   try {
-    for(let i=0;i<70 && (await engineHealth(port,500,undefined,data))?.pid!==engine.pid;i++) await sleep(200);
-    assert.equal((await engineHealth(port,1500,undefined,data))?.pid,engine.pid);
+    if(engine) {
+      for(let i=0;i<70 && (await engineHealth(port,500,undefined,data))?.pid!==engine.pid;i++) await sleep(200);
+      assert.equal((await engineHealth(port,1500,undefined,data))?.pid,engine.pid);
+    }
     server=new AppServer(process.env.CAM_CLI_PATH || (process.platform==="win32"?"codex.exe":"codex"), options.flatMap(v=>["-c",v]),{
       ...env,NO_PROXY:undefined,no_proxy:undefined,CODEX_THREAD_ID:undefined,CODEX_SESSION_ID:undefined,
       CODEX_APP_TOOLS_PIPE_PATH:undefined,OPENAI_API_KEY:undefined},join(folder,"client.log"));
     const app=server;
     await app.initialize({experimentalApi:true});
     assert.equal((await app.request<any>("account/read",{refreshToken:false})).account?.type,"chatgpt");
+    if (paired) {
+      const {config}=await app.request<any>("config/read",{includeLayers:false});
+      assert.equal(config.openai_base_url,url);
+      assert.equal(config.plugins?.["codex-attachment-manager@codex-attachment-manager"]?.enabled,false);
+      assert.equal(!!config.mcp_servers?.codex_attachment_manager?.command,on);
+      assert.equal(config.model_provider,"openai");
+      assert.equal(config.service_tier,"default");
+      if (flags.includes("--preflight")) { log({preflight:on?"cam":"direct",ok:true});return; }
+    }
     const started=await app.request<any>("thread/start",{model:TEST_MODEL,cwd:work,approvalPolicy:"never",sandbox:"read-only",ephemeral:false,
       baseInstructions:"Work from the supplied screenshots. You may retrieve earlier pictures from the conversation. Never use the filesystem, shell, other agents or web. Do not invent missing answers."});
     const id=started.thread.id;
@@ -106,7 +126,8 @@ async function measure(top:string,pages:Pages,on:boolean) {
     assert.equal(started.model,TEST_MODEL);
     await app.request("thread/name/set",{threadId:id,name:"[CAM test] Order screen acceptance"});
     const fetches=()=>lines(join(data,"plugin-server.jsonl")).filter(row=>row.event==="fetch" && row.threadId===id);
-    for(const task of questions(pages)) {
+    const schedule=questions(pages);
+    for(const task of schedule) {
       if (flags.includes("--compact") && (task.name==="order" || task.name==="unspecified")) {
         const before=app.notifications.length,at=Date.now();
         await app.request("thread/compact/start",{threadId:id});
@@ -127,20 +148,24 @@ async function measure(top:string,pages:Pages,on:boolean) {
       }
       const a=app.notifications.length,b=lines(wire).length,c=fetches().length;
       const turn=await runTurn(app,id,[text(task.prompt),...(task.upload??[]).map(i=>({type:"localImage",path:pages[i].path}))],240_000);
+      const snapshots=app.notifications.slice(a).filter(n=>n.method==="thread/tokenUsage/updated" && n.params.turnId===turn.turnId)
+        .map(n=>n.params.tokenUsage);
+      if(meter) save(join(folder,"counters.json"),[...steps.map(s=>s.usage),snapshots.map(u=>u.last)]);
+      const updates=meter?meter.record(steps.length+1,snapshots,turn.status,turn.errors.length):snapshots.map(u=>u.last);
+      if(meter) save(join(folder,"ledger.json"),meter.report());
       assert.equal(turn.status,"completed","incomplete turn "+task.name);
-      const updates=app.notifications.slice(a).filter(n=>n.method==="thread/tokenUsage/updated" && n.params.turnId===turn.turnId)
-        .map(n=>n.params.tokenUsage.last);
       assert.ok(updates.length && updates.every(u=>Number.isSafeInteger(u.inputTokens) && Number.isSafeInteger(u.cachedInputTokens) && u.cachedInputTokens<=u.inputTokens && Number.isSafeInteger(u.outputTokens)),"missing usage");
       const sum=(name:string)=>updates.reduce((n,u)=>n+u[name],0);
       const raw=String(turn.reply);
       const plain=raw.replace(/^\s*\[\/\/\]: # \(cam .*?\)\s*$/gm,"").trim().toLowerCase();
       const digits=plain.match(/(?<!\d)\d{4}(?!\d)/g)??[];
-      const ok=task.name==="unspecified" ? digits.length===0 && /(?:which|specify|clarify|mean|want|哪|指定|确认)/i.test(plain) :
+      const ok=paired ? plain.replace(/[。！.!\s]+$/,"").replace(/\s+/g," ")===task.expected.join(" ") :
+        task.name==="unspecified" ? digits.length===0 && /(?:which|specify|clarify|mean|want|哪|指定|确认)/i.test(plain) :
         task.expected.length===0 ? plain.split(/\s+/).length===2 :
         /^\d+$/.test(task.expected[0]) ? JSON.stringify(digits)===JSON.stringify(task.expected) :
           plain.replace(/[.!\s]+$/,"")===task.expected[0];
       const strip=(txt:string)=>txt.replace(/FL-\d{5}/gi,"");
-      const leaks=pages.flatMap((page,i)=>task.upload && strip(raw).includes(page.pin)?[i+1]:[]);
+      const leaks=pages.flatMap((page,i)=>(paired?!task.targets.includes(i):task.upload) && strip(raw).includes(page.pin)?[i+1]:[]);
       const out=lines(wire).slice(b);
       const mapped=(h:string)=>{const index=hashes.indexOf(h);assert.notEqual(index,-1,"non-fixture picture");return index+1;};
       const sent=out.flatMap(row=>row.images.map(mapped));
@@ -153,6 +178,9 @@ async function measure(top:string,pages:Pages,on:boolean) {
       const labels=on?out.flatMap(row=>row.fetched.map((e:any)=>[e.id,mapped(e.hash)])):[];
       const result={step:task.name,ok,targets:task.targets.map(i=>i+1),leaks,ids,sent:on?sent:null,labels,
         ...(on?{audit:out.map(r=>r.audit)}:{}),
+        ...(paired?{credits:meter!.report().credits,delta:out.map(r=>r.delta),
+          retrievalOk:!on || (JSON.stringify(ids)===JSON.stringify(task.targets.length?[task.targets.map(i=>i+1)]:[]) &&
+            JSON.stringify(sent)===JSON.stringify((task.upload??task.targets).map(i=>i+1)))}:{}),
         input:sum("inputTokens"),cached:sum("cachedInputTokens"),uncached:sum("inputTokens")-sum("cachedInputTokens"),output:sum("outputTokens"),
         requests:updates.length,ms:turn.ms,tools:turn.tools.length,retries:turn.errors.length};
       steps.push({...result,plain,usage:updates});
@@ -163,6 +191,14 @@ async function measure(top:string,pages:Pages,on:boolean) {
         save(join(folder,"notes.json"),notes);
         assert.ok(notes.every((n,i)=>n.version===i+1),"index order changed");
       }
+      if(meter) {
+        assert.ok(!on || out.length,"missing candidate request audit");
+        if(meter.report().stop && steps.length<schedule.length) {
+          log({stopped:"budget, retry or metering limit",completed:steps.length});
+          process.exitCode=1;
+          return;
+        }
+      }
     }
   } finally {
     try {
@@ -172,7 +208,7 @@ async function measure(top:string,pages:Pages,on:boolean) {
         log({archived:sessions.length-failed.length});
         assert.equal(failed.length,0,"archive failed");
       }
-    } finally {engine.kill();}
+    } finally {engine?.kill();}
   }
 }
 if(flags.includes("--monitor") && process.env.CAM_ORDER_AUDIT){
@@ -204,19 +240,25 @@ if(flags.includes("--monitor") && process.env.CAM_ORDER_AUDIT){
       fetched:refs.filter(r=>r.fetchedId).map(r=>({id:r.fetchedId,hash:r.contentId}))})+"\n");
   });
 }else{
-  assert.ok(flags.includes("--online"),"Use --online only with a signed-in ChatGPT subscription.");
+  if (paired) assert.ok(flags.length===2 && (flags.includes("--online") || flags.includes("--preflight")),
+    "Use --v20 with only --preflight or --online");
+  else assert.ok(flags.includes("--online"),"Use --online only with a signed-in ChatGPT subscription.");
   assert.equal(TEST_MODEL,"gpt-6.2-sol");assert.equal(TEST_EFFORT,"low");
   const seed=Number(flags.find(v=>v.startsWith("--seed="))?.slice(7)??73021);
   assert.ok(Number.isSafeInteger(seed));
   if(flags.includes("--revisions")) assert.ok(!flags.includes("--large"), "Use --revisions with three batches of eight");
-  const count=flags.includes("--large")?50:24;
+  const count=paired?9:flags.includes("--large")?50:24;
   const top=join(root,"local","order-acceptance");mkdirSync(top,{recursive:true});
   const dir=mkdtempSync(join(top,"run-"));
-  const arms=flags.includes("--cam-only")?[true]:flags.includes("--stock-first")?[false,true]:[true,false];
-  const settings={count,seed,arms,http:flags.includes("--force-http"),compact:flags.includes("--compact"),revisions:flags.includes("--revisions")};
+  const arms=flags.includes("--cam-only")?[true]:paired||flags.includes("--stock-first")?[false,true]:[true,false];
+  const settings={count,seed,arms,http:flags.includes("--force-http"),compact:flags.includes("--compact"),revisions:flags.includes("--revisions"),
+    ...(paired?{model:TEST_MODEL,effort:TEST_EFFORT,stock:"direct",lang:"zh",v20:true}:{})};
   save(join(dir,"settings.json"),settings);
   log({dir:dir.split(/[\\/]/).at(-1),...settings});
   const pages=await capturePages(join(dir,"screens"),count,seed,flags.includes("--revisions"));
   save(join(dir,"pages.json"),pages);
-  for(const arm of arms)await measure(dir,pages,arm);
+  for(const arm of arms) {
+    await measure(dir,pages,arm);
+    if (process.exitCode) break;
+  }
 }

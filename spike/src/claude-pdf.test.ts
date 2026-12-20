@@ -1,14 +1,14 @@
-// Purpose: v0.13 — PDFs in Claude Code sessions (docs/design.md §14): the index numbers the PDFs a session read; a PDF
+// Purpose: v0.13 — PDFs in Claude Code sessions (docs/design.md#pdf): the index numbers the PDFs a session read; a PDF
 // read in an earlier turn goes out as a placeholder with a note under automatic selection; the fetch tool's marker
-// becomes the pages asked for in that call's own turn and a short note in a later one; the tool itself.
+// becomes the pages asked for in that call's own turn and in later turns; the tool itself.
 // Input: synthetic transcripts, requests and PDFs in temporary folders; output: Node test assertions only.
 
 import assert from "node:assert/strict";
 import { readUsage } from "../../plugin/src/core/usage.ts";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempDisposableSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { buildClaudeIndex } from "../../plugin/src/adapters/claude/claude-index.ts";
 import { rewriteClaudeBody } from "../../plugin/src/adapters/claude/engine.ts";
 import { pdfFacts } from "../../plugin/src/core/pdf.ts";
@@ -61,9 +61,12 @@ function conversation(options: { fetched?: boolean; turn3?: boolean; pages?: str
   return { t, messages };
 }
 
+const scratch = mkdtempDisposableSync(join(tmpdir(), "cam-pdf-"));
+after(() => scratch.remove());
+
 function setup(records: Json[], auto = true) {
-  const home = mkdtempSync(join(tmpdir(), "cam-pdf-"));
-  const dir = mkdtempSync(join(tmpdir(), "cam-pdf-sel-"));
+  const home = mkdtempSync(join(scratch.path, "home-"));
+  const dir = mkdtempSync(join(scratch.path, "selection-"));
   mkdirSync(join(home, "projects", "D--work"), { recursive: true });
   writeFileSync(join(home, "projects", "D--work", `${session}.jsonl`), records.map((record) => JSON.stringify(record)).join("\n") + "\n");
   writeSelection({ threadId: session, unchecked: {}, auto, autoAt: "2026-11-23T00:00:00Z", ...(auto ? { autoSince: "2026-11-23T00:00:00Z" } : {}) }, dir);
@@ -154,6 +157,19 @@ test("Claude PDFs: the pages fetched go in, and stay there in later turns", () =
   }
 });
 
+test("Claude PDFs: later requests retain the selected pages in both modes, independently of the original", () => {
+  const { t, messages } = conversation({ fetched: true, pages: "1,3", turn3: true });
+  for (const auto of [true, false]) {
+    const { home, dir } = setup(t.records, auto);
+    const { sent, report } = send(messages, home, dir);
+    const docs = docsIn(sent);
+    assert.equal(docs.length, auto ? 1 : 2);
+    if (!auto) assert.equal(docs[0].source.data, contract);
+    assert.deepEqual(labelsIn(Buffer.from(docs.at(-1)!.source.data, "base64")), ["PAGE-1", "PAGE-3"]);
+    assert.deepEqual(report.pdfs.fetched, [{ id: "PDF-001", pages: [1, 3] }]);
+  }
+});
+
 test("Claude PDFs: with automatic selection off a PDF stays, and pages fetched still go in", () => {
   const { t, messages } = conversation({ fetched: true });
   const { home, dir } = setup(t.records, false);
@@ -169,7 +185,7 @@ test("Claude PDFs: the fetch tool marks a PDF's pages for the engine, in either 
   const { t } = conversation();
   for (const auto of [true, false]) {
     const { home } = setup(t.records, auto);
-    const options = { home, dataRoot: mkdtempSync(join(tmpdir(), "cam-pdf-root-")) };
+    const options = { home, dataRoot: mkdtempSync(join(scratch.path, "data-")) };
     // The tool reads the selection from the data root's own folder.
     writeSelection({ threadId: session, unchecked: {}, auto, autoAt: "2026-11-23T00:00:00Z", ...(auto ? { autoSince: "2026-11-23T00:00:00Z" } : {}) }, join(options.dataRoot, "claude", "selection"));
     const out = callClaudeTool("cam_view_image", { sessionId: session, ids: ["pdf-1", "PDF-009"], pages: "3", lang: "zh" }, options);
@@ -182,5 +198,6 @@ test("Claude PDFs: the fetch tool marks a PDF's pages for the engine, in either 
   // Under Claude Code the tool takes pages; on other platforms it does not.
   assert.ok(claudeToolsFor("zh")[0].inputSchema.properties.pages);
   assert.match(claudeToolsFor("en")[0].description, /PDF-xxx omitted/);
-  assert.equal((platformToolsFor("zh")[0].inputSchema.properties as Json).pages, undefined);
+  const otherTool: Json = platformToolsFor("zh")[0];
+  assert.equal(otherTool.inputSchema.properties.pages, undefined);
 });

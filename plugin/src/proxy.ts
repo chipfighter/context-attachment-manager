@@ -16,7 +16,7 @@
 // the outbound proxy is taken from HTTPS_PROXY/HTTP_PROXY or the system proxy settings (Windows, macOS).
 // Output: responses streamed back to Codex; <data dir>/proxy/<date>.jsonl; <data dir>/state/requests/<thread>.json.
 
-// v0.11: this file is the engine's entry (docs/v0.11/plan.md): the server, routing and the order of a request's steps.
+// v0.11: this file is the engine's entry (docs/history/v0.11/plan.md): the server, routing and the order of a request's steps.
 // The way to the services is core/engine/transport.ts; what is particular to Codex and to Claude Code is in
 // adapters/codex/engine.ts, adapters/claude/engine.ts and adapters/claude/panel-web.ts.
 
@@ -34,10 +34,11 @@ import { CLAUDE_HOST, claudeConversationRequest, claudeIdentity, prepareClaudeIm
 import { claudePanelApi, claudePanelPage, PANEL_PAGE_CSP } from "./adapters/claude/panel-web.ts";
 import { codexHome } from "./adapters/codex/codexconfig.ts";
 import { CODEX_BASE, imageSizesOf, needsRewrite, OPENAI_API_HOST, requestIdentity, rewriteBody, rewriteCodexInput, UPSTREAM_HOST, type RequestIdentity } from "./adapters/codex/engine.ts";
-import { codexRequestReader } from "./adapters/codex/request-reader.ts";
+import { codexHistoryLimit, codexRequestReader } from "./adapters/codex/request-reader.ts";
 import { manageSocket, type WsPreview } from "./adapters/codex/ws.ts";
 import { managedThread } from "./adapters/codex/ws-input.ts";
 import { WsRecovery, type WsAttempt } from "./adapters/codex/ws-recovery.ts";
+import { ReplayPressure, replayTarget, type ReplayBudget } from "./adapters/codex/replay.ts";
 import { effectiveSelection } from "./adapters/codex/selection.ts";
 import { knownImageDigest } from "./core/images.ts";
 import { connectDirectlyIfGone, keepRouted, pluginGone, usesEngine } from "./adapters/codex/setup.ts";
@@ -54,6 +55,8 @@ import { migrateDataOnce } from "./core/migrate-data.ts";
 import { claudeRequestStatsDirOf, claudeSelectionDirOf, dataDir, pixelCacheDirOf, selectionDirOf } from "./core/paths.ts";
 import { recordRequest } from "./core/request-stats.ts";
 import { requestUsage } from "./core/engine/request-usage.ts";
+import { responseUsage } from "./core/engine/response-usage.ts";
+import type { Feedback, FeedbackStage } from "./core/cache-feedback.ts";
 import { recordUsage } from "./core/usage.ts";
 import { readRoute, registerRoute, routeBaseUrl, routingPort, validateBaseUrl, type ForwardRoute, type Platform } from "./core/routes.ts";
 import { buildOf, codexRegistration, dataDirId, DEFAULT_PORT, ENGINE_SERVICE, probeEngine, startFailureFile, versionOf, watchForClients, type EngineBindFailure } from "./engine.ts";
@@ -203,6 +206,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
   // --force-http answers every Responses WebSocket upgrade with 426, Codex's own signal to use HTTP for the session.
   const forceHttp = process.argv.includes("--force-http");
   const wsRecovery = new WsRecovery();
+  const replayPressure = new ReplayPressure();
   const dumpDir = process.argv.includes("--dump-requests") ? join(dataDir(), "p2", "requests") : null;
   const sessionsDir = join(codexHome(), "sessions");
   const claudeFetches = new ClaudeFetchBindings();
@@ -522,6 +526,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     let details: Json = {};
     let imageSizes: Record<string, number> | null = null;
     let resolveSizes: ReturnType<typeof prepareClaudeImageSizes> | undefined;
+    let claudeRetryThrough: number | undefined;
     // Keep only the counters and image references needed when the response ends.
     const measure = (bytes: number | null, json: Json | null) => {
       decodedBytes = bytes;
@@ -543,7 +548,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       finished = true;
       try {
         if (resolveSizes && claudeSession) {
-          try { imageSizes = resolveSizes(loadClaudeIndex(claudeSession, claudeHome(), stableIdTimes(claudeSelectionDirOf()))); }
+          try { imageSizes = resolveSizes(loadClaudeIndex(claudeSession, claudeHome(), stableIdTimes(claudeSelectionDirOf())), claudeRetryThrough); }
           catch { /* A missing transcript only loses the per-image breakdown. */ }
         }
         const entry = { at: new Date(started).toISOString(), id, transport: "http", method: req.method, path, ...(upstream === OPENAI_API_HOST ? { upstream } : {}), status, requestBytes, decodedBytes, contentEncoding: req.headers["content-encoding"] ?? null, responseBytes, ms: Date.now() - started, ...identity, ...claudeFields, ...coreFields, ...details, ...extra, error: error ?? null };
@@ -574,6 +579,13 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     let withoutTransfer: (() => Attempt[]) | undefined;
     let validTransfer: (() => boolean) | undefined;
     let deliveredTransfer: (() => void) | undefined;
+    let confirmReplay: (() => void) | undefined;
+    let confirmScreens: (() => void) | undefined;
+    let pendingFeedback: Feedback | undefined;
+    // Only measured, first-party main requests can inform another decision.
+    // A registered route must never inherit the official host's calibration.
+    const direct=!route.platform && (!route.protocol||route.protocol==="https:") && (!route.port||route.port===443);
+    const stageFeedback:FeedbackStage|undefined=direct ? commit=>{pendingFeedback=commit;} : undefined;
     const send = async (attempts: Attempt[], fallbackBody: Buffer | null, at = 0): Promise<void> => {
       if (res.destroyed) { attempts.length = 0; return; }
       const entry = attempts[at];
@@ -604,6 +616,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           if (report) report = { ...report, encodedAfter: body.length };
         }
       } catch (error) {
+        pendingFeedback=undefined;
         body = hasBody ? fallbackBody : null;
         raw = undefined;
         report = { skipped: `rewrite failed: ${String(error)}` };
@@ -642,13 +655,19 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       }
       // A streamed handoff can be withdrawn and rebuilt without size fields
       // on its report. The final uncompressed buffer is still available here.
-      const usage = requestUsage(report, decodedBytes, edited ? raw?.length ?? report?.decodedAfter : decodedBytes);
+      const outboundBytes = edited ? raw?.length ?? report?.decodedAfter : decodedBytes;
+      const usage = requestUsage(report, decodedBytes, outboundBytes);
+      const feedback=at===0&&!report?.handoff&&!report?.skipped?pendingFeedback:undefined;
+      pendingFeedback=undefined;
       raw = undefined;
       const target = { host: upstream, port: route.port ?? (route.protocol === "http:" ? 80 : 443), secure: route.protocol !== "http:", via: viaOf(upstream) };
       sendUpstream(target, { method: req.method ?? "GET", path: route.url, headers: outgoing, body }, connecting.signal).then((answer) => {
+        if(feedback&&(answer.status!==200||answer.retries||res.destroyed))feedback();
         // The client can cancel while the request is on its way.
         if (res.destroyed) { attempts.length = 0; answer.cancel(); return; }
         status = answer.status;
+        if (status === 413 && report?.auto && !report.handoff && !report.unknown && !report.locked?.length)
+          replayBudget?.pressure?.reject(outboundBytes);
         if (status >= 200 && status < 300 && edited && report?.handoff) deliveredTransfer?.();
         if (status !== 400) withoutTransfer = validTransfer = deliveredTransfer = undefined;
         // v0.12: how the request went out, for diagnosing (connectMs is 0 on a connection already open).
@@ -700,6 +719,17 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         if (!writeHead(status, headers)) { answer.cancel(); return; }
         // Only the final successful attempt can finish the client response.
         if (usage && status >= 200 && status < 300) res.once("finish", () => recordUsage(usage, root));
+        if (edited && (report?.replayOmitted || report?.omittedLogs || report?.foldedCopies) && confirmReplay && status >= 200 && status < 300)
+          res.once("finish", confirmReplay);
+        if(edited && report?.auto && !report.handoff && confirmScreens && status>=200 && status<300)
+          res.once("finish",confirmScreens);
+        const meter=feedback&&status===200&&!answer.retries?responseUsage(path,headers):undefined;
+        if(feedback&&status===200&&!answer.retries) {
+          res.once("finish",()=>feedback(meter?.finish()));
+          res.once("close",()=>{
+            if(!res.writableFinished){meter?.abort();feedback();}
+          });
+        }
         // Experiments only (--dump-requests): the response too, for its usage and what Anthropic changed.
         const captured: Buffer[] = [];
         stream.on("data", (chunk: Buffer) => {
@@ -707,6 +737,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           if (appProfile ? responseBytes <= profileLimit : dumpDir && claudeSession && responseBytes <= 8 * 1024 * 1024) captured.push(chunk);
         });
         stream.pipe(res);
+        if(meter)stream.on("data",(chunk:Buffer)=>meter.push(chunk));
         stream.on("end", () => {
           if (appProfile) {
             if (responseBytes <= profileLimit) appProfile(status,Buffer.concat(captured),headers["content-encoding"] as string | undefined);
@@ -731,6 +762,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           finish(res.writableFinished ? undefined : "client closed before the response ended");
         });
       }, (error) => {
+        feedback?.();
         attempts.length = 0;
         if (!res.destroyed) {
           if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain" });
@@ -750,6 +782,11 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     };
     const antigravity = coreRewrite && core?.name === "antigravity" && formatOf(path) === "gemini";
     const limit = requestLimit(rewrite || antigravity);
+    const replayBudget: ReplayBudget | undefined = rewrite && identity.turnId && !identity.forkedFrom &&
+      !identity.subagentKind && !identity.parentThreadId && !route.platform && path === CODEX_BASE + "responses" &&
+      route.host === UPSTREAM_HOST ? { dir: selectionDir, limit: Math.min(limit, replayTarget()), pressure: replayPressure.open(),
+        stageFeedback,stageScreens: confirm => { confirmScreens=confirm; },
+        stage: confirm => { confirmReplay = confirm; } } : undefined;
     const block = (error: unknown) => {
       if (res.destroyed || res.headersSent) return;
       const large = error instanceof BodyTooLarge;
@@ -773,12 +810,15 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       let original: Buffer, decoded: Buffer | null, parsed: ParsedBody | null;
       if (managed) {
         let gemini: ReturnType<typeof antigravityRequestReader> | undefined;
+        let codex: ReturnType<typeof codexRequestReader> | undefined;
+        const historyLimit = rewrite && identity.turnId && !identity.forkedFrom &&
+          !identity.parentThreadId && !identity.subagentKind ? codexHistoryLimit(limit) : 0;
         const incoming = await readManagedBody(req, encoding, limit, bytes => { requestBytes = bytes; },
-          rewrite ? () => codexRequestReader(sessionsDir, identity.threadId!, identity.forkedFrom)
-            : antigravity ? () => (gemini = antigravityRequestReader()) : undefined);
+          rewrite ? () => (codex = codexRequestReader(sessionsDir, identity.threadId!, identity.forkedFrom, historyLimit>0))
+            : antigravity ? () => (gemini = antigravityRequestReader()) : undefined,historyLimit);
         if (res.destroyed) return;
         if (incoming.streamed) {
-          measure(incoming.decodedBytes, incoming.parsed.json);
+          if (!incoming.historyRequired) measure(incoming.decodedBytes, incoming.parsed.json);
           let raw: Buffer, report: Json;
           if (gemini) {
             const offer = await prepareHandoff(incoming.parsed.json, limit - incoming.decodedBytes);
@@ -799,18 +839,29 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
               };
             } else reader.payloads.clear();
           } else {
-            const offer = await prepareHandoff(incoming.parsed.json, limit - incoming.decodedBytes);
             const originalInput = incoming.parsed.json.input;
-            ({ report } = rewriteCodexInput(incoming.parsed, identity.threadId!, sessionsDir, selectionDir, identity.turnId, identity.forkedFrom, undefined, resumeGroups, offer));
+            const check = incoming.historyRequired ? codex!.check(originalInput,incoming.historyRequired) : null;
+            const offer = check ? null : await prepareHandoff(incoming.parsed.json, limit - incoming.decodedBytes);
+            ({ report } = rewriteCodexInput(incoming.parsed, identity.threadId!, sessionsDir, selectionDir,
+              identity.turnId, identity.forkedFrom, undefined, resumeGroups, offer,check?.verify,replayBudget));
+            check?.assertApproved();
             if (report.skipped) throw new Error("unsafe rewrite");
             raw = Buffer.from(JSON.stringify(incoming.parsed.json));
+            if (check) {
+              if (raw.length>limit) throw new BodyTooLarge(limit);
+              // Do not walk unverified deferred getters for metrics or
+              // diagnostic dumps. Count the original, not the reduced input.
+              measure(incoming.decodedBytes,{...incoming.parsed.json,input:originalInput});
+            }
             if (offer && report.handoff) {
               validTransfer = offer.valid;
               deliveredTransfer = offer.delivered;
               withoutTransfer = () => {
                 incoming.parsed.json.input = originalInput;
+                pendingFeedback=undefined;
+                confirmReplay = confirmScreens = undefined;
                 const fallback = rewriteCodexInput(incoming.parsed, identity.threadId!, sessionsDir, selectionDir,
-                  identity.turnId, identity.forkedFrom, undefined, resumeGroups);
+                  identity.turnId, identity.forkedFrom, undefined, resumeGroups, undefined, undefined, replayBudget);
                 if (fallback.report.skipped) throw Error("unsafe rewrite");
                 const ordinary = Buffer.from(JSON.stringify(incoming.parsed.json));
                 return [{ kind: "plain", body: ordinary, raw: ordinary, report: fallback.report, edited: true }];
@@ -852,6 +903,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         return { decoded: parsed.decoded, text: parsed.text, json: JSON.parse(parsed.text) };
       };
       const rewriteNow = (): { body: Buffer; raw?: Buffer; report: Json; attempts?: ClaudeAttempt[]; prefix?: SentPrefix } => {
+        pendingFeedback=undefined;
         const given = nextParsed();
         // An open request can finish uploading after retire() has handed the listeners over. Only the
         // current engine may publish an index. Older engines might still write until they exit.
@@ -862,9 +914,13 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
             return rewritePlatformRequest(core!.name, path, original, encoding, coreSession, root, currentLang(), given, true, offer);
           }
           if (claudeRewrite) {
-            return rewriteClaudeBody(original, encoding, claudeSession!, undefined, undefined, undefined, thinking, sentPrefixes.get(claudeSession!) ?? [], currentLang(), missedImages.get(claudeSession!), given, true, offer);
+            const result = rewriteClaudeBody(original, encoding, claudeSession!, undefined, undefined, undefined, thinking, sentPrefixes.get(claudeSession!) ?? [], currentLang(), missedImages.get(claudeSession!), given, true, offer,
+              claudeSession && upstream===CLAUDE_HOST ? stageFeedback : undefined);
+            claudeRetryThrough = result.retryThrough;
+            return result;
           }
-          return rewriteBody(original, encoding, identity.threadId!, sessionsDir, selectionDir, identity.turnId, identity.forkedFrom, given, { deferEncode: true, resumeGroups, handoff: offer });
+          confirmReplay = confirmScreens = undefined;
+          return rewriteBody(original, encoding, identity.threadId!, sessionsDir, selectionDir, identity.turnId, identity.forkedFrom, given, { deferEncode: true, resumeGroups, handoff: offer, replayBudget });
         } catch (error) {
           return { body: original, report: { skipped: `rewrite failed: ${String(error)}` } };
         }

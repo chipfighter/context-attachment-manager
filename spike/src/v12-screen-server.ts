@@ -1,4 +1,4 @@
-// Purpose: v0.12 gate 2 (docs/v0.12/plan.md §5): a stand-in for computer use, as an MCP server over stdio. Its one tool,
+// Purpose: v0.12 gate 2 (docs/history/v0.12/plan.md §5): a stand-in for computer use, as an MCP server over stdio. Its one tool,
 // next_page, shows the next page of a 25-page setup wizard and returns only a screenshot of it, as a screenshot tool
 // does. Each page shows its number large in the top-left corner and a progress bar; page 9 also shows a red warning box.
 // Input: MCP JSON-RPC lines on stdin. Output: answers on stdout. Synthetic images only.

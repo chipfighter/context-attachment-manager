@@ -25,14 +25,6 @@
   </picture>
 </p>
 
-<table>
-  <tr>
-    <td align="center" width="33%"><h3>42,4 MB → 0,12 MB</h3>Dimensione di una richiesta in una chat Codex con nove fotogrammi chiave</td>
-    <td align="center" width="33%"><h3>20/20 contro 8/20</h3>Risposte corrette sulle immagini dopo la compattazione (Sonnet 5.5)</td>
-    <td align="center" width="33%"><h3>Costo quasi identico</h3>Richiesta più grande: 41.859 invece di 110.671 token</td>
-  </tr>
-</table>
-
 ## Per iniziare in tre passaggi
 
 **1. Installa il plugin.** Invia questa frase al tuo agente. Individuerà la piattaforma e seguirà la procedura adatta.
@@ -71,10 +63,7 @@ In Codex apri **Context Assets** nel pannello laterale dell’attività. Nella s
 
 ## Risultati
 
-- **Codex.** In una chat Codex con nove fotogrammi chiave la richiesta è arrivata a 42,4 MB. Dopo un riavvio o la compattazione non partiva più. Con il plugin la stessa richiesta è partita e pesava 0,12 MB.
-- **Claude Code (Sonnet 5.5).** In un lavoro di 16 turni su un cortometraggio, Sonnet 5.5 ha risposto correttamente a 20 domande su 20 sulle immagini presenti solo nella chat dopo averla compattata, contro 8 su 20 senza plugin. La richiesta più grande è passata da 110.671 a 41.859 token, a costo quasi identico.
-
-Risultati e istruzioni per ripetere le prove nel [confronto Codex](eval/README.md), nel [test di compattazione di Claude Code](eval/compaction/README.md) e nel [test di un’attività lunga in Claude Code](eval/long-task/README.md).
+Nel [test con Codex](eval/README.md) abbiamo chiesto di trovare alcuni ordini nello stesso gruppo di schermate molto simili tra loro, con e senza CAM. Con CAM il numero totale di token in ingresso è diminuito, ma sono aumentati quelli non presenti nella cache. Questi dati non dimostrano un risparmio sui costi.
 
 ## Come viene preservata la cache
 
@@ -86,7 +75,7 @@ Il servizio del modello può riutilizzare dalla cache l’inizio della conversaz
 
 Il segnaposto viene scritto nel turno successivo all’immagine e resta stabile. Quando il modello recupera un originale, lo aggiunge alla fine del turno corrente e lascia al suo posto il segnaposto precedente.
 
-Dopo un turno con immagini, la parte restante di quel turno viene rielaborata una volta e il modello scrive una breve descrizione per ogni nuova immagine. Cambiare una vecchia selezione dal pannello fa rielaborare una volta il contenuto successivo. Nel [test di un’attività lunga](eval/long-task/README.md), l’87% dell’input è stato letto dalla cache con il plugin e il 91% senza.
+Dopo un turno con immagini, la parte restante di quel turno viene rielaborata una volta e il modello scrive una breve descrizione per ogni nuova immagine. Cambiare una vecchia selezione dal pannello fa rielaborare una volta il contenuto successivo.
 
 ## Agenti supportati
 
@@ -106,7 +95,7 @@ A ogni nuovo messaggio l’agente reinvia tutte le immagini precedenti: richiest
 
 ### Come rimuovere le vecchie immagini dal contesto senza rompere la prompt cache? Che differenza c’è rispetto a compattare o ridurre le immagini?
 
-Compattare la chat o ridimensionare le immagini modifica la parte iniziale della conversazione, invalidando la prompt cache e costringendo a rielaborare quasi tutto. Il plugin sostituisce una sola volta ogni immagine precedente con un segnaposto fisso con ID; quando il modello recupera l’originale a piena risoluzione con `cam_view_image`, lo aggiunge alla fine del turno corrente lasciando in cache i turni precedenti (87% contro 91% nel test su attività lunga).
+Compattare la chat o ridimensionare le immagini modifica la parte iniziale della conversazione, invalidando la prompt cache e costringendo a rielaborare quasi tutto. Il plugin sostituisce una sola volta ogni immagine precedente con un segnaposto fisso con ID; quando il modello recupera l’originale a piena risoluzione con `cam_view_image`, lo aggiunge alla fine del turno corrente lasciando in cache i turni precedenti.
 
 ### Si possono ritrovare le immagini dopo la compattazione?
 

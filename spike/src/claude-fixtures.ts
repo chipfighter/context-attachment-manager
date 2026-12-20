@@ -4,6 +4,7 @@
 // Output: record lists, request message lists and small synthetic PNGs.
 
 import { png } from "./testkit.ts";
+import type { ClaudeRecord } from "../../plugin/src/adapters/claude/claude-index.ts";
 
 type Json = Record<string, any>;
 
@@ -16,10 +17,10 @@ export const text = (value: string, extra: Json = {}) => ({ type: "text", text: 
 // A transcript builder: each record links to the one before unless told otherwise. v0.10: `base` offsets its uuids,
 // for a second builder whose records join the first one (a resumed session).
 export function transcript(base = 0) {
-  const records: Json[] = [];
+  const records: ClaudeRecord[] = [];
   let last: string | null = null;
   let n = 0;
-  const add = (record: Json, parent: string | null | undefined = last) => {
+  const add = (record: ClaudeRecord, parent: string | null | undefined = last) => {
     const uuid = record.uuid ?? `00000000-0000-4000-8000-${String(++n + base).padStart(12, "0")}`;
     const full = { parentUuid: parent ?? null, isSidechain: false, sessionId: "s", ...record, uuid };
     records.push(full);

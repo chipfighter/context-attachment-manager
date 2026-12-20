@@ -54,7 +54,8 @@ function forwardedIds(source: string): string[] | null {
 
 // Called in occurrence order as buildIndex fills images and aliases. At the first
 // part of each result we can check its siblings against *only* earlier originals.
-export function inferRecalled(items: Json[], refs: ImageRef[], images: IndexedImage[], aliases: Map<string, IndexedImage>) {
+export function inferRecalled(items: Json[], refs: ImageRef[], images: IndexedImage[], aliases: Map<string, IndexedImage>,
+  precedes = (original: IndexedImage, call: number) => original.item < call) {
   if (!items.some(i => i?.type === "custom_tool_call" && typeof i.input === "string" && i.input.includes("cam_view_image"))) {
     return () => undefined;
   }
@@ -108,7 +109,7 @@ export function inferRecalled(items: Json[], refs: ImageRef[], images: IndexedIm
         // An overlapping call cannot depend on the id just allocated to a
         // sibling result. Defer ambiguous alias use to the normal indexer.
         const original = originals.get(ids[i]) ?? (latestAlias < call ? aliases.get(ids[i]) : undefined);
-        if (!original || original.item >= call || part.fetchedId || !part.base64Chars || !part.mime ||
+        if (!original || !precedes(original, call) || part.fetchedId || !part.base64Chars || !part.mime ||
             part.mime !== original.mime || part.contentId !== original.contentId) return;
       }
       group.forEach((part, i) => matches.set(part, ids[i]));
@@ -116,6 +117,26 @@ export function inferRecalled(items: Json[], refs: ImageRef[], images: IndexedIm
     }
     return matches.get(ref);
   };
+}
+
+// Source item numbers and side-chat wire positions differ after compaction.
+// The inherited marker proves earlier originals preceded later calls. For
+// everything else compare the actual matching occurrence on the wire.
+export function inferSideRecalled(items: Json[], refs: ImageRef[], index: ThreadIndex) {
+  let marker = -1;
+  if (index.compaction) {
+    for (let i = items.length - 1; i >= 0; i--) if (items[i]?.type === "compaction") { marker = i; break; }
+  }
+  const positions = new Map<string, number>();
+  for (const ref of refs) {
+    const original = index.byKey.get(ref.key);
+    if (original && ref.mime === original.mime && ref.contentId === original.contentId && !positions.has(ref.key)) {
+      positions.set(ref.key, ref.item);
+    }
+  }
+  return inferRecalled(items, refs, index.images, index.aliases ?? new Map(), (original, call) =>
+    (marker >= 0 && marker < call && original.item < index.compaction!.before) ||
+    (positions.get(original.key) ?? Infinity) < call);
 }
 
 // Before unlabelled copies were recognised, a user could pin one by its own
@@ -139,7 +160,7 @@ export function canonicalSelection(index: ThreadIndex, selection: Selection): Se
 // it back after the marker, leaving that older prefix alone. A later fetch may
 // not retroactively remove the image from this marker's manifest.
 export function compactedImages(index: ThreadIndex, current: number, auto: boolean, requestImages: ImageRef[],
-  replaced: { key: string }[], leaveOut: Set<string>): { listed: IndexedImage[]; resend: IndexedImage[] } {
+  replaced: { key: string }[], leaveOut: Set<string>,folded?:ReadonlySet<string>): { listed: IndexedImage[]; resend: IndexedImage[] } {
   const listed: IndexedImage[] = [], resend: IndexedImage[] = [];
   if (!index.compaction) return { listed, resend };
   const present = new Set(requestImages.map(r => r.key));
@@ -147,7 +168,7 @@ export function compactedImages(index: ThreadIndex, current: number, auto: boole
   const recalled = new Set<string>(), kept = new Set<string>();
   if (auto && !index.requestAmbiguous) {
     for (const copy of index.copies.values()) {
-      if (copy.turn !== current || copy.compacted === undefined) continue;
+      if (copy.turn !== current || copy.compacted === undefined || folded?.has(copy.key)) continue;
       if (present.has(copy.key)) kept.add(copy.of);
       else if (copy.compacted) recalled.add(copy.of);
     }

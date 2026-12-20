@@ -1,4 +1,4 @@
-// Purpose: eval — sum up runs of eval-keyframes.ts for eval/README.md: accuracy before and after a compaction per arm,
+// Purpose: eval — sum up runs of eval-keyframes.ts for the historical v0.9 report: accuracy before and after a compaction per arm,
 // what was fetched, what could not be sent, tokens; a compact copy of each run; a chart of request sizes per step.
 // Input: --runs label,label,… (local/eval/<label>/<arm>.json) --out <folder> [--chart-run label].
 // Output: <folder>/runs/<label>-<arm>.json, <folder>/summary.json, <folder>/request-size-{en,zh}.svg, and the tables in
@@ -48,7 +48,7 @@ const tally = (): Tally => ({ right: 0, wrong: 0, none: 0, unsent: 0, fetchedIma
 function main(): void {
   const option = (name: string) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined);
   const labels = (option("--runs") ?? "").split(",").filter(Boolean);
-  const out = resolve(option("--out") ?? "eval/results");
+  const out = resolve(option("--out") ?? "local/eval/results");
   if (!labels.length) throw new Error("usage: eval-summary.ts --runs a,b,c --out <folder> [--chart-run a]");
   mkdirSync(join(out, "runs"), { recursive: true });
 

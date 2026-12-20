@@ -1,4 +1,4 @@
-// Purpose: v0.8 — feature lines and ratings (docs/v0.8/plan.md): the record lines read from the model's own replies
+// Purpose: v0.8 — feature lines and ratings (docs/history/v0.8/plan.md): the record lines read from the model's own replies
 // in both indexes, how a placeholder shows them, the feature line note's place, and ids on this turn's new images.
 // Input: synthetic records, transcripts and request items; output: Node test assertions only.
 
@@ -234,7 +234,7 @@ test("a subagent's model writes no feature lines; the user's own task does, also
   assert.equal(writesNotes(sessions, "01a15100-0000-7000-8000-000000000009"), true, "no rollout yet");
 });
 
-// The panel searches and groups by these and never shows them (docs/v0.8/plan.md); v0.12: it groups by the category and
+// The panel searches and groups by these and never shows them (docs/history/v0.8/plan.md); v0.12: it groups by the category and
 // card, and shows the card's name.
 test("the panel's data: each image's group and noted words, and per turn what was said, without the record lines", () => {
   const long = "很长的一段话".repeat(60);
@@ -290,7 +290,7 @@ test("v0.10: a correction replaces the feature line; a line under another number
   assert.deepEqual(mapped.get("IMG-096")?.ratings, [{ turn: 7, text: "太暗" }]);
 });
 
-// v0.12 (docs/v0.12/plan.md §2): a feature line names its category and name, and may list the characters in the picture.
+// v0.12 (docs/history/v0.12/plan.md §2): a feature line names its category and name, and may list the characters in the picture.
 test("feature lines: category, name, characters and features; the old form still counts", () => {
   assert.deepEqual(lineParts("场景:雨夜街头｜林夏、阿橘｜中景，打红伞"), { category: "place", name: "雨夜街头", card: "雨夜街头", part: null, page: null, characters: ["林夏", "阿橘"], features: "中景，打红伞" });
   assert.deepEqual(lineParts("角色：阿橘｜三视图，白底"), { category: "character", name: "阿橘", card: "阿橘", part: null, page: null, characters: [], features: "三视图，白底" });

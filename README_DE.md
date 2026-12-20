@@ -25,14 +25,6 @@
   </picture>
 </p>
 
-<table>
-  <tr>
-    <td align="center" width="33%"><h3>42,4 MB → 0,12 MB</h3>Eine Anfrage in einem Codex-Chat<br>mit neun Keyframes</td>
-    <td align="center" width="33%"><h3>20/20 gegenüber 8/20</h3>Fragen zu den Bildern<br>nach der Komprimierung (Sonnet 5.5)</td>
-    <td align="center" width="33%"><h3>Fast gleiche Kosten</h3>Größte Anfrage: 41.859<br>gegenüber 110.671 Tokens</td>
-  </tr>
-</table>
-
 ## In drei Schritten loslegen
 
 **1. Installieren.** Schick deinem Agenten die folgende Nachricht. Er erkennt, auf welcher Plattform er läuft, und richtet das Plugin passend ein.
@@ -73,10 +65,7 @@ In **Codex** findest du **Context Assets** in der Seitenleiste der Aufgabe. Im *
 
 ## Ergebnisse
 
-- **Codex**: Ein Chat mit neun Keyframes wuchs auf 42,4 MB an, und nach einem Neustart oder einer Komprimierung des Chats schlug das Senden fehl. Mit dem Plugin waren dieselben Anfragen nur 0,12 MB groß.
-- **Claude Code (Sonnet 5.5)**: In einer Kurzfilm-Aufgabe über 16 Runden, deren Bilder nur im Chat vorkommen, haben wir den Chat komprimiert und danach Fragen zu diesen Bildern gestellt. Mit dem Plugin waren alle 20 Antworten richtig, ohne Plugin 8 von 20. Die größte Anfrage hatte 41.859 statt 110.671 Tokens, bei fast gleichen Kosten.
-
-Die Ergebnisse und die Schritte zum Nachstellen findest du im [Codex-Vergleich](eval/README.md), im [Vergleich zur Komprimierung in Claude Code](eval/compaction/README.md) und im [Vergleich zu langen Aufgaben in Claude Code](eval/long-task/README.md) auf Englisch.
+Im [Codex-Test](eval/README.md) sollte Codex mit und ohne CAM in denselben, sehr ähnlichen Screenshots bestimmte Bestellungen finden. Mit CAM sank die Gesamtzahl der Eingabetokens, doch mehr Tokens kamen nicht aus dem Cache. Ob das Kosten spart, lässt sich daraus nicht ableiten.
 
 ## So funktioniert es: Der Cache bleibt nutzbar
 
@@ -97,7 +86,7 @@ Modelldienste speichern den Anfang eines Chats im Cache. Beginnt eine Anfrage ge
   <img src="docs/images/cache-fetch.svg" alt="Wenn das Modell IMG-001 abruft, wird das Original am Ende der aktuellen Runde angehängt und der Platzhalter in Runde 1 bleibt unverändert. Alle früheren Runden werden deshalb aus dem Cache gelesen. In der nächsten Runde wird die abgerufene Kopie zu einer einzeiligen Notiz, und nur was danach kam, wird neu verarbeitet." width="100%">
 </p>
 
-Das ist nicht kostenlos. Nach einer Runde mit Bildern wird der Rest dieser Runde einmal neu verarbeitet, und das Modell schreibt für jedes neue Bild eine kurze Zeile. Wenn du im Panel ein älteres Bild änderst (abwählen, wieder auswählen oder **Send every turn**), ändert sich der Chat an dieser Stelle, und alles danach wird einmal neu verarbeitet. In unserem [Vergleich zu langen Aufgaben in Claude Code](eval/long-task/README.md) (auf Englisch) wurden mit dem Plugin 87 % der Eingabe aus dem Cache gelesen, ohne Plugin 91 %.
+Das ist nicht kostenlos. Nach einer Runde mit Bildern wird der Rest dieser Runde einmal neu verarbeitet, und das Modell schreibt für jedes neue Bild eine kurze Zeile. Wenn du im Panel ein älteres Bild änderst (abwählen, wieder auswählen oder **Send every turn**), ändert sich der Chat an dieser Stelle, und alles danach wird einmal neu verarbeitet.
 
 Die Komprimierung des Agenten selbst und das Löschen alter Tool-Ergebnisse auf API-Seite (zum Beispiel Anthropics Context Editing) entfernen frühe Inhalte, sodass alles danach neu verarbeitet wird: Das ist die dritte Zeile der ersten Abbildung.
 
@@ -132,11 +121,11 @@ Die Einrichtung dieser Agenten ist in [INSTALL.md](INSTALL.md#other-agents) besc
 
 ### Warum werden KI-Agenten in Chats mit vielen Bildern langsam oder schlagen mit „Request too large“ (413) fehl?
 
-Agenten senden mit jeder neuen Nachricht alle früheren Bilder erneut. Dadurch wachsen Anfragen und Token-Kosten schnell an, und lange Chats können an Größenlimits (wie `413 Payload Too Large`) stoßen oder sich nicht mehr senden lassen. In Codex wuchs ein Chat mit neun Keyframes auf 42,4 MB an, und nach einem Neustart oder einer Komprimierung schlug das Senden fehl. Mit Context Attachment Manager waren dieselben Anfragen nur 0,12 MB groß.
+Agenten senden mit jeder neuen Nachricht alle früheren Bilder erneut. Dadurch wachsen Anfragen und Token-Kosten schnell an, und lange Chats können an Größenlimits (wie `413 Payload Too Large`) stoßen oder sich nicht mehr senden lassen.
 
 ### Wie entferne ich alte Bilder aus dem Kontext, ohne den Prompt-Cache zu brechen?
 
-Context Attachment Manager ersetzt jedes Bild aus früheren Runden einmalig durch einen festen einzeiligen Platzhalter mit ID und verändert ihn danach nicht mehr. Wenn das Modell ein Original mit `cam_view_image` abruft, wird es am Ende der aktuellen Runde angehängt, sodass alle früheren Runden weiterhin aus dem Prompt-Cache gelesen werden. Nach einer Runde mit Bildern wird nur der Rest dieser Runde einmal neu verarbeitet. In unserem Vergleich zu langen Aufgaben in Claude Code wurden mit dem Plugin 87 % der Eingabe aus dem Cache gelesen, ohne Plugin 91 %.
+Context Attachment Manager ersetzt jedes Bild aus früheren Runden einmalig durch einen festen einzeiligen Platzhalter mit ID und verändert ihn danach nicht mehr. Wenn das Modell ein Original mit `cam_view_image` abruft, wird es am Ende der aktuellen Runde angehängt, sodass alle früheren Runden weiterhin aus dem Prompt-Cache gelesen werden. Nach einer Runde mit Bildern wird nur der Rest dieser Runde einmal neu verarbeitet.
 
 ### Worin unterscheidet es sich von Komprimierung, Verlauf kürzen oder Bilder verkleinern?
 

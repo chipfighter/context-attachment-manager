@@ -8,9 +8,12 @@ import { codexHome } from "./adapters/codex/codexconfig.ts";
 import { PLUGIN_ID } from "./adapters/codex/install.ts";
 import { currentLang, rememberLang } from "./adapters/codex/language.ts";
 import { applySelection, imageFor, loadPanelState } from "./adapters/codex/panel.ts";
-import { effectiveSelection } from "./adapters/codex/selection.ts";
+import { effectiveSelection, sideChatSelection } from "./adapters/codex/selection.ts";
+import { loadFetchIndex } from "./adapters/codex/request-index.ts";
+import { announceLogReader, logToolFor, readLog } from "./adapters/codex/tool-logs.ts";
+import { sideChatIndex } from "./adapters/codex/side-chat.ts";
 import { connectDirectly, useEngine, usesEngine } from "./adapters/codex/setup.ts";
-import { hasRollout, loadVerifiedThreadIndex, readThreadHistory, sessionMetaOf, sideChatOrigin, verifiedImages, type ThreadIndex } from "./adapters/codex/thread-index.ts";
+import { hasRollout, readThreadHistory, sessionMetaOf, sideChatOrigin, verifiedImages, type ThreadIndex } from "./adapters/codex/thread-index.ts";
 import { threadTitle } from "./adapters/codex/thread-names.ts";
 import { codexPlatform } from "./adapters/codex/update.ts";
 import { hasRef, makeReceipt } from "./core/handoff/receipt.ts";
@@ -37,6 +40,12 @@ const APP_ONLY = { ui: { visibility: ["app"] } };
 // shares it between tasks for up to 30 minutes and ignores notifications that it changed, so after the user changes
 // Codex's language the tab's title follows once Codex restarts.
 export function toolsFor(lang: Lang) {
+  // Codex already puts full usage instructions next to the first image.
+  // Keep discovery useful on hosts that inline every function declaration.
+  const images=fetchToolFor(lang);
+  images.description=lang==="zh"?"缺少视觉细节时按顺序一次取回省略的图，如 IMG-004。仅本轮可见。":
+    "For missing detail, fetch omitted images (IMG-004 etc.) together in order, this turn only.";
+  delete images.inputSchema.properties.ids.description;
   const threadArg = { threadId: { type: "string", description: say(lang, "tool.threadId") } };
   const langArg = { lang: { type: "string", description: say(lang, "tool.lang") } };
   const shared = { ...threadArg, ...langArg };
@@ -91,8 +100,8 @@ export function toolsFor(lang: Lang) {
       inputSchema: { type: "object", properties: langArg, additionalProperties: false },
       _meta: APP_ONLY,
     },
-    // For the model (no app-only visibility); its words are text for the model, so they live in core/words.ts.
-    fetchToolFor(lang),
+    images,
+    logToolFor(lang),
   ];
 }
 export const TOOLS = toolsFor("zh");
@@ -124,6 +133,19 @@ export function fromModel(meta: Json | undefined): boolean {
 
 export function threadOf(args: Json, meta: Json | undefined): string | null {
   return args.threadId ?? meta?.threadId ?? meta?.thread_id ?? meta?.["x-codex-turn-metadata"]?.thread_id ?? null;
+}
+
+// Codex assigns each spawned agent a thread but shares the root session across
+// generations. Verify that association locally. Never use the session as a lookup target.
+function sharesSpawnSession(sessionsDir: string, threadId: string, turn: Json): boolean {
+  if (turn.thread_id !== threadId || typeof turn.session_id !== "string" || !THREAD_ID.test(turn.session_id) ||
+      (turn.subagent_kind != null && turn.subagent_kind !== "thread_spawn")) return false;
+  const local = sessionMetaOf(sessionsDir, threadId);
+  const parent = local?.source?.subagent?.thread_spawn?.parent_thread_id;
+  return local?.id === threadId && local.session_id === turn.session_id &&
+    typeof parent === "string" && THREAD_ID.test(parent) && parent !== threadId &&
+    (local.parent_thread_id == null || local.parent_thread_id === parent) &&
+    (turn.parent_thread_id == null || turn.parent_thread_id === parent);
 }
 
 // Only the model's own main thread can request a receipt. Neither a panel binding nor
@@ -163,6 +185,26 @@ function newTasks(sessionsDir: string, shown: unknown): Json[] {
 }
 
 export function callTool(name: string, args: Json, meta: Json | undefined, sessionsDir = join(codexHome(), "sessions")): Json {
+  if (name === "cam_read_log") {
+    const unavailable = { isError:true,content:[{type:"text",text:"Log or requested range unavailable."}] };
+    try {
+      const turn = meta?.["x-codex-turn-metadata"];
+      const thread = turn?.thread_id;
+      if (typeof thread!=="string" || !THREAD_ID.test(thread) || typeof turn.turn_id!=="string" || !turn.turn_id ||
+          !meta || meta.threadId!==thread || ("plugin_id" in meta && meta.plugin_id!==PLUGIN_ID)) return unavailable;
+      for (const source of [meta,turn]) {
+        if (["threadId","thread_id","sessionId","session_id"].some(k=>source[k]!=null&&source[k]!==thread) ||
+            ["turnId","turn_id"].some(k=>source[k]!=null&&source[k]!==turn.turn_id) ||
+            ["forked_from_thread_id","parent_thread_id","subagent_kind","x-codex-parent-thread-id","x-openai-subagent"].some(k=>source[k]!=null))
+          return unavailable;
+      }
+      if (!isUserThread(sessionMetaOf(sessionsDir,thread)) || sideChatOrigin(thread,null,sessionsDir)) return unavailable;
+      const dir=selectionDirOf(dataDir()), selection=effectiveSelection(thread,sessionsDir,dir);
+      if (selection.threadId!==thread) return unavailable;
+      const page=readLog(sessionsDir,dir,selection,turn.turn_id,args,meta.itemId,meta.callId);
+      return page ? {isError:false,content:[{type:"text",text:JSON.stringify(page)}]} : unavailable;
+    } catch { return unavailable; }
+  }
   // The panel sends the language it shows; calls without one (Codex's first call, the model's) get the remembered one.
   const lang = langOf(args.lang) ?? currentLang();
   if (name === "cam_stats") {
@@ -225,19 +267,26 @@ export function callTool(name: string, args: Json, meta: Json | undefined, sessi
     const words = fetchWords(lang);
     const ids: string[] = Array.isArray(args.ids) ? args.ids.map(String) : typeof args.id === "string" ? [args.id] : [];
     const unavailable = () => ({ content: ids.map(id => ({ type: "text", text: words.unavailable(id) })), isError: true });
-    const claims = [meta?.threadId, meta?.thread_id, meta?.["x-codex-turn-metadata"]?.thread_id].filter(id => id != null);
+    const turn = meta?.["x-codex-turn-metadata"];
+    const claims = [meta?.threadId, meta?.thread_id, turn?.thread_id].filter(id => id != null);
     if (!claims.length || claims.some(id => id !== threadId)) return unavailable();
+    const turns = [turn?.turn_id, turn?.turnId, meta?.turn_id, meta?.turnId].filter(id => id != null);
+    if (turns.some(id => typeof id !== "string" || !id || id !== turns[0])) return unavailable();
     // v0.7: a side chat's images are those of the task it came from.
-    const origin = sideChatOrigin(threadId, meta?.["x-codex-turn-metadata"]?.forked_from_thread_id, sessionsDir);
+    const origin = sideChatOrigin(threadId, turn?.forked_from_thread_id, sessionsDir);
     const dir = selectionDirOf(dataDir());
     let index: ThreadIndex;
     try {
+      if (turn?.session_id != null && turn.session_id !== threadId && !sharesSpawnSession(sessionsDir, threadId, turn))
+        return unavailable();
       // Only where the user switched automatic selection on; otherwise images come back only when the user checks them.
-      if (!origin && !effectiveSelection(threadId, sessionsDir, dir).auto) {
+      const selection = origin ? sideChatSelection(origin, sessionsDir, dir) : effectiveSelection(threadId, sessionsDir, dir);
+      if (!selection.auto) {
         logMcp({ event: "fetch", threadId, ids, refused: "automatic selection is off" });
         return { content: [{ type: "text", text: words.off }], isError: true };
       }
-      index = loadVerifiedThreadIndex(sessionsDir, origin ?? threadId);
+      index = origin ? sideChatIndex(sessionsDir, dir, threadId, origin)
+        : loadFetchIndex(sessionsDir, threadId, turns[0], meta?.itemId, meta?.callId);
     } catch {
       logMcp({ event: "fetch", threadId, ...(origin ? { from: origin } : {}), ids, refused: "unverified history" });
       return unavailable();
@@ -269,6 +318,7 @@ export function callTool(name: string, args: Json, meta: Json | undefined, sessi
 }
 
 export function createCodexHost(port: number): { host: McpHost; setEngineRunning: (running: boolean) => void } {
+  let listed=false;
   enginePort = port;
   // v0.6: the panel may read a selection before the engine has started: the same start for both (selection.ts).
   ensureAutoDefault(selectionDirOf());
@@ -282,7 +332,10 @@ export function createCodexHost(port: number): { host: McpHost; setEngineRunning
     setEngineRunning: (running) => { engineRunning = running; },
     host: {
       lang: () => currentLang(),
-      tools: () => toolsFor(currentLang()),
+      tools: () => {
+        if(!listed) { announceLogReader(selectionDirOf()); listed=true; }
+        return toolsFor(currentLang());
+      },
       resources: () => [{ uri: PANEL_URI, name: say(currentLang(), "resource.name"), mimeType: PANEL_MIME }],
       readResource,
       callTool: (name, args, meta) => callTool(name, args, meta),

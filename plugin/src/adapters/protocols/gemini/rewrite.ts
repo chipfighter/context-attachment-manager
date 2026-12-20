@@ -1,5 +1,5 @@
 // Purpose: v0.11 — the Gemini generateContent request format (Gemini CLI, and the Google provider of other clients;
-// docs/v0.11/plan.md 3.8): where its images are, which turn each belongs to, and the core's plan put into the contents.
+// docs/history/v0.11/plan.md 3.8): where its images are, which turn each belongs to, and the core's plan put into the contents.
 // Inline images may be in user content or nested inside function responses. Antigravity with Google sign-in sends
 // function responses as model content. A turn starts with user content that has text and answers no call. Placeholder
 // text for nested images stays in the function response's JSON output. Code Assist wraps contents inside `request`.

@@ -2,11 +2,11 @@
 
 ## 英文简介
 
-Multimodal context management for AI agents. In long chats, Codex and Claude Code can retrieve original screenshots and video keyframes after context compaction. Reuse a Codex draft in Gemini (Google Antigravity App) without uploading it again. Node.js SDK in preview.
+Multimodal context management for long AI agent tasks. Codex and Claude Code can retrieve original images after compaction. Codex can also look up exact tool log lines. Reuse selected drafts across agents. Node.js SDK in preview.
 
 ## 中文对照
 
-CAM 为 AI Agent 管理多模态上下文。长对话经过压缩后，Codex 和 Claude Code 仍能找回截图和视频关键帧的原图。在 Codex 选好的设计稿，换到 Google Antigravity App 里的 Gemini 就能接着用，无需重新上传。另有 Node.js SDK 预览版。
+CAM 为 AI Agent 的长任务管理多模态上下文。对话压缩后，Codex 和 Claude Code 仍能找回原图，Codex 还可以按行查回工具日志。换个 Agent 也能接着用选好的设计稿。另有 Node.js SDK 预览版。
 
 ## Topics
 

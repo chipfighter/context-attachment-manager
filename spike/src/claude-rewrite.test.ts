@@ -9,11 +9,90 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildClaudeIndex } from "../../plugin/src/adapters/claude/claude-index.ts";
 import { addCompacted, summaryAt } from "../../plugin/src/adapters/protocols/anthropic-messages/rewrite.ts";
+import { sentPrefixOf } from "../../plugin/src/adapters/protocols/anthropic-messages/cache.ts";
+import { chainOf, fitThinking, newThinkingRecord, rememberSent } from "../../plugin/src/adapters/protocols/anthropic-messages/thinking.ts";
 import { findRequestImages, rewriteMessages } from "../../plugin/src/adapters/claude/claude-rewrite.ts";
 import { autoPlaceholder, claudeNote, compactedNote, compactLine, compactList, hereNote, includedLabel, plainPlaceholder } from "../../plugin/src/core/words.ts";
 import { image, pngA, pngB, pngC, text, transcript, usualRequest, usualSession } from "./claude-fixtures.ts";
 
 const noPixels = () => null;
+
+test("a later correction stays in the reply and the next snapshot without changing the earlier Claude prefix", () => {
+  const t = transcript();
+  const upload = [image(pngA), text("describe")];
+  const key = t.prompt(upload) + "#0";
+  const first = text("[//]: # (cam IMG-001 red square)\n\nHere.");
+  t.assistant(first);
+  t.prompt("check");
+  const prompt = [
+    { role: "user", content: upload },
+    { role: "assistant", content: [first] },
+    { role: "user", content: [text("check", { cache_control: { type: "ephemeral" } })] },
+  ];
+  const rewrite = (request: Record<string, any>[]) => rewriteMessages(request, buildClaudeIndex("s", t.records), new Set([key]), noPixels, { auto: { currentTurn: 2 } }).messages;
+  const before = rewrite(prompt);
+  assert.match(before[0].content[0].text, /red square/);
+  const thinking = { type: "thinking", thinking: "", signature: "sig" };
+  const correction = text("[//]: # (cam IMG-001 corrected: blue square)\n\nUpdated.");
+  t.assistant(thinking);
+  t.assistant(correction);
+  const request = [...prompt, { role: "assistant", content: [thinking, correction] }];
+  const after = rewrite(request);
+  assert.deepEqual(rewrite(prompt), before, "old request replay");
+  assert.deepEqual(after.at(-1), request.at(-1));
+  assert.deepEqual(sentPrefixOf(after.slice(0, before.length)), sentPrefixOf(before));
+  const record = newThinkingRecord();
+  rememberSent(record, chainOf(prompt), chainOf(before));
+  assert.equal(fitThinking(request, after, record).kept, 1);
+  t.boundary();
+  t.summary();
+  t.prompt("continue");
+  const index = buildClaudeIndex("s", t.records);
+  assert.equal(index.compactedNotes.get("IMG-001")?.line, "blue square");
+  assert.deepEqual(rewrite(prompt), before);
+});
+
+test("a same-turn retry sees only matching assistant text blocks, including within one record", () => {
+  const t = transcript();
+  const upload = [image(pngA), text("describe")];
+  const key = t.prompt(upload) + "#0";
+  const first = text("[//]: # (cam IMG-001 red square)");
+  const update = text("[//]: # (cam IMG-001 corrected: blue square)\n[//]: # (cam IMG-001 rated: keep)");
+  t.assistant(first, { message: { role: "assistant", content: [first, update] } });
+  const index = buildClaudeIndex("s", t.records);
+  const placeholder = (content: unknown, role = "assistant") => {
+    const request = [{ role: "user", content: upload }, { role, content }];
+    return rewriteMessages(request, index, new Set([key]), noPixels).messages[0].content[0].text;
+  };
+  assert.doesNotMatch(placeholder([first, update], "user"), /red square|blue square|keep/);
+  assert.doesNotMatch(placeholder([text("other branch"), update]), /red square|blue square|keep/);
+  assert.match(placeholder(first.text), /red square/);
+  assert.doesNotMatch(placeholder([first]), /blue square|keep/);
+  assert.match(placeholder([first, update]), /blue square.*keep/s);
+  assert.equal(index.notes.get("IMG-001")?.line, "blue square");
+});
+
+test("the reply preserved just after a summary does not hide newer verified notes", () => {
+  const t = transcript();
+  t.prompt("first");
+  const kept = text("Last reply.");
+  t.assistant(kept);
+  t.boundary();
+  t.summary();
+  const upload = [image(pngA), text("next")];
+  const key = t.prompt(upload) + "#0";
+  const note = text("[//]: # (cam IMG-001 red square)");
+  t.assistant(note);
+  const index = buildClaudeIndex("s", t.records);
+  const messages = [
+    { role: "user", content: "summary" },
+    { role: "assistant", content: [kept] },
+    { role: "user", content: upload },
+    { role: "assistant", content: [note] },
+  ];
+  const out = rewriteMessages(messages, index, new Set([key]), noPixels);
+  assert.match(out.messages[2].content[0].text, /red square/);
+});
 
 test("request images match the index: tool results by tool_use_id, pasted images by content and order", () => {
   const { t, p1, p3 } = usualSession();
@@ -146,6 +225,7 @@ test("automatic selection: earlier turns' images out, this turn's in, only pinne
   // B (pinned, earlier turn) is labelled; turn 3's own image is not, so a fetch mid-turn changes nothing before it.
   assert.match(messages[0].content[1].text, /IMG-002 已提供/);
   const lastPaste = messages.find((message) => message.content?.some?.((block: any) => block.type === "text" && block.text === "Again?"));
+  assert.ok(lastPaste);
   assert.equal(lastPaste.content[0].type, "image");
   assert.equal(messages[1].role, "system");
   assert.match(messages[1].content, /自动选图/);

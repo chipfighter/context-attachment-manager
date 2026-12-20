@@ -8,11 +8,11 @@
 // checks), and the images the model fetched in the latest turn.
 // v0.7 — a Codex task's subagents and side chats (children.ts), each with its last request. v0.8: always managed by
 // automatic selection; the task's switch for them is gone.
-// v0.8 — what the panel searches and groups by, and never shows (docs/v0.8/plan.md): each image's scene (its feature
+// v0.8 — what the panel searches and groups by, and never shows (docs/history/v0.8/plan.md): each image's scene (its feature
 // line's first part) and the feature line and ratings the model noted; and per turn, what was said in it. v0.12: the
-// category, card and characters of each image's feature line instead of the scene (docs/v0.12/plan.md §3); the panel
+// category, card and characters of each image's feature line instead of the scene (docs/history/v0.12/plan.md §3); the panel
 // shows the card names.
-// v0.11: platform-free (docs/v0.11/plan.md): what the panel shows is computed here from the core's index, selection
+// v0.11: platform-free (docs/history/v0.11/plan.md): what the panel shows is computed here from the core's index, selection
 // and statistics; reading a platform's records is its adapter's (adapters/<platform>/panel.ts).
 // Input: a session's index, selection and statistics. Output: PanelState as plain JSON, selection changes.
 
@@ -37,7 +37,7 @@ export type PanelImage = {
   // v0.5: from before a Claude Code compaction: Claude Code no longer sends it, the engine sends it again if checked.
   compacted: boolean;
   // v0.8: the feature line and ratings the model noted, for the search only.
-  // v0.12: what the panel browses by (docs/v0.12/plan.md §3), from the feature line (core/notes.ts lineParts): the
+  // v0.12: what the panel browses by (docs/history/v0.12/plan.md §3), from the feature line (core/notes.ts lineParts): the
   // category and the card it goes under; part, a screen's page; page, a document's page; characters, those in the
   // picture; run, the run of screenshots one line stood for. null: no feature line yet.
   group: PanelGroup | null; search: string;
@@ -176,7 +176,7 @@ export function panelStateOf(threadId: string, index: SessionIndex, unchecked: S
     const notes = index.notes?.get(image.id);
     return {
       id: image.id, kind: image.kind, name: image.name, label: image.label, turn: image.turn,
-      source: image.source, pdfPage: image.pdfPage, pdfName: image.pdfName,
+      source: image.source, pdfPage: image.pdfPage ?? null, pdfName: image.pdfName ?? null,
       width: image.width, height: image.height, bytes: image.bytes, base64Chars: image.base64Chars,
       sameAs: sameContent(index, image),
       checked: !unchecked.has(image.key),

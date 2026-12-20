@@ -1,7 +1,7 @@
 // Purpose: v0.13 — the plugin keeps itself up to date (plugin/src/core/update.ts, adapters/codex/update.ts,
 // adapters/claude/update.ts): which installs it touches, when it checks, what it records, how it reads GitHub's answer
 // and how it moves Codex's marketplace to a release. The platforms' command lines are stood in for here; the real ones
-// were run by hand against throwaway Codex and Claude Code homes (docs/design.md section 11).
+// were run by hand against throwaway Codex and Claude Code homes (docs/design.md#updates).
 // Input: temporary folders, a local HTTP server. Output: Node test assertions only.
 
 import assert from "node:assert/strict";

@@ -25,14 +25,6 @@
   </picture>
 </p>
 
-<table>
-  <tr>
-    <td align="center" width="33%"><h3>42,4 MB → 0,12 MB</h3>Uma solicitação em uma conversa<br>do Codex com nove quadros-chave</td>
-    <td align="center" width="33%"><h3>20/20 contra 8/20</h3>Perguntas sobre as imagens<br>após a compactação (Sonnet 5.5)</td>
-    <td align="center" width="33%"><h3>Custo quase igual</h3>Maior solicitação: 41.859<br>contra 110.671 tokens</td>
-  </tr>
-</table>
-
 ## Comece em três passos
 
 **1. Instale.** Envie a mensagem abaixo ao seu agente. Ele identifica a plataforma em que está rodando e faz a instalação correspondente.
@@ -73,10 +65,7 @@ No **Codex**, abra **Context Assets** no painel lateral da tarefa. Na **aba Code
 
 ## Resultados
 
-- **Codex**: uma conversa com nove quadros-chave chegou a 42,4 MB, e o envio falhou depois de reiniciar o agente ou compactar a conversa. Com o plugin, as mesmas solicitações ficaram com 0,12 MB.
-- **Claude Code (Sonnet 5.5)**: em uma tarefa de curta-metragem de 16 turnos, com imagens que existem só na conversa, compactamos a conversa e depois fizemos perguntas sobre essas imagens. Com o plugin, ele acertou as 20 perguntas; sem o plugin, acertou 8. A maior solicitação teve 41.859 tokens em vez de 110.671, com custo praticamente igual.
-
-Consulte o [comparativo no Codex](eval/README.md), o [comparativo de compactação no Claude Code](eval/compaction/README.md) e o [comparativo de uma tarefa longa no Claude Code](eval/long-task/README.md) para ver os resultados e como reproduzi-los. Todos estão em inglês.
+No [teste com o Codex](eval/README.md), pedimos que ele localizasse pedidos específicos no mesmo conjunto de capturas de tela muito parecidas, com e sem o CAM. Com o CAM, o total de tokens de entrada caiu, mas o número de tokens de entrada fora do cache aumentou. Esses dados não comprovam uma redução nos custos.
 
 ## Como funciona: preservar o cache
 
@@ -97,7 +86,7 @@ Os serviços de modelos guardam em cache o início da conversa. Quando uma solic
   <img src="docs/images/cache-fetch.svg" alt="Quando o modelo busca IMG-001, a original é adicionada ao final do turno atual e a referência do turno 1 fica como estava, então todos os turnos anteriores são lidos do cache. No turno seguinte, a cópia buscada vira uma nota de uma linha, e só o que vinha depois dela é processado de novo." width="100%">
 </p>
 
-Isso tem um custo. Depois de um turno com imagens, o restante desse turno é processado de novo uma vez, e o modelo escreve uma linha curta para cada imagem nova. Se você alterar uma imagem antiga no painel (desmarcar, marcar de novo ou marcar **Send every turn**), a conversa muda naquele ponto e o que vem depois é processado de novo uma vez. No nosso [comparativo de uma tarefa longa no Claude Code](eval/long-task/README.md) (em inglês), 87% da entrada foi lida do cache com o plugin e 91% sem ele.
+Isso tem um custo. Depois de um turno com imagens, o restante desse turno é processado de novo uma vez, e o modelo escreve uma linha curta para cada imagem nova. Se você alterar uma imagem antiga no painel (desmarcar, marcar de novo ou marcar **Send every turn**), a conversa muda naquele ponto e o que vem depois é processado de novo uma vez.
 
 A compactação do próprio agente, e a remoção de resultados antigos de ferramentas pela API (por exemplo, o context editing da Anthropic), removem o conteúdo do início, então o que vem depois é processado de novo: é a terceira linha da primeira figura.
 
@@ -132,11 +121,11 @@ Para configurar esses agentes, consulte [INSTALL.md](INSTALL.md#other-agents). P
 
 ### Por que agentes de IA ficam lentos ou falham com "request too large" (413) em chats com muitas imagens?
 
-Os agentes reenviam todas as imagens anteriores a cada nova mensagem, fazendo o tamanho das solicitações e o custo de tokens crescerem depressa até esbarrar em limites de tamanho (como `413 Payload Too Large`) ou falhar no envio. No Codex, uma conversa com nove quadros-chave chegou a 42,4 MB e falhou após reiniciar o agente ou compactar a conversa. Com o Context Attachment Manager, as mesmas solicitações ficaram com 0,12 MB.
+Os agentes reenviam todas as imagens anteriores a cada nova mensagem, fazendo o tamanho das solicitações e o custo de tokens crescerem depressa até esbarrar em limites de tamanho (como `413 Payload Too Large`) ou falhar no envio.
 
 ### Como remover imagens antigas do contexto sem quebrar o cache de prompts?
 
-O Context Attachment Manager substitui cada imagem de turnos anteriores por uma referência fixa de uma linha com ID uma única vez e nunca mais a altera. Quando o modelo recupera a original via `cam_view_image`, ela é adicionada ao final do turno atual, então os turnos anteriores continuam sendo lidos do cache de prompts. Depois de um turno com imagens, apenas o restante desse turno é processado de novo uma vez. No nosso comparativo de tarefa longa no Claude Code, 87% da entrada foi lida do cache com o plugin contra 91% sem ele.
+O Context Attachment Manager substitui cada imagem de turnos anteriores por uma referência fixa de uma linha com ID uma única vez e nunca mais a altera. Quando o modelo recupera a original via `cam_view_image`, ela é adicionada ao final do turno atual, então os turnos anteriores continuam sendo lidos do cache de prompts. Depois de um turno com imagens, apenas o restante desse turno é processado de novo uma vez.
 
 ### Qual é a diferença em relação à compactação, descarte de histórico ou redimensionamento de imagens?
 

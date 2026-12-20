@@ -1,4 +1,4 @@
-// Purpose: eval — the scene of v0.12's eval (docs/v0.12/plan.md §6): the same short film as eval-long-scene.ts (ten
+// Purpose: eval — the scene of v0.12's eval (docs/history/v0.12/plan.md §6): the same short film as eval-long-scene.ts (ten
 // shots of two or three versions, four character sheets, two clips of video frames, four settings screenshots, two
 // sketches, an image sent again), drawn twice as large (1024×1536 keyframes), and this time mostly only in the
 // conversation: the keyframes come from a stand-in generation tool (eval-v12-gen-server.ts) that returns them once and

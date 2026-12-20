@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { rewriteBody } from "../../plugin/src/adapters/codex/engine.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
-import { featureNote } from "../../plugin/src/core/words.ts";
+import { autoFeatureNote, featureNote } from "../../plugin/src/core/words.ts";
 import { png, rgbaPng } from "./testkit.ts";
 
 const thread="20000000-0000-4000-8000-000000000123";
@@ -115,9 +115,45 @@ test("empty annotations and Codex configuration items permit exact replay dedupl
 
 test("ordinary, manually selected and disabled tasks do not enter batch mode",t=>{
   const {cycle}=setup(t,3);
-  assert.ok([featureNote("en"),featureNote("zh")].includes(cycle().items[0].content[0].text));
+  assert.ok([autoFeatureNote("en"),autoFeatureNote("zh")].includes(cycle().items[0].content[0].text));
+  for (const opts of [{auto:false}, {disabled:true}]) {
+    // Each variation has its own immutable rollout, including turn_context.
+    const before = setup(t,3).cycle("Continue", opts);
+    assert.equal(before.report.historyUnavailable,undefined);
+    assert.equal(before.report.replaced.length,0);
+    assert.ok([featureNote("en"),featureNote("zh")].includes(before.items[0].content[0].text));
+    assert.equal(before.report.uploadBatch,undefined);
+  }
   assert.equal(cycle("What is the PIN for order AB-76543?",{auto:false}).report.revisionConflict,undefined);
   assert.equal(cycle("What is the PIN for order AB-76543?",{disabled:true}).report.revisionConflict,undefined);
+});
+
+test("small uploads share one instruction across omission, retain visible text and keep corrections", t=>{
+  for (const n of [1, 2, 3]) {
+    const {cycle,reply}=setup(t,n);
+    const first=cycle(), second=cycle("Continue");
+    assert.equal(first.report.uploadBatch,undefined);
+    assert.deepEqual(first.items[0],second.items[0]);
+    assert.equal(first.items[1].content.filter((p:any)=>p.type==="input_image").length,n);
+    assert.equal(second.report.replaced.length,n);
+    assert.equal(second.items.filter(i=>i.role==="developer").length,1);
+    assert.equal(JSON.stringify(second.items).match(/cam_view_image/g)?.length,1);
+    assert.equal(second.items.find(i=>i.role==="assistant").content[0].text,"Ready");
+    assert.match(reply.content[0].text,/cam IMG-001/);
+    const change="[//]: # (cam IMG-001 corrected: screen: Store · Order | AB-12345)";
+    const corrected=cycle("Continue",{correction:change});
+    assert.ok(JSON.stringify(corrected.items).includes(change));
+    assert.deepEqual(corrected.items.slice(0,second.items.length),second.items);
+  }
+});
+
+test("the combined instructions cover corrections, grouping boundaries, confidentiality and ordered recall", ()=>{
+  for(const lang of ["zh","en"] as const){
+    const note=autoFeatureNote(lang);
+    assert.ok(note.length<featureNote(lang).length/2);
+    for (const pattern of [/IMG-020~IMG-023/,/警告|warnings/,/验证码|PINs/,/更正|corrected/,/评价|rated/,
+        /cam_view_image/,/问题顺序|question order/,/不报候选值|before giving any candidate values/]) assert.match(note, pattern);
+  }
 });
 
 test("an ambiguous request gets an ID-only clarification instruction immediately before the question",t=>{

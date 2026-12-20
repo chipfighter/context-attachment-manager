@@ -1,5 +1,5 @@
-// A managed socket carries one native Codex turn. The server owns the prefix.
-// A new turn must start from a full request so the ordinary CAM rules can run.
+// The server owns this socket's prefix. Only a verified text exchange
+// can cross a user turn without a full replay.
 import { createHash } from "node:crypto";
 import type { Duplex } from "node:stream";
 import { Transform } from "node:stream";
@@ -7,13 +7,19 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { WsDecoder, wsFrame, wsFrameAsync } from "../../core/engine/ws-frames.ts";
 import { requestLimit } from "../../core/engine/request-body.ts";
 import { requestUsage, type RequestUsage } from "../../core/engine/request-usage.ts";
+import type { CacheObserver, Feedback, Stamp } from "../../core/cache-feedback.ts";
+import { completedUsage } from "../../core/engine/response-usage.ts";
+import { inputChange, lookupCall, sample, sampleLimit, stampOf } from "./cache-samples.ts";
+import { screenTrace } from "./screen-cache.ts";
 import { hasUnsafeInteger } from "../../core/engine/transport.ts";
 import { findImages } from "../protocols/openai-responses/images.ts";
 import { applyHandoff, type Offer } from "../protocols/handoff.ts";
 import { groupOriginals, needsFullMedia, SAME_SIZE } from "./ws-images.ts";
 import { imageSizesOf } from "./engine.ts";
-import { batchFingerprint, mayDisplayImage, rewriteWsPayload, stillSelected, type WsContext, type WsPrefix } from "./ws-input.ts";
+import { batchFingerprint, mayDisplayImage, rewriteWsPayload, stillSelected, textAnswer, type WsContext, type WsPrefix } from "./ws-input.ts";
 import type { WsAttempt } from "./ws-recovery.ts";
+import { replayTarget, WS_INPUT_LIMIT as INPUT_LIMIT } from "./replay.ts";
+import { readLargeReplay } from "./request-reader.ts";
 
 type Json = Record<string, any>;
 // The synthetic test launcher may supply a transform for its own fixtures.
@@ -32,13 +38,19 @@ type Context = Omit<WsContext, "turnId" | "calls" | "generated" | "featureAfterT
   rebaseFirstImage?: boolean; guardToolImages?: boolean; preview?: WsPreview;
 };
 type ToolImage = { width: number; height: number; contentId: string };
-type Completion = { id: string; calls: string[]; prefix?: WsPrefix; lastImage?: ToolImage };
-type Flight = { warmup: boolean; prefix?: WsPrefix; calls: Set<string>; message: boolean; id?: string; visual?: boolean; lastImage?: ToolImage; delivered?: () => void; usage?: RequestUsage };
+type Completion = { id: string; calls: string[]; prefix?: WsPrefix; lastImage?: ToolImage; expanded?:Stamp; lookup?:boolean };
+type Flight = { warmup: boolean; prefix?: WsPrefix; calls: Set<string>; message: boolean; id?: string; visual?: boolean; lastImage?: ToolImage; delivered?: () => void; usage?: RequestUsage; answer?:string;
+  lookup?:boolean;sample?:{stamp?:Stamp;commit:Feedback} };
 const id = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length < 512;
 // A reconnect can carry the entire turn. Allow the #33 eight-image input
 // (21.45 MB of Base64) while still bounding both directions independently.
-const INPUT_LIMIT = 32 * 1024 ** 2;
 const OUTPUT_LIMIT = 16 * 1024 ** 2;
+
+// Keep the ordinary limit on every upstream frame. For a managed client
+// only, allow one extra input budget pending proof of matching omissions.
+function historyCeiling(limit: number, trial?: boolean) {
+  return !trial && limit === INPUT_LIMIT && !process.env.CAM_MAX_BODY_MIB?.trim() ? limit * 2 : limit;
+}
 
 export class WsTurn {
   private streamId?: string;
@@ -55,7 +67,7 @@ export class WsTurn {
   }
 
   get busy() {
-    return !!(this.flight || this.completed?.prefix);
+    return !!(this.flight || (this.completed?.prefix && !this.completed.prefix.text?.answer));
   }
 
   checkSelection() {
@@ -70,9 +82,16 @@ export class WsTurn {
   }
 
   async prepare(data: Buffer) {
+    return this.prepareInput(data,false);
+  }
+
+  private async prepareInput(data: Buffer, price: boolean): Promise<{data:Buffer;stats:Json}> {
     if (this.flight) throw Error("concurrent request");
-    const text = data.toString("utf8");
-    const j = JSON.parse(text);
+    const base = Math.min(INPUT_LIMIT, requestLimit(true));
+    if (data.length > historyCeiling(base,this.ctx.transportTrial)) throw new Refusal("client request too large");
+    const large = data.length > base ? readLargeReplay(data,this.ctx.sessionsDir,this.ctx.threadId,base) : undefined;
+    const text = large?.text ?? data.toString("utf8");
+    const j = large?.json ?? JSON.parse(text);
     const meta = j?.client_metadata;
     if (j?.type !== "response.create" || !Array.isArray(j.input) || meta?.thread_id !== this.ctx.threadId ||
         hasUnsafeInteger(text)) throw Error("unsupported request");
@@ -84,20 +103,35 @@ export class WsTurn {
     if (j.previous_response_id != null && (!prev || j.previous_response_id !== prev.id)) throw Error("unknown response");
     const flight: Flight = { warmup: j.generate === false, calls: new Set(), message: false };
     if (flight.warmup) {
-      if (prev || j.input.length || j.previous_response_id != null) throw new Refusal("unexpected warmup");
+      if (large || prev || j.input.length || j.previous_response_id != null) throw new Refusal("unexpected warmup");
       this.flight = flight;
       return { data, stats: { frame: "warmup" } as Json };
     }
     const turnId = meta.turn_id;
     if (!id(turnId) || !/^[\w.-]{1,128}$/.test(turnId) || (turn.turn_id && turn.turn_id !== turnId)) throw Error("missing turn");
     const delta = !!(j.previous_response_id && prev?.prefix);
+    const nextTurn = delta && prev!.prefix!.turnId !== turnId;
+    if (large && delta) throw new Refusal("incremental request too large");
     // The CLI can link its first full input to the empty prewarm response.
     const warm = !!j.previous_response_id && !delta;
     const source = warm ? { ...j, previous_response_id: undefined } : j;
     const production = !this.ctx.transportTrial;
     if (production && needsFullMedia(j.input)) throw new Refusal("media requires HTTP");
     const generated = !production && this.ctx.preview ? new WeakSet<object>() : undefined;
-    const ctx = { ...this.ctx, featureAfterTools: !this.ctx.rebaseFirstImage, generated, turnId, calls: delta ? prev?.calls : undefined };
+    const fullLimit = production ? Math.min(this.ctx.fullLimit ?? replayTarget(), base) : undefined;
+    // A small compaction marker can expand into many restored originals.
+    const confirmedOnly = !price && !delta && fullLimit !== undefined && data.length <= fullLimit &&
+      !j.input.some((i:Json) => i?.type === "compaction");
+    const warmBytes = warm ? Buffer.byteLength(JSON.stringify({ previous_response_id: j.previous_response_id })) - 1 : 0;
+    let confirm: (() => void) | undefined;
+    let confirmScreens: (() => void) | undefined;
+    let meter:CacheObserver|undefined;
+    const ctx = { ...this.ctx, featureAfterTools: !this.ctx.rebaseFirstImage, generated, turnId, calls: delta ? prev?.calls : undefined,
+      fullLimit: fullLimit === undefined ? undefined : fullLimit - warmBytes,
+      stageReplay: (save: () => void) => { confirm = save; },
+      stageScreens: production && !large ? (save: () => void) => { confirmScreens=save; } : undefined,
+      meter:production&&!large?(value:CacheObserver)=>{meter=value;}:undefined,
+      confirmedOnly, checkOmissions: large?.check.verify, replayLimit: production ? base : undefined };
     const rewrite = () => rewriteWsPayload(source, ctx, delta ? prev?.prefix : undefined);
     let out = rewrite();
     let waited = 0;
@@ -118,13 +152,17 @@ export class WsTurn {
     if (!prev?.prefix && this.ctx.expectedBatch && batchFingerprint(out.prefix) !== this.ctx.expectedBatch) {
       throw new Refusal("screenshot replay mismatch");
     }
+    large?.check.assertApproved();
     // Only the HTTP-order control places a new feature note before the
     // current prompt. It needs a full input to insert that note safely.
     if (this.ctx.rebaseFirstImage && delta && out.report.featureAt !== undefined) {
       throw new Refusal("first image needs full input");
     }
     flight.prefix = out.prefix;
-    const offer = await this.ctx.handoff?.(turnId, j, delta, Math.min(requestLimit(true), INPUT_LIMIT) - data.length);
+    // A new user prompt must still go through the ordinary handoff check.
+    // If it needs a transfer, leave the server prefix alone and retry full.
+    const offer = large || price ? null : await this.ctx.handoff?.(turnId, j, delta && !nextTurn, base - data.length);
+    if (offer && nextTurn) throw new Refusal("handoff needs full input");
     const transfer = offer && applyHandoff("codex", out.json.input, offer, delta ? prev!.calls : undefined);
     const sent = transfer ? { ...out.json, input: transfer.list } : out.json;
     if (transfer) out.report.handoff = { images: transfer.images };
@@ -159,13 +197,42 @@ export class WsTurn {
       flight.lastImage = last;
     }
     const encoded = out.changed || grouped || preview || transfer ? Buffer.from(JSON.stringify(sent)) : data;
-    if (transfer && encoded.length > Math.min(INPUT_LIMIT, requestLimit(true))) throw new Refusal("handoff needs full input");
+    if (transfer && encoded.length > base) throw new Refusal("handoff needs full input");
+    if (!delta && fullLimit !== undefined && encoded.length > fullLimit) {
+      // The ordinary full path pays for a single render. Retry selection
+      // locally only at the exact byte boundary, before publishing a flight.
+      if (confirmedOnly && !transfer) return this.prepareInput(data,true);
+      throw new Refusal("full replay exceeds limit");
+    }
+    if (production && !delta) {
+      // Account for the actual envelope, tool definitions, uploads, pins,
+      // recalled copies and restored originals when deciding whether to
+      // break a healthy connection later. Retain counts, never the body.
+      const movable = new Set(out.prefix.screenshots.flat());
+      const variable = refs.reduce((n,r) => n + (movable.has(r.key) ? r.base64Chars : 0), 0);
+      out.prefix.fixedBytes = Math.max(out.prefix.fixedBytes, encoded.length - warmBytes - variable);
+      out.prefix.replayBytes = Math.max(out.prefix.replayBytes, data.length - warmBytes);
+    }
+    if (confirm && (out.report.replayOmitted||out.report.omittedLogs||out.report.foldedCopies)) {
+      const receipt = confirm, prior = flight.delivered;
+      flight.delivered = () => { receipt(); prior?.(); };
+    }
     const wireImages = refs.length;
+    if(confirmScreens && !transfer) {
+      const save=confirmScreens, prior=flight.delivered;
+      flight.delivered=()=>{prior?.();save();};
+    }
     this.sentImages ||= wireImages > 0;
+    if (!production || offer || out.changed || grouped || this.sentImages || (delta && !nextTurn))
+      delete flight.prefix.text;
     flight.usage = requestUsage(out.report, data.length, encoded.length);
+    if(meter&&!transfer&&!preview&&out.prefix.screensEnabled&&out.prefix.sharedInstructions&&
+       !out.report.compacted&&!out.report.unknown&&!out.report.locked?.length&&encoded.length<=sampleLimit)
+      flight.sample=sample(meter,sent.input,delta,prev?.expanded,inputChange(j.input,sent.input,out.report,delta&&prev?.lookup));
     this.flight = flight;
     const stats: Json = { frame: "input", turnId, delta, waited, images: out.report.images, decodedBytes: data.length,
       wireImages, ...(preview === true ? { canvas: true } : {}),
+      ...(large ? { verifiedHistory: data.length - base } : {}),
       rewrite: { ...out.report, decodedAfter: encoded.length,
         ...(preview ? { sentImageHashes: refs.map(r => r.contentId.slice(0, 16)) } : {}) },
       ...(!delta ? { imageSizes: imageSizesOf(j.input) } : {}) };
@@ -183,6 +250,7 @@ export class WsTurn {
     const item = (v: Json) => {
       if ((v?.type === "custom_tool_call" || v?.type === "function_call") && id(v.call_id)) {
         f.calls.add(v.call_id);
+        if(lookupCall(v))f.lookup=true;
         // End before the first likely image, while the client runs the tool.
         // The new full input then uses the same note placement as HTTP.
         // A missed prediction is handled in prepare, before any image is sent.
@@ -198,17 +266,46 @@ export class WsTurn {
     }
     if (f.warmup && (e.type === "response.output_item.added" || e.type === "response.output_item.done" ||
         e.response?.output?.length)) throw Error("nonempty warmup");
+    if (f.prefix?.text) {
+      if (e.type === "response.output_item.done") {
+        const answer = textAnswer(e.item);
+        if (!answer || f.answer) delete f.prefix.text;
+        else f.answer = answer;
+      } else if ((e.type === "response.output_item.added" && (e.item?.type !== "message" || e.item.role !== "assistant")) ||
+          e.type === "response.failed" || e.type === "response.incomplete" || e.type === "error") delete f.prefix.text;
+    }
     if (e.type === "response.output_item.done") item(e.item);
+    if (e.type==="response.failed" || e.type==="response.incomplete" || e.type==="response.cancelled" ||
+        e.type==="response.error" || e.type==="error") {
+      f.sample?.commit();
+      f.sample=undefined;
+    }
     if (e.type === "response.completed") {
       const r = e.response;
       if (!id(r?.id) || (f.id && f.id !== r.id) || (r.status && r.status !== "completed")) throw Error("invalid completion");
       if (Array.isArray(r.output)) r.output.forEach(item);
+      if (f.prefix?.text && !f.calls.size && f.message && r.status === "completed" && Array.isArray(r.output) &&
+          r.output.length === 1) {
+        const answer = textAnswer(r.output[0]);
+        if (answer && (!f.answer || f.answer === answer)) f.prefix.text.answer = answer;
+      }
       f.delivered?.();
+      const counts=f.sample?completedUsage(r):undefined;
+      f.sample?.commit(counts);
+      const expanded=f.sample?.stamp&&r.status==="completed"&&data.length<=sampleLimit&&Array.isArray(r.output)?
+        stampOf(r.output,f.sample.stamp):undefined;
+      // A later delta references this output implicitly. Hash progress
+      // messages for that continuation without giving the request itself
+      // credit for a response that has not yet been used as input.
+      if(f.calls.size&&f.prefix?.screenTrace&&r.status==="completed"&&data.length<=sampleLimit&&Array.isArray(r.output)) {
+        const input=r.output.filter((v:Json)=>v?.type==="message"&&v.role==="assistant");
+        if(input.length)f.prefix.afterAssistant=screenTrace({input},f.prefix.screenTrace);
+      }
       if (f.prefix && !this.completed?.prefix) this.ctx.recovered?.();
-      this.completed = { id: r.id, calls: [...f.calls], prefix: f.prefix, lastImage: f.lastImage };
+      this.completed = { id: r.id, calls: [...f.calls], prefix: f.prefix, lastImage: f.lastImage,expanded,lookup:f.lookup };
       this.flight = undefined;
       if (f.usage) this.ctx.onUsage?.(f.usage);
-      return !f.warmup && ((!f.calls.size && f.message) || !!f.visual);
+      return !f.warmup && !f.prefix?.text?.answer && ((!f.calls.size && f.message) || !!f.visual);
     }
     return false;
   }
@@ -265,7 +362,8 @@ export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: 
     client.destroy();
   };
   const start = (negotiated: ReturnType<typeof negotiation>) => {
-    const decoder = new WsDecoder(negotiated.client);
+    const decoder = new WsDecoder({ ...negotiated.client,
+      maxBytes: historyCeiling(negotiated.client.maxBytes,ctx.transportTrial) });
     down = new WsDecoder(negotiated.server);
     const forward = async (stream: Transform, chunk: Buffer) => {
       const messages = await decoder.pushAsync(chunk);

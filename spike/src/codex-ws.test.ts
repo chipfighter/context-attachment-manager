@@ -13,9 +13,9 @@ import { SAME_SIZE } from "../../plugin/src/adapters/codex/ws-images.ts";
 import { rewriteCodexInput } from "../../plugin/src/adapters/codex/engine.ts";
 import { WsDecoder, wsFrame } from "../../plugin/src/core/engine/ws-frames.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
-import { featureNote } from "../../plugin/src/core/words.ts";
+import { autoFeatureNote } from "../../plugin/src/core/words.ts";
 import { png } from "./testkit.ts";
-import { wholeGroups } from "./issue33-groups.ts";
+import { wholeGroups } from "../transport/issue33-groups.ts";
 import { line, red, startThread, THREAD, turn } from "./testfixtures.ts";
 
 type Json = Record<string, any>;
@@ -334,8 +334,8 @@ test("one verified rollover permits a fresh full request and resumes deltas only
     ? i.output.filter((p: Json) => p.type === "input_image").map((p: Json) => p.image_url) : []);
   const rebuilt = JSON.parse(replay.data.toString()).input;
   assert.deepEqual(urls(rebuilt), urls(input).slice(-5));
-  assert([featureNote("zh"), featureNote("en")].includes(rebuilt[0].content[0].text));
-  assert.deepEqual(rebuilt[2], user);
+  assert([autoFeatureNote("zh"), autoFeatureNote("en")].includes(rebuilt[3].content[0].text));
+  assert.deepEqual(rebuilt[0], user);
   assert.equal(gate.open(THREAD), undefined);
   const action = { ...input.at(-2), call_id: "page-16" };
   const next = version(action.call_id, 16);
@@ -531,7 +531,7 @@ test("foreign and missing identities, parallel requests and stale ids cannot inh
   await assert.rejects(new WsTurn(ctx).prepare(request([result],"one")));
 });
 
-test("a managed first image starts with a complete tool group and the same instructions as HTTP", async t => {
+test("the rebase trial places the feature note before a complete tool group", async t => {
   const { ctx, file } = fixture(t);
   const options = { ...ctx, rebaseFirstImage: true };
   const flow = new WsTurn(options);

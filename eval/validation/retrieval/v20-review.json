@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-20",
+  "model": "gpt-6.2-sol",
+  "effort": "low",
+  "speed": "standard",
+  "language": "zh",
+  "seed": 73021,
+  "client": "codex-cli 0.179.0-alpha.5.1",
+  "usageFields": [
+    "input",
+    "cached",
+    "output"
+  ],
+  "unit": "tokens per metered response",
+  "ms": "per turn including automatic retries, excluding pauses between turns",
+  "camUnmetered": [
+    {
+      "turn": 7,
+      "status": 429,
+      "usage": null
+    }
+  ],
+  "camResumedBefore": 8,
+  "turns": [
+    {"turn":1,"task":"batch1","targets":[],"direct":{"ok":true,"ms":2515,"usage":[[9147,3328,5]]},"cam":{"ok":true,"ms":4256,"usage":[[9707,3328,88]],"fetches":[],"delivered":[1,2,3]}},
+    {"turn":2,"task":"assign","targets":[],"direct":{"ok":true,"ms":1721,"usage":[[9192,9144,6]]},"cam":{"ok":true,"ms":2348,"usage":[[7766,5632,6]],"fetches":[],"delivered":[]}},
+    {"turn":3,"task":"batch2","targets":[],"direct":{"ok":true,"ms":1889,"usage":[[11294,9189,5]]},"cam":{"ok":true,"ms":3446,"usage":[[9985,7763,88]],"fetches":[],"delivered":[4,5,6]}},
+    {"turn":4,"task":"revise","targets":[],"direct":{"ok":true,"ms":1546,"usage":[[11326,11291,5]]},"cam":{"ok":true,"ms":1269,"usage":[[8032,7763,5]],"fetches":[],"delivered":[]}},
+    {"turn":5,"task":"batch3","targets":[],"direct":{"ok":true,"ms":1855,"usage":[[13431,11323,5]]},"cam":{"ok":true,"ms":3569,"usage":[[10257,8029,87]],"fetches":[],"delivered":[7,8,9]}},
+    {"turn":6,"task":"move","targets":[],"direct":{"ok":true,"ms":1563,"usage":[[13464,13428,5]]},"cam":{"ok":true,"ms":1428,"usage":[[8300,8029,5]],"fetches":[],"delivered":[]}},
+    {"turn":7,"task":"hypothesis","targets":[],"direct":{"ok":true,"ms":1717,"usage":[[13503,13461,5]]},"cam":{"ok":true,"ms":16726,"usage":[[8339,8297,5]],"fetches":[],"delivered":[]}},
+    {"turn":8,"task":"hold","targets":[],"direct":{"ok":true,"ms":1693,"usage":[[13531,13500,5]]},"cam":{"ok":true,"ms":1287,"usage":[[8367,8336,5]],"fetches":[],"delivered":[]}},
+    {"turn":9,"task":"resume","targets":[],"direct":{"ok":true,"ms":1561,"usage":[[13569,13528,5]]},"cam":{"ok":true,"ms":1902,"usage":[[8405,8364,5]],"fetches":[],"delivered":[]}},
+    {"turn":10,"task":"order","targets":[],"direct":{"ok":true,"ms":1631,"usage":[[13610,13566,5]]},"cam":{"ok":true,"ms":2196,"usage":[[8446,8402,5]],"fetches":[],"delivered":[]}},
+    {"turn":11,"task":"missing","targets":[],"direct":{"ok":true,"ms":2367,"usage":[[13643,13607,5]]},"cam":{"ok":true,"ms":2103,"usage":[[8479,8443,5]],"fetches":[],"delivered":[]}},
+    {"turn":12,"task":"one","targets":[2],"direct":{"ok":true,"ms":1259,"usage":[[13679,13640,6]]},"cam":{"ok":true,"ms":8231,"usage":[[8515,8476,25],[8731,8512,53],[9476,8728,6]],"fetches":[[2]],"delivered":[2]}},
+    {"turn":13,"task":"pair","targets":[7,6],"direct":{"ok":true,"ms":1485,"usage":[[13723,13676,9]]},"cam":{"ok":true,"ms":6048,"usage":[[8917,8728,57],[10326,8914,9]],"fetches":[[7,6]],"delivered":[7,6]}},
+    {"turn":14,"task":"finish","targets":[],"direct":{"ok":true,"ms":1602,"usage":[[13765,13720,6]]},"cam":{"ok":true,"ms":1794,"usage":[[9169,8914,6]],"fetches":[],"delivered":[]}}
+  ]
+}

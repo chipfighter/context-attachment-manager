@@ -2,7 +2,7 @@
 
 <p align="center"><b>聊了几十轮，Agent 还能找回你说的那张原图。</b></p>
 
-**CAM** 让 AI Agent 有了视觉记忆。对话压缩后，Codex 和 Claude Code 也能找回截图、视频关键帧和设计稿，不用反复上传。[换个 Agent](#handoff)，还能接着用你选好的那一版。
+**CAM** 帮 AI Agent 连续处理长任务，减少重复发送截图、视频关键帧和设计稿。即使对话已经压缩，Codex 和 Claude Code 也能找回原图。Codex 还可以按行查回早先的工具日志。[换个 Agent](#handoff)，还能接着用你选好的那一版。
 
 <p align="center"><b><a href="#install">安装插件</a></b> · <a href="#platforms">14 个平台</a> · <a href="#sdk">接入 SDK</a> · <a href="#developers">架构图</a> · <a href="#handoff">交接演示</a> · <a href="#use-cases">适用场景</a> · <a href="#results">实测</a></p>
 
@@ -18,8 +18,6 @@
 </p>
 
 <p align="center"><sub>「保留新版布局，把收藏按钮放回第一版的位置。」六张旧截图，Codex 只取回了第一张。</sub></p>
-
-<p align="center"><a href="#results">Codex 实测</a> · 50 张截图 · 一次取回两张原图 · 总输入 token 数（含缓存命中）<b>减少 40%～42%</b></p>
 
 <a name="developers"></a>
 
@@ -148,7 +146,7 @@ node examples/orders.mjs
 **CAM 是 AI Agent 的多模态上下文基础设施。** Agent 调用模型和工具生成、分析和修改内容，CAM 管理每轮要带上哪些素材。
 
 1. **自动化短剧与视频制作**　让 Agent 调用生图模型画分镜，再用视频模型生成镜头。抽帧检查时，如果发现第 8 镜里主角的红围巾变蓝了，Agent 就能通过 CAM 一次取回角色设定图和第 7 镜尾帧，核对后只重做第 8 镜。
-2. **Computer Use 连续截图**　一轮操作截了几十张图，CAM 用编号替代较早的截图，把上下文空间留给最近的画面。排查故障时，Agent 一次就能取回报错前后的两张原图。
+2. **Computer Use 连续截图**　结算流程测了几十步才报错，Codex 可以一次取回报错前后的两张原图。如果 CAM 把测试日志缩成了摘录，Codex 还能[按行查回原文](INSTALL.md#long-screenshot-sessions)，不用重跑测试。
 3. **音视频审片与配音复核**　[Antigravity App 里的 Gemini](INSTALL.md#google-antigravity-app) 用 `read_file` 读完本地 MP4 或 MP3 后，CAM 可以在后续文字修改中省去重复上传。核对台词或画面时，Gemini 再按原路径重读文件。
 
 ### 更多用法
@@ -163,13 +161,13 @@ node examples/orders.mjs
 
 <a name="results"></a>
 
-## Codex 能从相似截图中找对原图吗？
+## Codex 跑长任务时，CAM 有什么帮助？
 
-**压缩后找回原图**　24 张截图里，3 张是同一笔订单，只有发货码不同。启用 CAM 后，Codex 先确认我们问的是哪一批。指定第二批后，它只取回第 11 张截图，读对了发货码。
+在[十轮真机复核](eval/validation/retrieval/v20-pilot_CN.md)中，Codex 自主查回了指定日志行和正确原图。原生一次跑完。CAM 组答完第九题时触发了测试脚本的响应次数上限，续接原会话后完成交付。本次 CAM 总输入少了 2.69%，按实测用量折算的费用高了 19.69%。
 
-**按需批量取图**　三次测试，每次 50 张截图。启用 CAM 后，Codex 都只调用一次工具就取回了要对比的两张原图，整段对话的总输入 token 数（含缓存命中）比原生 Codex 少约 **40%～42%**。
+另一次[离线回放](eval/benchmarks/v20-general_CN.md)把单次请求限制在 3 MiB，启用 CAM 后跑完了 105 步，原生组在第 11 张截图处被拒。
 
-[查看 CAM 评测、Token 用量与复现步骤 →](https://github.com/chipfighter/context-attachment-manager/tree/main/eval)
+[查看测试场景、用量和局限 →](eval/README_CN.md)
 
 <a name="platforms"></a>
 

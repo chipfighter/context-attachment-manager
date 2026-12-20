@@ -1,4 +1,4 @@
-// Purpose: eval — v0.12's eval (docs/v0.12/plan.md §6): the short film of eval-v12-scene.ts in Claude Code, without the
+// Purpose: eval — v0.12's eval (docs/history/v0.12/plan.md §6): the short film of eval-v12-scene.ts in Claude Code, without the
 // plugin and with this checkout's, on Sonnet 5.5. Each arm runs the 16 turns in one session; whenever its context passes
 // the threshold (from the API's usage), the session is compacted (/compact, as a user types it; Claude Code's own
 // compaction is off, so the threshold decides), and once more after the last turn. Then the session is forked (--resume

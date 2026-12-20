@@ -25,14 +25,6 @@
   </picture>
 </p>
 
-<table>
-  <tr>
-    <td align="center" width="33%"><h3>42,4 MB → 0,12 MB</h3>Rozmiar jednego żądania w rozmowie Codex z dziewięcioma klatkami kluczowymi</td>
-    <td align="center" width="33%"><h3>20/20 wobec 8/20</h3>Poprawne odpowiedzi o obrazach po skróceniu historii (Sonnet 5.5)</td>
-    <td align="center" width="33%"><h3>Zbliżony koszt</h3>Największe żądanie: 41 859 zamiast 110 671 tokenów</td>
-  </tr>
-</table>
-
 ## Zacznij w trzech krokach
 
 **1. Zainstaluj wtyczkę.** Wyślij agentowi poniższe polecenie. Sam rozpozna platformę i przeprowadzi instalację.
@@ -71,10 +63,7 @@ W Codex otwórz **Context Assets** na pasku bocznym zadania. W zakładce Code w 
 
 ## Wyniki
 
-- **Codex.** W rozmowie Codex z dziewięcioma klatkami kluczowymi żądanie urosło do 42,4 MB i nie wysyłało się po ponownym uruchomieniu lub skróceniu historii. Z wtyczką to samo żądanie miało 0,12 MB i zostało wysłane.
-- **Claude Code (Sonnet 5.5).** W zadaniu nad krótkim filmem obejmującym 16 tur Sonnet 5.5 po skróceniu historii poprawnie odpowiedział na 20 z 20 pytań o obrazy obecne tylko w rozmowie. Bez wtyczki odpowiedział na 8 z 20. Największe żądania miały 41 859 i 110 671 tokenów przy zbliżonym koszcie.
-
-Wyniki i sposób powtórzenia prób są w [teście Codex](eval/README.md), [teście skracania historii w Claude Code](eval/compaction/README.md) i [teście długiego zadania w Claude Code](eval/long-task/README.md).
+W [teście Codex](eval/README.md) poprosiliśmy o znalezienie konkretnych zamówień w tym samym zestawie podobnych zrzutów ekranu, z CAM i bez niego. Po włączeniu CAM łączna liczba tokenów wejściowych spadła, ale wzrosła liczba tych, których nie było w pamięci podręcznej. Wyniki nie dowodzą, że koszty spadły.
 
 ## Jak działa pamięć podręczna
 
@@ -86,7 +75,7 @@ Usługa modelu może wczytać niezmieniony początek rozmowy z pamięci podręcz
 
 Wpis z identyfikatorem powstaje w turze po pojawieniu się obrazu i już się nie zmienia. Gdy model pobiera obraz, oryginał trafia na koniec bieżącej tury, a wcześniejszy wpis pozostaje na miejscu.
 
-Po turze z obrazami trzeba raz przetworzyć ponownie jej pozostałą część. Model zapisuje też krótki opis każdego nowego obrazu. Ręczna zmiana wcześniejszego wyboru w panelu powoduje jednorazowe przeliczenie późniejszej części rozmowy. W [teście długiego zadania](eval/long-task/README.md) odczytano z pamięci podręcznej 87% wejścia z wtyczką i 91% bez niej.
+Po turze z obrazami trzeba raz przetworzyć ponownie jej pozostałą część. Model zapisuje też krótki opis każdego nowego obrazu. Ręczna zmiana wcześniejszego wyboru w panelu powoduje jednorazowe przeliczenie późniejszej części rozmowy.
 
 ## Obsługiwani agenci
 
@@ -106,7 +95,7 @@ Agent przy każdej nowej wiadomości wysyła ponownie wszystkie wcześniejsze ob
 
 ### Jak usunąć stare obrazy z kontekstu bez psucia prompt cache? Czym to się różni od skracania historii lub zmniejszania obrazów?
 
-Skracanie historii i zmniejszanie obrazów zmieniają początek rozmowy, przez co niemal cała pamięć podręczna promptów przestaje działać i rozmowa jest przeliczana od nowa. Wtyczka raz zastępuje wcześniejszy obraz stałym wpisem z ID, a gdy model pobierze pełny oryginał przez `cam_view_image`, jest on dopisywany na końcu bieżącej tury — wcześniejsze tury pozostają w cache (87% vs 91% w teście długiego zadania).
+Skracanie historii i zmniejszanie obrazów zmieniają początek rozmowy, przez co niemal cała pamięć podręczna promptów przestaje działać i rozmowa jest przeliczana od nowa. Wtyczka raz zastępuje wcześniejszy obraz stałym wpisem z ID, a gdy model pobierze pełny oryginał przez `cam_view_image`, jest on dopisywany na końcu bieżącej tury — wcześniejsze tury pozostają w cache.
 
 ### Czy model odnajdzie obrazy po skróceniu historii?
 

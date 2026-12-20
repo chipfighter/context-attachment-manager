@@ -43,7 +43,7 @@ function sessionTotals(run: Json): Json | null {
 
 // Tokens a request carried: new input, read from the cache, written to the cache.
 const context = (request: Json | undefined) => (request ? request.input + request.cacheRead + request.cacheWrite : null);
-// Calibrated on Claude's own output (docs/v0.10/plan.md, gate 6): a Han character ~1.3 tokens, any other ~0.45.
+// Calibrated on Claude's own output (docs/history/v0.10/plan.md, gate 6): a Han character ~1.3 tokens, any other ~0.45.
 const listTokens = (list: Json | null) => (list ? Math.round(list.han * 1.3 + (list.chars - list.han) * 0.45) : null);
 const strip = (text: string) => text.replace(/[A-Za-z]:\\[^\s"'）)]*|\/(?:Users|home|tmp)\/[^\s"'）)]*/g, "<path>");
 const visible = (reply: string) => reply.replace(/\[\/\/\]:[ \t]*#[ \t]*\(cam[^)\n]*\)/g, "").trim();

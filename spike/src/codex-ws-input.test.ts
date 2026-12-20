@@ -8,7 +8,7 @@ import { rewriteCodexInput } from "../../plugin/src/adapters/codex/engine.ts";
 import { rewriteWsInput, type WsContext, type WsPrefix } from "../../plugin/src/adapters/codex/ws-input.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { requestUsage } from "../../plugin/src/core/engine/request-usage.ts";
-import { featureNote } from "../../plugin/src/core/words.ts";
+import { autoFeatureNote } from "../../plugin/src/core/words.ts";
 import { blue, line, red, startThread, THREAD, turn, upload } from "./testfixtures.ts";
 
 type Json = Record<string, any>;
@@ -167,7 +167,7 @@ test("the first delta labels both parallel outputs before appending the only fea
   assert.deepEqual(d.input[0].output[1], image(red));
   assert.deepEqual(d.input[1].output[1], image(blue));
   assert.equal(d.input[2].role, "developer");
-  assert([featureNote("zh"), featureNote("en")].includes(d.input[2].content[0].text));
+  assert([autoFeatureNote("zh"), autoFeatureNote("en")].includes(d.input[2].content[0].text));
   assert.equal(JSON.parse(d.text).previous_response_id, "resp-test");
   assert(!JSON.stringify(d.prefix).includes("data:image"));
   append(call("c"), output("c"));
@@ -248,7 +248,7 @@ test("a matched compaction is applied once, and the delta cannot cross a new bou
 
 const capture = (i: number) => [call("s" + i, "image(await tools.screenshot({}))"), output("s" + i)];
 
-test("only a full rollover reorders the feature note, consistently through two batches and the next WS turn", () => {
+test("a full rollover preserves the appended feature note through two batches and the next WS turn", () => {
   using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
   const { send, append, ctx, file } = fixture(tmp.path);
   ctx.featureAfterTools = true;
@@ -263,10 +263,12 @@ test("only a full rollover reorders the feature note, consistently through two b
       assert.deepEqual(rewriteWsInput(frame([result], true), ctx, prefix), { ok: false, reason: "screenshot batch due" });
       const replay = send(all);
       assert.equal(replay.report.replaced.length, i - 5);
-      assert.equal(replay.report.featureAt, 0);
-      assert.deepEqual(replay.input[2], first);
+      assert.equal(replay.report.featureAt, 3);
+      assert.deepEqual(replay.input[0], first);
+      assert.deepEqual(replay.input[3], sent[3]);
+      assert.equal(replay.input.filter(m => m.role === "developer").length, 1);
       if (i === 25) {
-        // Do not move either instruction or the first ten placeholders.
+        // Do not move the instruction or the first ten placeholders.
         const end = sent.findIndex(item => item.call_id === "s11");
         assert(end > 0);
         assert.deepEqual(replay.input.slice(0, end), sent.slice(0, end));
@@ -286,8 +288,9 @@ test("only a full rollover reorders the feature note, consistently through two b
   ctx.turnId = "next";
   appendFileSync(file, turn(ctx.turnId) + items(followup));
   const next = send([...all, followup]);
-  assert.deepEqual(next.input.slice(0, 4), sent.slice(0, 4));
-  assert.notDeepEqual(next.input[4], sent[4]); // The "this turn" heading is now historical.
+  const changed = sent.findIndex((item, i) => JSON.stringify(item) !== JSON.stringify(next.input[i]));
+  assert.equal(next.input[changed].call_id, "s21");
+  assert.equal(next.input[changed].type, "custom_tool_call_output");
 });
 
 test("a new batch cannot move a note anchored to an earlier short turn", () => {
@@ -296,7 +299,7 @@ test("a new batch cannot move a note anchored to an earlier short turn", () => {
   const { send, append, ctx } = fixture(tmp.path, turn("old") + items(...old));
   ctx.featureAfterTools = true;
   const base = send([...old, first]);
-  assert.equal(base.report.featureAt, 4);
+  assert.equal(base.report.featureAt, 3);
   const screens = Array.from({ length: 15 }, (_, i) => capture(i + 1)).flat();
   append(...screens);
   const replay = send([...old, first, ...screens]);
@@ -339,7 +342,7 @@ test("a single tool returning eighteen screenshots does not retire part of its o
   assert.deepEqual(send([first, action, screenshots]).input, [first, action, ...result.input]);
 });
 
-test("a pin postpones both retirement and the note move until fifteen screenshots are eligible", () => {
+test("a pin postpones retirement without moving the note", () => {
   using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
   const { send, append, ctx } = fixture(tmp.path);
   ctx.featureAfterTools = true;
@@ -348,7 +351,8 @@ test("a pin postpones both retirement and the note move until fifteen screenshot
   append(...screens);
   const before = send([first, ...screens.slice(0, -2)]), after = send([first, ...screens]);
   assert.deepEqual([before.prefix.retired, before.report.featureAt], [0, 3]);
-  assert.deepEqual([after.prefix.retired, after.report.featureAt], [10, 0]);
+  assert.deepEqual([after.prefix.retired, after.report.featureAt], [10, 3]);
+  assert.deepEqual(after.input.slice(0, 4), before.input.slice(0, 4));
   assert.equal(after.report.replaced[0].id, "IMG-002");
 });
 

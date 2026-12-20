@@ -1,4 +1,4 @@
-// Purpose: v0.7 — subagents and side chats end to end (docs/v0.7/plan.md §5). A side chat's requests leave out the
+// Purpose: v0.7 — subagents and side chats end to end (docs/history/v0.7/plan.md §5). A side chat's requests leave out the
 // images of the task it came from, and the model there fetches one from that task when the answer needs it; a subagent
 // started without history has the images of its earlier turns left out and fetches one back; the task's panel lists
 // them. v0.8: the task's switch for them is gone, and with it thread O (the same with the switch off).

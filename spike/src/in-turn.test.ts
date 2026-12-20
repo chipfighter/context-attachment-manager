@@ -1,7 +1,5 @@
-// Purpose: v0.12 — a turn's older screenshots become placeholders within the turn (docs/v0.12/plan.md §4,
-// core/session.ts inTurnOut): only images tools returned, the newest five kept, the older ones in batches of ten, and
-// their placeholders saying 本轮.
-// v0.17: keep a single return or parallel returns intact in Codex and Claude Code.
+// core/session.ts inTurnOut: count-based cases cover the ungrouped fallback. The Codex and Claude
+// request tests also check whole tool groups, late records, pins and same-turn compaction.
 // Input: synthetic transcripts and requests in temporary folders; output: Node test assertions only.
 
 import assert from "node:assert/strict";
@@ -114,6 +112,17 @@ for (const platform of ["codex", "claude"] as const) {
     const second = s.batch(16);
     assert.deepEqual(s.send().sent, [...plots, ...second]);
   });
+  test(`${platform}: an exact ten-image cutoff leaves the next parallel results for comparison`, ctx => {
+    const s = batchSession(platform);
+    ctx.after(s.close);
+    s.batch(10);
+    const pair = s.batch(3, 4);
+    const next = s.batch(5);
+    assert.deepEqual(s.send().sent, [...pair, ...next]);
+    // The second cutoff lands inside the five-image result. Retire all twelve together.
+    const latest = s.batch(5);
+    assert.deepEqual(s.send().sent, latest);
+  });
   test(`${platform}: same-turn compaction cannot bring back screenshots already left out`, ctx => {
     const s = batchSession(platform);
     ctx.after(s.close);
@@ -184,7 +193,7 @@ function screenshots(count: number) {
   return { t, shots };
 }
 
-test("a turn's tool images: the newest five stay, the older ones go in batches of ten", () => {
+test("without action groups: the newest five stay, the older tool images go in batches of ten", () => {
   assert.deepEqual([KEEP_IN_TURN, BATCH_IN_TURN], [5, 10]);
   const out = (count: number) => {
     const { t } = screenshots(count);

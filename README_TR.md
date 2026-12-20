@@ -25,14 +25,6 @@
   </picture>
 </p>
 
-<table>
-  <tr>
-    <td align="center" width="33%"><h3>42,4 MB → 0,12 MB</h3>Dokuz ana kareli bir Codex sohbetindeki tek isteğin boyutu</td>
-    <td align="center" width="33%"><h3>20/20’a karşı 8/20</h3>Sohbet sıkıştırıldıktan sonra görsellerle ilgili doğru yanıt sayısı (Sonnet 5.5)</td>
-    <td align="center" width="33%"><h3>Yaklaşık aynı maliyet</h3>En büyük istek: 110.671 yerine 41.859 token</td>
-  </tr>
-</table>
-
 ## Üç adımda başlayın
 
 **1. Eklentiyi kurun.** Aşağıdaki cümleyi ajanınıza gönderin. Ajan hangi platformda çalıştığını belirleyip uygun kurulumu yapar.
@@ -71,10 +63,7 @@ Codex’te görev kenar çubuğundan **Context Assets** panelini açın. Claude 
 
 ## Test sonuçları
 
-- **Codex.** Dokuz ana kareli bir Codex sohbetinde istek 42,4 MB’a çıktı ve yeniden başlatma veya sıkıştırma sonrasında gönderilemedi. Eklentiyle aynı istek 0,12 MB oldu ve gönderildi.
-- **Claude Code (Sonnet 5.5).** 16 turluk bir kısa film çalışmasında, sohbet sıkıştırıldıktan sonra Sonnet 5.5 yalnızca sohbette bulunan görsellerle ilgili 20 sorunun 20’sini doğru yanıtladı. Eklenti olmadan 8’ini doğru yanıtladı. En büyük istek 110.671 yerine 41.859 token içerdi ve maliyet yaklaşık aynı kaldı.
-
-Sonuçlar ve yeniden deneme adımları için [Codex karşılaştırmasına](eval/README.md), [Claude Code sıkıştırma testine](eval/compaction/README.md) ve [Claude Code uzun görev testine](eval/long-task/README.md) bakın.
+[Codex testinde](eval/README.md) CAM açıkken ve kapalıyken Codex’ten birbirine benzeyen aynı ekran görüntüleri arasından belirli siparişleri bulmasını istedik. CAM açıkken toplam girdi token sayısı azaldı, ancak önbellekten okunmayan girdi token sayısı arttı. Bu sonuçlar maliyetin düştüğünü göstermiyor.
 
 ## Önbellek nasıl korunur?
 
@@ -86,7 +75,7 @@ Model hizmeti sohbetin değişmeyen başlangıcını önbellekten okuyabilir. Ö
 
 Yer tutucu, görselin göründüğü turdan sonra bir kez yazılır ve aynı kalır. Model orijinali istediğinde görsel mevcut turun sonuna eklenir. Eski yer tutucu yerinde kalır.
 
-Görselli bir turun kalan kısmı bir kez yeniden işlenir. Model her yeni görsel için kısa bir açıklama da yazar. Panelden eski bir seçimi değiştirmek, o noktadan sonrasını bir kez daha işlettirir. [Uzun görev testinde](eval/long-task/README.md) girdinin eklentiyle %87’si, eklentisiz %91’i önbellekten okundu.
+Görselli bir turun kalan kısmı bir kez yeniden işlenir. Model her yeni görsel için kısa bir açıklama da yazar. Panelden eski bir seçimi değiştirmek, o noktadan sonrasını bir kez daha işlettirir.
 
 ## Desteklenen ajanlar
 
@@ -106,7 +95,7 @@ Ajanlar her yeni mesajla önceki tüm görselleri yeniden gönderir; bu yüzden 
 
 ### Prompt önbelleğini bozmadan eski görselleri bağlamdan nasıl kaldırırım? Sohbeti sıkıştırmaktan ya da görselleri küçültmekten farkı nedir?
 
-Sıkıştırma veya yeniden boyutlandırma sohbetin önceki kısmını değiştirerek prompt önbelleğini bozar ve neredeyse tüm sohbetin yeniden işlenmesine yol açar. Eklenti ise önceki görseli bir kez sabit bir kimlik yer tutucusuyla değiştirir; model `cam_view_image` ile tam çözünürlüklü orijinali çağırdığında görsel geçerli turun sonuna eklenir ve önceki turlar önbellekten okunmaya devam eder (uzun görev testinde %87’ye karşı %91).
+Sıkıştırma veya yeniden boyutlandırma sohbetin önceki kısmını değiştirerek prompt önbelleğini bozar ve neredeyse tüm sohbetin yeniden işlenmesine yol açar. Eklenti ise önceki görseli bir kez sabit bir kimlik yer tutucusuyla değiştirir; model `cam_view_image` ile tam çözünürlüklü orijinali çağırdığında görsel geçerli turun sonuna eklenir ve önceki turlar önbellekten okunmaya devam eder.
 
 ### Model sıkıştırmadan sonra eski görselleri bulabilir mi?
 

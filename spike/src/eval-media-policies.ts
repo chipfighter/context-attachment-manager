@@ -1,4 +1,4 @@
-// Four policies, two modalities, a real thread/compact/start after turn 5. See docs/media-cache.md.
+// Four policies, two modalities, a real thread/compact/start after turn 5. See docs/history/media-cache.md.
 // Offline unless --live is given. Each arm uses its own ephemeral, read-only thread.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

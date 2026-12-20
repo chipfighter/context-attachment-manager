@@ -25,14 +25,6 @@
   </picture>
 </p>
 
-<table>
-  <tr>
-    <td align="center" width="33%"><h3>42,4 MB → 0,12 MB</h3>Dung lượng của một yêu cầu trong cuộc trò chuyện Codex có chín khung hình chính</td>
-    <td align="center" width="33%"><h3>20/20 so với 8/20</h3>Số câu hỏi về ảnh được trả lời đúng sau khi thu gọn lịch sử (Sonnet 5.5)</td>
-    <td align="center" width="33%"><h3>Chi phí gần như tương đương</h3>Yêu cầu lớn nhất: 41.859 so với 110.671 token</td>
-  </tr>
-</table>
-
 ## Bắt đầu trong ba bước
 
 **1. Cài plugin.** Gửi câu dưới đây cho agent. Agent tự nhận diện nền tảng đang dùng và thực hiện các bước cài đặt phù hợp.
@@ -71,10 +63,7 @@ Trong Codex, mở **Context Assets** trên thanh bên của tác vụ. Trong th�
 
 ## Kết quả thử nghiệm
 
-- **Codex.** Trong một cuộc trò chuyện Codex có chín khung hình chính, yêu cầu tăng lên 42,4 MB và không gửi được sau khi khởi động lại hoặc thu gọn lịch sử. Với plugin, cùng yêu cầu đó gửi được với dung lượng 0,12 MB.
-- **Claude Code (Sonnet 5.5).** Trong tác vụ làm phim ngắn kéo dài 16 lượt, sau khi thu gọn lịch sử, Sonnet 5.5 trả lời đúng 20/20 câu hỏi về những ảnh chỉ có trong cuộc trò chuyện. Khi không dùng plugin, kết quả là 8/20. Yêu cầu lớn nhất chứa 41.859 thay vì 110.671 token, với chi phí gần như tương đương.
-
-Xem kết quả và cách tái lập ở [bài thử Codex](eval/README.md), [bài thử thu gọn lịch sử Claude Code](eval/compaction/README.md) và [bài thử tác vụ dài Claude Code](eval/long-task/README.md).
+Trong [bài thử với Codex](eval/README.md), chúng tôi yêu cầu Codex tìm các đơn hàng cụ thể trong cùng một bộ ảnh chụp màn hình gần giống nhau khi bật và khi tắt CAM. Khi bật CAM, tổng số token đầu vào giảm nhưng số token đầu vào không có trong bộ nhớ đệm lại tăng. Kết quả này chưa chứng minh được rằng chi phí giảm.
 
 ## Cách plugin giữ bộ nhớ đệm
 
@@ -86,7 +75,7 @@ Dịch vụ mô hình có thể đọc phần đầu cuộc trò chuyện từ b
 
 Dòng ghi ID được tạo ở lượt sau khi ảnh xuất hiện và giữ nguyên trong các yêu cầu tiếp theo. Khi mô hình lấy ảnh gốc, ảnh được thêm vào cuối lượt hiện tại và dòng ghi ID cũ vẫn ở chỗ cũ.
 
-Sau một lượt có ảnh, phần còn lại của lượt đó được xử lý lại một lần. Mô hình cũng ghi mô tả ngắn cho mỗi ảnh mới. Đổi lựa chọn của một ảnh cũ trong bảng sẽ khiến nội dung sau điểm đó được xử lý lại một lần. Trong [bài thử tác vụ dài](eval/long-task/README.md), 87% đầu vào được đọc từ bộ nhớ đệm khi dùng plugin, so với 91% khi không dùng.
+Sau một lượt có ảnh, phần còn lại của lượt đó được xử lý lại một lần. Mô hình cũng ghi mô tả ngắn cho mỗi ảnh mới. Đổi lựa chọn của một ảnh cũ trong bảng sẽ khiến nội dung sau điểm đó được xử lý lại một lần.
 
 ## Các agent được hỗ trợ
 
@@ -106,7 +95,7 @@ Mỗi tin nhắn mới thường gửi lại toàn bộ ảnh cũ, khiến kích
 
 ### Làm sao bỏ ảnh cũ khỏi ngữ cảnh mà không phá prompt cache, và khác gì với thu gọn lịch sử hay thu nhỏ ảnh?
 
-Thu gọn lịch sử hoặc thu nhỏ ảnh đều làm thay đổi phần đầu cuộc trò chuyện, khiến prompt cache mất hiệu lực và phải xử lý lại gần như toàn bộ. Plugin chỉ thay mỗi ảnh cũ một lần bằng dòng ghi ID cố định; khi mô hình lấy ảnh gốc đầy đủ qua `cam_view_image`, ảnh được nối vào cuối lượt hiện tại nên các lượt trước vẫn đọc từ bộ nhớ đệm (87% so với 91% ở bài thử tác vụ dài).
+Thu gọn lịch sử hoặc thu nhỏ ảnh đều làm thay đổi phần đầu cuộc trò chuyện, khiến prompt cache mất hiệu lực và phải xử lý lại gần như toàn bộ. Plugin chỉ thay mỗi ảnh cũ một lần bằng dòng ghi ID cố định; khi mô hình lấy ảnh gốc đầy đủ qua `cam_view_image`, ảnh được nối vào cuối lượt hiện tại nên các lượt trước vẫn đọc từ bộ nhớ đệm.
 
 ### Sau khi thu gọn lịch sử, mô hình có tìm lại được ảnh không?
 

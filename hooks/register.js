@@ -1,4 +1,4 @@
-// Purpose: v0.4 — the Claude plugin's mod (docs/v0.4/plan.md). Two jobs; the rest is the plugin service's
+// Purpose: v0.4 — the Claude plugin's mod (docs/history/v0.4/plan.md). Two jobs; the rest is the plugin service's
 // (plugin/src/plugin-server.ts, CAM_HOST=claude) and the engine's:
 // 1. Routing. Claude Desktop starts Code sessions with ANTHROPIC_BASE_URL set and ignores settings files for it, so
 //    the mod registers this process's original upstream with the engine, then points this process at that explicit

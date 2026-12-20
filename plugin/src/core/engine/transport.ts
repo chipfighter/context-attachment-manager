@@ -1,4 +1,4 @@
-// Purpose: the engine's way to the services, whatever the platform (v0.11: split from proxy.ts, docs/v0.11/plan.md):
+// Purpose: the engine's way to the services, whatever the platform (v0.11: split from proxy.ts, docs/history/v0.11/plan.md):
 // the outbound proxy (HTTPS_PROXY/HTTP_PROXY, else the system setting on Windows and macOS; NO_PROXY honoured per
 // upstream host), a TLS connection through it, request bodies decoded and encoded again (zstd, gzip, br), the guard
 // against integers JSON cannot carry, the log (metadata only), and whether a request comes from this machine's own

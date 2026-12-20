@@ -1,4 +1,4 @@
-// Purpose: v0.12 gate 2 on Claude (docs/v0.12/plan.md §5): within one turn of computer use, the older screenshots
+// Purpose: v0.12 gate 2 on Claude (docs/history/v0.12/plan.md §5): within one turn of computer use, the older screenshots
 // become placeholders in batches (core/session.ts inTurnOut). Does Anthropic accept every request, how much thinking
 // does the engine leave out, does the cache keep reading, and does the model still finish the task?
 // Claude Code's command line with a copy of this checkout's plugin, its own engine and the eval's configuration
