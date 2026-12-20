@@ -1,4 +1,4 @@
-// Purpose: v0.13 — PDFs in a real Claude Code session (docs/design.md §14). Claude Code's command line with a copy of this
+// Purpose: v0.13 — PDFs in a real Claude Code session (docs/design.md#pdf). Claude Code's command line with a copy of this
 // checkout's plugin and its own engine (eval-long-setup.ts), one session in a folder holding two PDFs: a report of four
 // pages with text, and a scan of two pages (images only). Turns: read the report, one sentence; a detail of its third
 // page (the PDF is a placeholder by then, so the model fetches the page); read the scan, one sentence; a detail of its

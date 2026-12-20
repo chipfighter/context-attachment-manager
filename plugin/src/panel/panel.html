@@ -21,7 +21,7 @@
   v0.3: the automatic selection switch at the end of the footer; with it on, an image the user keeps on is sent every
   turn (pinned), the others are left out unless the model fetches them.
   v0.4 / v0.5: under Claude Code, the notices about the thinking check; images from before a compaction are marked 压缩前.
-  v0.8 (user 2026-10-19, after a clickable prototype; docs/v0.8/plan.md §2): one screen. The request card (folded by
+  v0.8 (user 2026-10-19, after a clickable prototype; docs/history/v0.8/plan.md §2): one screen. The request card (folded by
   default: the estimate, the bar and the next message; unfolded: the last request, what the model fetched in the latest
   turn, the subagents' and side chats' savings); a search over the scene, the words the model noted and what was said in
   that turn; one filter at a time (全部, 上传, 生成, then the scenes); thumbnails by turn, newest first, with small marks
@@ -29,7 +29,7 @@
   click beside the image, with the image's checkbox (每轮都发 / 发送); a checkbox at the end of each turn's line, as in
   v0.7; in manual mode, a bar of the images the model asked for. An id button finds its thumbnail: scrolls it to the middle,
   flashes it twice and focuses it. The v0.2 source filter and the v0.7 switch for subagents and side chats are gone.
-  v0.12 (user 2026-11-22; docs/v0.12/plan.md §3): the filters become views: the categories the model's feature lines
+  v0.12 (user 2026-11-22; docs/history/v0.12/plan.md §3): the filters become views: the categories the model's feature lines
   name (角色, 场景, 界面, 文档, 其他: only those with images) and the timeline (the turns as before). A category shows one
   card per name, newest first; a card opens to its images: a character's design images, then where it appears; a
   screen's pages, a run of screenshots as one tile until opened; a document's pages in order. A search shows every
@@ -1322,7 +1322,7 @@
   const matches = (image) => words().every((word) => haystackOf(image).includes(word));
   const searching = () => words().length > 0;
 
-  // ---- v0.12: the categories and their cards (docs/v0.12/plan.md §3), from what the model noted ----
+  // ---- v0.12: the categories and their cards (docs/history/v0.12/plan.md §3), from what the model noted ----
   // A card per name: a character, a place, an app or site, a document, or what an "other" image is. Images without a
   // feature line yet sit under 其他 in a card of their own. Newest first everywhere: by the order images appeared in.
   const CATEGORIES = ["character", "place", "screen", "document", "other"];
@@ -1332,7 +1332,7 @@
   const newest = (a, b) => (order.get(b.id) ?? 0) - (order.get(a.id) ?? 0);
   const latestOf = (list) => Math.max(-1, ...list.map((image) => order.get(image.id) ?? 0));
   // Characters: each one's design images (its own feature lines), then the images that list it. A name only listed
-  // counts once two images list it, or a design image has it: a misread list does not make a card (docs/v0.12 §2).
+  // counts once two images list it, or a design image has it: a misread list does not make a card (docs/history/v0.12/plan.md §2).
   function characterCards() {
     const cards = new Map();
     const card = (name) => {

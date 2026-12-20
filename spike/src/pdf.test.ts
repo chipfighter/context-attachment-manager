@@ -1,4 +1,4 @@
-// Purpose: v0.13 — the engine's PDF reader (core/pdf.ts, docs/design.md §14): page counts, text and scanned pages, a
+// Purpose: v0.13 — the engine's PDF reader (core/pdf.ts, docs/design.md#pdf): page counts, text and scanned pages, a
 // copy holding only some pages, and what it does with files it cannot or must not copy.
 // Input: synthetic PDFs (pdf-fixtures.ts); output: Node test assertions only.
 

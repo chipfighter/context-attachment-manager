@@ -1,4 +1,4 @@
-// Purpose: v0.11 — installing on a platform that uses the core alone (docs/v0.11/plan.md 3.8): which platform a shell
+// Purpose: v0.11 — installing on a platform that uses the core alone (docs/history/v0.11/plan.md 3.8): which platform a shell
 // runs in, what `cam connect --apply` writes to the platform's settings and what `cam disconnect` puts back, and what
 // each platform's entry reads from its settings.
 // Input: temporary folders and environments. Output: test results.

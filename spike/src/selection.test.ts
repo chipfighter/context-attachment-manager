@@ -171,7 +171,7 @@ test("v0.6: a fork counts from the task it came from", () => {
   assert.equal(effectiveSelection(NEW_FORK, sessionsDir, dir).auto, true);
 });
 
-// v0.7: subagents and side chats (docs/v0.7/plan.md). As Codex 0.162 records them: a subagent started without history
+// v0.7: subagents and side chats (docs/history/v0.7/plan.md). As Codex 0.162 records them: a subagent started without history
 // names its parent; one started with history is also a fork.
 const MAIN = "01a0d307-0000-7000-8000-0000000000a0";
 const CHILD = "01a0d307-0000-7000-8000-0000000000a1";

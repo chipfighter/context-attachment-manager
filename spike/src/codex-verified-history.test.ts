@@ -41,8 +41,55 @@ function fixture(t: TestContext) {
     threadId: THREAD, "x-codex-turn-metadata": { thread_id: THREAD, turn_id: "tb" },
   }, sessions);
   const load = () => loadVerifiedThreadIndex(sessions, THREAD);
-  return { parent, child, sessions, file, request, load };
+  return { parent, child, sessions, file, request, load, dir };
 }
+
+const spawn = {
+  session_id: PARENT, parent_thread_id: PARENT, thread_source: "subagent",
+  source: { subagent: { thread_spawn: { parent_thread_id: PARENT, depth: 1 } } },
+};
+function fetchChild(sessions: string, ids: string[], overrides = {}, args = {}) {
+  return callTool("cam_view_image", { ids, ...args }, {
+    threadId: THREAD, "x-codex-turn-metadata": {
+      thread_id: THREAD, turn_id: "tb", session_id: PARENT,
+      subagent_kind: "thread_spawn", parent_thread_id: PARENT, ...overrides,
+    },
+  }, sessions);
+}
+
+test("a spawned thread shares a session id but can fetch only its own history", t => {
+  const { sessions, child, parent, dir } = fixture(t);
+  const inherited = meta(PARENT) + turn("ta") + upload("msg_a", "ta", [
+    ["1.png", red], ["2.png", blue], ["3.png", blue], ["4.png", red],
+  ]);
+  writeFileSync(parent, inherited + turn("later") + upload("msg_later", "later", [["5.png", blue]]));
+  writeFileSync(child, meta(THREAD, { ...spawn, forked_from_id: PARENT, ...base(PARENT, Buffer.byteLength(inherited)) }) + turn("tb"));
+  const ids = ["IMG-001", "IMG-002", "IMG-003", "IMG-004"];
+  const reply = fetchChild(sessions, ids);
+  assert.deepEqual(reply.content.filter((p: any) => p.type === "image").map((p: any) => p.data),
+    [red, blue, blue, red].map(bytes => bytes.toString("base64")));
+  assert.equal(fetchChild(sessions, ["IMG-005"]).isError, true);
+  assert.equal(fetchChild(sessions, ids, {}, { threadId: PARENT }).isError, true);
+  for (const conflict of [{ session_id: PAGE }, { parent_thread_id: PAGE }, { thread_id: PARENT }, { subagent_kind: "review" }]) {
+    assert.equal(fetchChild(sessions, ids, conflict).isError, true);
+  }
+  writeSelection({ threadId: THREAD, auto: false, unchecked: {} }, dir);
+  assert.equal(fetchChild(sessions, ids).isError, true);
+});
+
+test("a history-free nested agent keeps local numbering even when the session belongs to its grandparent", t => {
+  const { sessions, child } = fixture(t);
+  writeFileSync(child, meta(THREAD, { ...spawn, parent_thread_id: PAGE,
+    source: { subagent: { thread_spawn: { parent_thread_id: PAGE, depth: 2 } } } }) + turn("tb") + b);
+  const reply = fetchChild(sessions, ["IMG-001"], { parent_thread_id: PAGE });
+  assert.equal(reply.content[1]?.data, blue.toString("base64"));
+});
+
+test("a user fork cannot claim a shared session by supplying spawn metadata in the tool call", t => {
+  const { sessions, child } = fixture(t);
+  writeFileSync(child, meta(THREAD, { session_id: PARENT, forked_from_id: PARENT, ...base() }) + turn("tb") + b);
+  assert.equal(fetchChild(sessions, ["IMG-001"]).isError, true);
+});
 
 test("MCP never renumbers later images after a missing, short, or malformed inherited page", t => {
   const { parent, sessions, request, load } = fixture(t);

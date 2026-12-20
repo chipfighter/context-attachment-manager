@@ -1,5 +1,5 @@
 // Purpose: v0.11 — the rewrite gives byte for byte what it gave before the split into core and translators
-// (docs/v0.11/plan.md, step 2). Every combination of unchecked images, automatic selection, feature lines, language,
+// (docs/history/v0.11/plan.md, step 2). Every combination of unchecked images, automatic selection, feature lines, language,
 // pixel matching, copies and notes, on synthetic Codex and Claude requests, is rewritten; each group of combinations
 // is hashed and compared with rewrite-golden.json, written once by the code before the split
 // (CAM_WRITE_GOLDEN=1 node --test src/rewrite-golden.test.ts). A group that differs is named in the failure.

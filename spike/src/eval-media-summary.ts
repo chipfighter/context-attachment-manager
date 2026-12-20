@@ -7,7 +7,7 @@ type Row = {
   bytes: number; wire: number; firstMs: number; ms: number; answer: string;
 };
 function archived(): Row[] {
-  const [header, ...lines] = readFileSync("eval/media-cache/results.csv", "utf8").trim().split(/\r?\n/);
+  const [header, ...lines] = readFileSync(new URL("../../eval/archive/media-cache/results.csv", import.meta.url), "utf8").trim().split(/\r?\n/);
   assert.equal(header, "mode,run,arm,step,input,cached,bytes,wire,firstMs,ms,answer");
   return lines.map(line => {
     const [mode, run, arm, step, input, cached, bytes, wire, firstMs, ms, answer] = line.split(",");

@@ -78,7 +78,7 @@ export const CORNER_IMAGES: Record<string, () => Buffer> = {
   "c.png": () => { const five = digit("5", 442, 30); return png(512, 512, (x, y) => (five(x, y) ? [250, 140, 20] : y > 120 && y < 400 && Math.abs(x - 256) < (y - 120) * 0.6 ? [255, 255, 255] : [120, 50, 160])); },
 };
 
-// v0.12 (docs/v0.12/plan.md §5 gate 1): one image per category, for the feature line tests on both platforms. A
+// v0.12 (docs/history/v0.12/plan.md §5 gate 1): one image per category, for the feature line tests on both platforms. A
 // heroine's three views on white; her cat; a keyframe of both in the study; four screenshots of a settings page, one
 // step apart; a scanned contract page with a red stamp; a palette of five colors.
 const inCircle = (x: number, y: number, cx: number, cy: number, r: number) => (x - cx) ** 2 + (y - cy) ** 2 < r * r;
@@ -129,7 +129,7 @@ export const says = (reply: string, n: number) => {
   return new RegExp(`(^|[^0-9])${n}([^0-9]|$)`).test(clean) || NUMBER_WORDS[n].test(clean);
 };
 
-// Codex test defaults and the models for prompt self-tests are listed in AGENTS.md.
+// Defaults for Codex self-tests. See spike/README.md#live-checks for overrides and scope.
 export const TEST_MODEL = process.env.CAM_TEST_MODEL?.trim() || "gpt-6.2-sol";
 export const TEST_EFFORT = process.env.CAM_TEST_EFFORT?.trim() || "low";
 

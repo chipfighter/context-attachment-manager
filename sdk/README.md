@@ -12,6 +12,8 @@ npm install ./context-attachment-manager-sdk-0.1.0.tgz
 
 ## Install from this checkout
 
+To try the SDK directly from source with Node.js 24+, run `node --test spike/src/sdk.test.ts` from the repository root. The offline tests cover switching providers, tenant isolation, rebuilding a catalog after a restart and the Chat Completions gateway requirement. They need no build, dependencies or model account.
+
 This preview targets Node.js 24+ and ESM. The npm registry is not required to install the built archive. From the repository root, build the tarball with the TypeScript development dependencies.
 
 ```sh
@@ -76,7 +78,8 @@ For Gemini, `compactGeminiMedia(body)` returns `{ body, omitted }`. Use it only 
 ## Limits and isolation
 
 - This is an in-memory manager. The default limits are 128 sessions, 1,024 unique images and 128 MiB of encoded image data across the manager, 64 images per fetch and one hour from session creation. Expiry is checked on use. Call `task.close()` or `cam.clear()` to release data immediately.
-- After a restart or session expiry, old IDs are invalid even if you reuse the same scope. Keep the original history in your app. Rebuild the catalog in a new session by passing a copy with original uploads to `prepare`. Omit old `cam_view_image` calls and their matching results from that copy. Replaying stale image results can return `stats.skipped === "unverified-copy"` and leave the catalog empty. Use the new IDs for descriptions, decisions and handoffs.
+- After a restart or session expiry, old IDs are invalid even if you reuse the same scope. Keep the original history in your app. Rebuild the catalog in a new session by passing a copy with original uploads to `prepare`. Omit old `cam_view_image` calls and their matching results from that copy. Use the new IDs for descriptions, decisions and handoffs.
+- If `prepare` reports `stats.skipped === "unverified-copy"`, it could not verify a fetched image in this session. It returns the original request and leaves the catalog unchanged, including any existing entries. Check the returned status before forwarding the request.
 - Full histories with inline PNG, JPEG, WebP and GIF data are supported. Linked files, unsupported parts and current-turn images stay in place. Check `stats.skipped` for passthrough caused by missing tools, deltas, capacity or unsupported history. A passthrough may send the original full request.
 - The host authorizes users, scope, provider access and tool execution. Never accept the scope from model arguments. Sharing a scope gives an agent access to every image in that task. Sending a handoff, description or tool result can disclose data to another provider. Use separate scopes for private tasks. The desktop plugin's project discovery, automatic user-feedback parsing and disk indexes are separate from this API.
 - Compare correctness, total input, **uncached** input and latency with your own workload. Retrieving originals adds tool calls, and a provider may already cache an unchanged history.

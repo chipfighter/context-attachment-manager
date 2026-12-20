@@ -1,4 +1,4 @@
-// Purpose: v0.11 — the rewrite for a platform that uses the core alone, without a panel (docs/v0.11/plan.md 3.8),
+// Purpose: v0.11 — the rewrite for a platform that uses the core alone, without a panel (docs/history/v0.11/plan.md 3.8),
 // whatever request format it speaks: the format is told by the path, the images and their turns by the format's
 // translator, their ids by the session's request index (core/request-index.ts). Automatic selection is always on there:
 // the images of earlier turns go out as placeholders, and the model fetches what it needs with cam_view_image; a copy
@@ -20,7 +20,7 @@ import type { Offer } from "./handoff.ts";
 import { canReadMedia, foldReadMedia } from "./gemini/antigravity-media.ts";
 import { applyAgHandoff } from "./gemini/handoff.ts";
 import type { antigravityRequestReader, InlinePayloads } from "./gemini/request-reader.ts";
-import { imageBlocks, rewriteBlocks, type RequestImage } from "./anthropic-messages/rewrite.ts";
+import { imageBlocks, rewriteBlocks } from "./anthropic-messages/rewrite.ts";
 import { geminiContents, geminiImages, isGeminiPrompt, rewriteGemini, withContents, withoutToolWrapper, type GeminiImage } from "./gemini/rewrite.ts";
 import { chatImages, rewriteChat, type ChatImage } from "./openai-chat/rewrite.ts";
 import { findImages, type ImageRef } from "./openai-responses/images.ts";
@@ -120,7 +120,7 @@ function readRequest(format: FormatName, json: Json): Read | null {
     });
     const first = prompts.length ? textOfAnthropic(messages[prompts[0]].content) : "";
     return { images: refs, turns: Math.max(prompts.length, 1), first, rewrite: (describe, leaveOut, pixels, options) => {
-      const out = rewriteBlocks(messages, refs as RequestImage[], describe as (ref: RequestImage) => Described | undefined, leaveOut, pixels as (ref: RequestImage) => string | null, options as never);
+      const out = rewriteBlocks(messages, refs, describe, leaveOut, pixels, options);
       return { body: { ...json, messages: out.messages }, report: out.report };
     } };
   }

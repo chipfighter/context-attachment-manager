@@ -48,7 +48,7 @@ test("the task a request belongs to is read from x-codex-turn-metadata", () => {
   assert.deepEqual(requestIdentity({ "x-codex-turn-metadata": "not json" }), { threadId: null, turnId: null, windowId: null, forkedFrom: null, parentThreadId: null, subagentKind: null, turnTrigger: null });
 });
 
-// v0.7: as Codex 0.162 sends them (docs/v0.7/plan.md §3).
+// v0.7: as Codex 0.162 sends them (docs/history/v0.7/plan.md §3).
 test("a side chat's requests name the task it was forked from, a subagent's its parent", () => {
   const side = { "x-codex-turn-metadata": JSON.stringify({ thread_id: "side", session_id: "side", turn_id: "turn-s", forked_from_thread_id: "main" }) };
   assert.deepEqual(requestIdentity(side), { threadId: "side", turnId: "turn-s", windowId: null, forkedFrom: "main", parentThreadId: null, subagentKind: null, turnTrigger: null });

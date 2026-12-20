@@ -1,5 +1,5 @@
 // Purpose: v0.10 — after Codex compacts a task, the images its compaction did not keep (opened with the image viewer)
-// come back in the request as one line each, with the feature lines and ratings the model noted (docs/v0.10/plan.md,
+// come back in the request as one line each, with the feature lines and ratings the model noted (docs/history/v0.10/plan.md,
 // gates 5 and 7). Does the model take the right one by its line, and fetch it when it needs to look?
 // Set up like v08-features-selftest.ts: a test engine of this checkout (its own port and data folder, --dump-requests for
 // the bodies it sent), this checkout's plugin server attached to the test app-server for cam_view_image, the tools that

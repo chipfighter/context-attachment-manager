@@ -5,12 +5,13 @@
 // Input: synthetic transcripts (claude-fixtures.ts) in a temporary Claude home; output: Node test assertions only.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { buildClaudeIndex, claudeImageData, loadClaudeIndex, readHistoryTranscript } from "../../plugin/src/adapters/claude/claude-index.ts";
 import { claudeSelection } from "../../plugin/src/adapters/claude/selection.ts";
+import { claudeImageSizes, prepareClaudeImageSizes, rewriteClaudeBody } from "../../plugin/src/adapters/claude/engine.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { image, pngA, pngB, pngC, text, transcript } from "./claude-fixtures.ts";
 import { png } from "./testkit.ts";
@@ -56,6 +57,179 @@ function resumed(records: Json[], boundary: string, anchor: string, kept: string
 }
 
 const summaryNaming = (file: string) => `Summary of the work.\n\nIf you need specific details from before compaction (like exact code snippets, error messages, or content you generated), read the full transcript at: ${file}\nContinue the conversation from where it left off.`;
+
+test("a later paste after compaction cannot override an earlier omission on retry", ctx => {
+  const { home: root, write } = home();
+  ctx.after(() => rmSync(root, { recursive: true, force: true }));
+  const t = transcript();
+  const key = t.prompt([image(pngA), text("first")]) + "#0";
+  t.assistant(text("ok"));
+  t.prompt("second");
+  const old = t.records.map(r => r.message);
+  const resolveSizes = prepareClaudeImageSizes(old);
+  const send = (auto: boolean, messages: Json[], deferEncode = false) => {
+    writeSelection({ threadId: ids.O, unchecked: auto ? {} : { [key]: { id: "IMG-001", at: at(12) } }, auto, autoAt: at(12) }, root);
+    return rewriteClaudeBody(Buffer.from(JSON.stringify({ messages })), undefined, ids.O, root, root, {}, null, [], "en", undefined, undefined, deferEncode);
+  };
+  write(ids.O, t.records);
+  const before = [send(false, old), send(true, old)];
+  t.assistant(text("done"));
+  t.boundary();
+  t.summary();
+  t.prompt([image(pngA), text("third")]);
+  write(ids.O, t.records);
+  for (const [i, auto] of [false, true].entries()) {
+    const retry = send(auto, old);
+    assert.deepEqual(retry.report.replaced.map((entry: Json) => entry.id), ["IMG-001"]);
+    assert.equal(retry.body.toString().includes(pngA), false);
+    assert.deepEqual(retry.body, before[i].body);
+    const latest = loadClaudeIndex(ids.O, root);
+    const deferred = send(auto, old, true);
+    assert.equal(deferred.retryThrough, retry.retryThrough);
+    assert.deepEqual(resolveSizes(latest, deferred.retryThrough), { [key]: pngA.length });
+    assert.deepEqual(claudeImageSizes(old, latest), { [key]: pngA.length });
+    const fresh = send(auto, t.records.slice(-2).map(r => r.message));
+    assert.match(fresh.body.toString(), /IMG-002 included/);
+    assert.ok(fresh.body.toString().includes(pngA));
+  }
+});
+
+test("statistics resolve a late paste after the response when no retry cutoff is known", () => {
+  const t = transcript();
+  const upload = [image(pngA), text("first")];
+  const resolveSizes = prepareClaudeImageSizes([{ role: "user", content: upload }]);
+  assert.deepEqual(resolveSizes(buildClaudeIndex(ids.O, t.records)), {});
+  const key = t.prompt(upload) + "#0";
+  assert.deepEqual(resolveSizes(buildClaudeIndex(ids.O, t.records)), { [key]: pngA.length });
+});
+
+test("a later Read names its twin in the panel but not in an older request or compaction snapshot", ctx => {
+  const { home: root, write } = home();
+  ctx.after(() => rmSync(root, { recursive: true, force: true }));
+  const t = transcript();
+  t.prompt([image(pngA), text("first")]);
+  t.assistant(text("ok"));
+  t.prompt("second");
+  const old = t.records.map(r => r.message);
+  const send = (messages: Json[]) => {
+    write(ids.O, t.records);
+    return rewriteClaudeBody(Buffer.from(JSON.stringify({ messages })), undefined, ids.O, root, root, {}, null, [], "en").body.toString();
+  };
+  writeSelection({ threadId: ids.O, unchecked: {}, auto: true, autoAt: at(12), autoSince: at(12) }, root);
+  const before = send(old);
+  assert.match(before, /IMG-001 omitted \| unnamed/);
+  t.assistant(text("done"));
+  t.boundary();
+  t.summary();
+  const compacted = [{ role: "user", content: "summary" }];
+  const snapshot = send(compacted);
+  t.prompt("third");
+  t.assistant({ type: "tool_use", id: "read", name: "Read", input: { file_path: "/work/private_LATER_name.png" } });
+  t.toolResult("read", [image(pngA)]);
+  assert.equal(send(old), before);
+  assert.equal(send(compacted), snapshot);
+  const index = loadClaudeIndex(ids.O, root);
+  assert.equal(index.images[0].name, "private_LATER_name.png");
+  const fresh = t.records.slice(-3).map(r => r.message);
+  assert.match(send([...compacted, ...fresh]), /IMG-002 included \| private_LATER_name\.png/);
+});
+
+test("on retry, an already recorded answer neither advances the turn nor cancels a missing feature resend", ctx => {
+  const { home: root, write } = home();
+  ctx.after(() => rmSync(root, { recursive: true, force: true }));
+  const t = transcript();
+  t.prompt([image(pngA), text("first")]);
+  t.assistant(text("No note yet."));
+  const key = t.prompt([image(pngB), text("second")]) + "#0";
+  writeSelection({ threadId: ids.O, unchecked: {}, auto: true, autoAt: at(12), autoSince: at(12) }, root);
+  const missed = new Set([buildClaudeIndex(ids.O, t.records).images[0].contentId]);
+  const request = Buffer.from(JSON.stringify({ messages: t.records.map(r => r.message) }));
+  const send = () => {
+    write(ids.O, t.records);
+    return rewriteClaudeBody(request, undefined, ids.O, root, root, {}, null, [], "en", missed);
+  };
+  const first = send();
+  assert.deepEqual(first.report.replaced, []);
+  assert.ok(first.body.toString().includes(pngA));
+  assert.ok(first.body.toString().includes(pngB));
+  t.assistant(text(record("IMG-001 red square")));
+  assert.deepEqual(send().body, first.body);
+  t.prompt("third");
+  assert.deepEqual(send().body, first.body);
+  writeSelection({ threadId: ids.O, unchecked: { [key]: { id: "IMG-002", at: at(13) } }, auto: false, autoAt: at(13) }, root);
+  const manual = send();
+  assert.equal(manual.body.toString().includes(pngB), false);
+  assert.deepEqual(manual.report.replaced.map((r: Json) => r.id), ["IMG-002"]);
+});
+
+test("a screenshot batch keeps only the notes visible on retirement until a compaction merges the correction", ctx => {
+  const { home: root, write } = home();
+  ctx.after(() => rmSync(root, { recursive: true, force: true }));
+  const t = transcript();
+  t.prompt("collect screenshots");
+  const batch = (id: string, count: number) => {
+    t.assistant({ type: "tool_use", id, name: "screens", input: {} });
+    t.toolResult(id, Array.from({ length: count }, () => image(pngA)));
+  };
+  batch("first", 10);
+  t.assistant(text(record("IMG-001 red square")));
+  batch("second", 5);
+  writeSelection({ threadId: ids.O, unchecked: {}, auto: true, autoAt: at(12), autoSince: at(12) }, root);
+  const send = (messages = t.records.map(r => r.message)) => {
+    write(ids.O, t.records);
+    const out = rewriteClaudeBody(Buffer.from(JSON.stringify({ messages })), undefined, ids.O, root, root);
+    return JSON.parse(out.body.toString()).messages as Json[];
+  };
+  const first = send();
+  const placeholder = (messages: Json[]) => messages.find(m => m.content?.[0]?.tool_use_id === "first")!.content[0].content[0].text;
+  assert.match(placeholder(first), /red square/);
+  const correction = text(record("IMG-001 corrected: blue square"));
+  t.assistant(correction);
+  batch("third", 1);
+  const next = send();
+  assert.deepEqual(next.slice(0, first.length), first);
+  assert.deepEqual(next.at(-3)?.content, [correction]);
+  t.prompt("later");
+  assert.match(placeholder(send()), /red square/);
+  t.boundary();
+  t.summary();
+  const compacted = send([{ role: "user", content: "summary" }]);
+  assert.match(JSON.stringify(compacted), /blue square/);
+});
+
+test("replaying a summary shared by two boundaries cannot pick up the second snapshot or its originals", ctx => {
+  const { home: root, write } = home();
+  ctx.after(() => rmSync(root, { recursive: true, force: true }));
+  const t = transcript();
+  t.prompt([image(pngA), text("first")]);
+  t.assistant(text(record("IMG-001 red square")));
+  t.boundary();
+  t.summary("same summary");
+  const request = Buffer.from(JSON.stringify({ messages: [{ role: "user", content: "same summary" }] }));
+  const send = () => {
+    write(ids.O, t.records);
+    return rewriteClaudeBody(request, undefined, ids.O, root, root);
+  };
+  assert.deepEqual(send().report.compacted.resent, ["IMG-001"]);
+  const quoted = Buffer.from(JSON.stringify({ messages: [
+    { role: "user", content: "another request" },
+    { role: "assistant", content: "ok" },
+    { role: "user", content: "same summary" },
+  ] }));
+  assert.deepEqual(rewriteClaudeBody(quoted, undefined, ids.O, root, root).body, quoted);
+  t.prompt([image(pngB), text("second")]);
+  t.assistant(text(record("IMG-001 corrected: blue square")));
+  t.boundary();
+  t.prompt([text("same summary")], { isCompactSummary: true });
+  const manual = send();
+  assert.equal(manual.report.compacted, undefined);
+  assert.deepEqual(manual.body, request);
+  writeSelection({ threadId: ids.O, unchecked: {}, auto: true, autoAt: at(12), autoSince: at(12) }, root);
+  const automatic = send();
+  assert.equal(automatic.report.compacted, undefined);
+  assert.deepEqual(automatic.body, request);
+  assert.equal(loadClaudeIndex(ids.O, root).compactedNotes.get("IMG-001")?.line, "blue square");
+});
 
 test("a compaction that kept messages, where it happened: they follow the summary, and the images before it are compacted", () => {
   for (const after of ["tail", "summary"] as const) {

@@ -1,5 +1,7 @@
 # v0.1 之前的阶段验收标准
 
+> **历史资料**　仅记录初版探索。查现行行为请看[产品规格](../../spec.md)。
+
 > 2026-09-28 整理文档时，从 spec.md 第 4 节原样移来。这两组关卡都已通过，结果见 [phase0-report.md](phase0-report.md) 和 [p2-report.md](p2-report.md)。文中提到的 IDEA.md、plan.md 都在本目录。
 
 ### 阶段 0：技术验证

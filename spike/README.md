@@ -1,0 +1,135 @@
+# 测试与实验
+
+这里的代码用于验证。插件运行代码在 [plugin/src](../plugin/src/)，独立宿主用 [SDK](../sdk/README.md)。按[技术设计](../docs/design.md)找与改动相关的测试。
+
+## 离线回归
+
+用 `node spike/src/eval-v20-pilot.ts` 排练[冻结后的配对计划](../docs/history/v0.20/acceptance.md#pilot)。它只用合成数据和脚本回答，核验图片和日志的省略、回读与预算公式，不启动模型或接受在线参数。
+
+用 `node spike/transport/v20-pilot-host.ts` 启动隔离的 Codex CLI，使用虚拟凭据和本地模拟上游核验采集工具、真实 MCP 和第 117 行回读。根据[真机发现的差异](../eval/validation/retrieval/v20-pilot_CN.md)，该回环现已包含两次工具发现，预期 CAM 19 次响应、原生 15 次。
+
+[通用场景验收](../eval/benchmarks/v20-general_CN.md)用 `node spike/src/eval-v20-ordinary.ts --full` 检查短对话。可加 `--baseline` 和可信的旧源码目录，脚本会加载其中的插件与测试代码。用 `node spike/src/eval-v20-holdout.ts --full` 检查独立长任务，默认按两分钟失效计价，可加 `--profile hot` 或 `--profile missing`。
+
+[连续长会话](../eval/benchmarks/v20-session-wire_CN.md)用 `node spike/src/eval-v20-session-wire.ts --full` 复现两条任务。加 `--http` 切换传输，加 `--no-reader` 验证日志读取服务不可用时的行为。用 `--profile hot` 只测持续命中。
+
+用 `node spike/src/eval-v20-session-context.ts --full` 在相同时间线上移动一次含源码和长文稿的整理工作，支持同样的传输、回读和计费选项。按同一位置的原生组对照。
+
+对同一组参数生成的两份完整报告，运行 `node spike/src/eval-v20-session-peaks.ts previous.json current.json`。逐项核对原生请求、全程计价、回读数和撤图结果，按用户轮聚合工具费用。另看 `worstStop`，即在各个可能的停止点，本轮相对上版最大的累计费用差额。
+
+用 `node spike/src/eval-v20-session-forks.ts --no-reader` 复跑原两条任务的中途停止及立即回看，默认持续命中。可加 `--http`、换 `--profile` 或去掉 `--no-reader`。每个结局从头独立运行，核对分支前的逐请求历史、目标原图、指定日志行和全程计价。各结局含重复前缀，不能相加。
+
+[回执校准实验](../eval/benchmarks/v20-feedback-wire_CN.md)用 `node spike/src/eval-v20-feedback-wire.ts --full` 比较原生与 CAM。分别追加 `--http`、`--cadence` 或 `--validation` 复核 HTTP、变速追问或旧任务。另用 `node spike/transport/v20-feedback-host.ts` 连接真实 Codex CLI 和本地模拟上游。
+
+[空闲窗口实验](../eval/benchmarks/v20-idle-wire_CN.md)用模拟时间复现暂停与恢复。主命令为 `node spike/src/eval-v20-idle-wire.ts --full`，另加 `--holdout` 验证独立任务或 `--sweep` 改变单次停顿时长。不同的缓存窗口只参与事后计价。
+
+短对话可分别复现[模型请求与估算](../eval/benchmarks/v20-switch-wire_CN.md)和[真实客户端工具声明](../eval/benchmarks/v20-declarations-host_CN.md)。前者的 `--extended` 追加连续 16 轮修订和最后一次明确撤图，后者的 `--transitions` 检查纯文字跨轮后再调用工具和首次上传图片。
+
+Codex 重放可单跑[日志与工具回读](../eval/benchmarks/v20-log-wire_CN.md)、[同轮取图副本](../eval/benchmarks/v20-copy-policy_CN.md)和[隔离 CLI 回环](../eval/benchmarks/v20-log-host_CN.md)。前两项只用合成数据。最后一项还需要本机 Codex CLI，配合本机模拟上游，按 `--mcp` 和 `--unknown` 分别验证真实 stdio 工具和未知容量。
+
+Node.js 24+。在仓库根目录选择单项，或进入 `spike/` 递归执行全部测试。Windows 按 [CI](../.github/workflows/ci.yml) 串行运行，避免多个引擎同时启动超时。Node 直接运行 TypeScript，不检查静态类型。另做类型检查时，记录工具版本和命令，对同一范围比较改动前后的诊断。
+
+```sh
+node --test spike/src/layers.test.ts spike/src/contract.test.ts
+cd spike
+node --test --test-concurrency=1
+```
+
+| 位置 | 用途 |
+| --- | --- |
+| [src/](src/) | `*.test.ts` 是回归用例。共用合成数据、宿主探针、提示词自测与 `eval-*.ts` 也在这里。只运行所需入口，不能把所有 `.ts` 当成离线测试。 |
+| [transport/](transport/) | Codex 传输回放、实验和测试。保留 `issue33-` 前缀以便追溯。用[前缀回放](transport/issue33-prefix-replay.ts)查首个差异，用[传输回放](transport/issue33-ws-replay.ts)的 `--production` 和 `--production --drop-late` 查常规与断线场景。实验参数不代表默认配置。[真机入口](transport/issue33-live.ts)会使用账户额度。 |
+| [prototypes/](prototypes/) | 早期交接原型及其测试。现行交接看 [plugin/src/handoff.ts](../plugin/src/handoff.ts) 和 [visual-handoff.test.ts](src/visual-handoff.test.ts)。 |
+| [scripts/](scripts/) | [面板预览](scripts/panel-dev.ts)和[自测任务归档](scripts/archive-test-threads.ts)。 |
+
+`src/*.test.ts` 会漏掉另外两个目录。完整回归用上面的递归命令。改 SDK 分发时另在 [sdk](../sdk/) 安装开发依赖并运行 `npm run test:pack`。安装和升级另有[插件冒烟测试](src/plugin-smoke.ts)与[安装脚本冒烟测试](src/scripts-smoke.ts)，依赖外部 CLI 和环境，不能用单元测试代替。
+
+排查 Codex 重试时，先用[请求索引测试](src/codex-request-index.test.ts)核对发出的历史范围。若完整请求正确，差异只出现在增量传输或断线后，再查 [WebSocket 测试](src/codex-ws.test.ts)和传输回放。
+
+## 文字变更
+
+面板在 [panel.html](../plugin/src/panel/panel.html) 同步简中、英文、日文。Claude 桌面语言读取见 [panel-language.ts](../plugin/src/panel/panel-language.ts)，备用面板的文字在 [hooks/register.js](../hooks/register.js) 的 `WORDS`。服务和 CLI 在 [messages.ts](../plugin/src/core/messages.ts) 同步简中、英文。检查[中英文字与占位参数](src/language.test.ts)和[面板日文及语言选择](src/panel-language.test.ts)。面板支持日文不改变模型语言。
+
+修改 [words.ts](../plugin/src/core/words.ts) 的模型可见占位或说明时，可先运行[语言测试](src/language.test.ts)和[请求改写回归](src/rewrite-golden.test.ts)。只改文档、注释或面板翻译无需调用模型。
+
+<a id="live-checks"></a>
+## 可选的真机自测
+
+以下脚本用于观察真实模型的行为，使用已登录的 Codex 账户并消耗额度。提交贡献不要求拥有特定模型或运行这组脚本。可在 PR 中列出已验证的场景和仍待核实的行为。
+
+十轮自提柜任务先运行上面的隔离回环。`node spike/transport/v20-pilot-live.ts --preflight` 只核验登录和路由。改为 `--online` 会创建两个付费测试会话，使用 GPT-6.2 Sol、标准速度、medium。每组 3 credits 等值、25 万输入、3,500 输出，先到即停。实测后将两组合计 36 次响应预分配为 CAM 20 次、原生 16 次。按回执检查，正在处理的请求可能越线。脚本不自动续跑，启动一次会新建一组数据。原始记录只留在本机。是否答对、取回目标是否一致、是否需要人工干预需另核实。
+
+| 相关改动 | 自测脚本 | 核对结果 |
+| --- | --- | --- |
+| 占位与说明 | [v01-placeholder](src/v01-placeholder-selftest.ts) | 旧图变成占位后，模型能沿用先前已看到的信息。 |
+| 按编号要图 | [v01-needs](src/v01-needs-selftest.ts) | 未命名截图都被取消后，模型按编号索要，面板能识别。 |
+| 自动选图占位、说明或 `cam_view_image` 描述与返回文字 | [v03-auto](src/v03-auto-selftest.ts) | 需要原图时能取，不需要时不取。 |
+| 特征行说明 | [v08-features](src/v08-features-selftest.ts) | 记录新图和原话评价，正文不提，压缩后按特征找对。 |
+| 压缩后放回的说明或清单 | [v10-compaction](src/v10-compaction-selftest.ts) | 识别压缩前记录，按编号取对原图。 |
+
+子代理和旁聊另有 [v07-children](src/v07-children-selftest.ts)。上表脚本的模型与推理强度默认值见 [testkit.ts](src/testkit.ts)，可通过 `CAM_TEST_MODEL` 和 `CAM_TEST_EFFORT` 覆盖。使用 `--lang zh` 或 `--lang en` 选择语言，用不同的 `--label` 区分运行记录。报告结果时注明实际入口、模型、推理强度、语言和未覆盖项。
+
+部分脚本导入时即执行。只检查语法时用 `node --check <文件路径>`。自测脚本会归档自建任务，遗留时先用 `node spike/scripts/archive-test-threads.ts --dry-run` 核对，再归档测试任务。
+
+## 评测
+
+v0.20 的逐响应账本、用量阈值、固定题目和已归档的合成用量摘要可离线核对。下面的脚本不调用模型。
+
+```sh
+node --test spike/src/plan-scale.test.ts spike/src/codex-screenshot-prefix.test.ts spike/src/codex-side-chat.test.ts spike/src/compact-ratings.test.ts
+node --test spike/src/eval-v20-ledger.test.ts spike/src/eval-v20-timing.test.ts spike/src/eval-v20-long.test.ts
+node spike/transport/issue33-prefix-replay.ts
+node spike/src/eval-v20-timing-report.ts
+node --test --test-concurrency=1 spike/src/eval-v20-retention.test.ts spike/src/codex-retention.test.ts spike/src/codex-feature-runs.test.ts spike/src/codex-ws-capacity.test.ts spike/src/eval-v20-capacity.test.ts
+node spike/src/eval-v20-retention-report.ts
+node --test --test-concurrency=1 spike/src/eval-v20-workloads.test.ts spike/src/eval-v20-cue.test.ts spike/src/eval-v20-mixed.test.ts
+node spike/src/eval-v20-mixed-report.ts
+node spike/src/eval-v20-mixed-report.ts --holdout --full
+node spike/src/eval-v20-mixed-report.ts --orders
+node --test --test-concurrency=1 spike/src/eval-v20-router.test.ts spike/src/eval-v20-field.test.ts spike/src/eval-v20-projects.test.ts
+node spike/src/eval-v20-router-report.ts --field
+node spike/src/eval-v20-router-report.ts --projects --full
+node spike/src/eval-v20-router-report.ts --orders
+node --test --test-concurrency=1 spike/src/eval-v20-boundary.test.ts spike/src/codex-boundary.test.ts spike/src/eval-v20-wire-long.test.ts spike/src/eval-v20-automation.test.ts spike/src/eval-v20-boundary-trials.test.ts
+node spike/src/eval-v20-wire-long.ts
+node spike/src/eval-v20-automation-report.ts
+node spike/src/eval-v20-automation-report.ts --extra
+node --test --test-concurrency=1 spike/src/codex-ingress.test.ts spike/src/eval-v20-continuity.test.ts spike/src/eval-v20-continuity-policy.test.ts spike/src/eval-v20-wire-policy.test.ts
+node spike/src/eval-v20-ingress.ts --large
+node spike/src/eval-v20-wire-policy.ts
+node spike/src/eval-v20-continuity-report.ts
+node --test --test-concurrency=1 spike/src/eval-v20-followups.test.ts spike/src/eval-v20-journeys.test.ts spike/src/eval-v20-ws-cost.test.ts spike/src/eval-v20-revisit.test.ts
+node spike/src/eval-v20-revisit-report.ts --full
+node spike/src/eval-v20-ws-cost.ts --full
+node --test --test-concurrency=1 spike/src/codex-replay.test.ts spike/src/codex-replay-recall.test.ts spike/src/eval-v20-replay-wire.test.ts spike/src/eval-v20-text-exit.test.ts
+node spike/src/eval-v20-replay-wire.ts --full
+node spike/src/eval-v20-replay-http.ts
+node spike/src/eval-v20-text-exit.ts --full
+node --test --test-concurrency=1 spike/src/codex-tight-replay.test.ts spike/src/codex-tight-recall.test.ts spike/src/codex-tight-ingress.test.ts spike/src/codex-replay-pressure.test.ts
+node spike/src/eval-v20-tight-wire.ts --full
+node spike/src/eval-v20-tight-wire.ts --holdout
+node spike/src/eval-v20-tight-wire.ts --large
+node spike/src/eval-v20-ws-ingress.ts --large
+node spike/src/eval-v20-replay-http.ts --reject
+node spike/src/eval-v20-endurance.ts --large
+node spike/src/eval-v20-endurance.ts --large --wide
+node spike/src/eval-v20-late-notes.ts --full
+node spike/src/eval-v20-natural-report.ts --holdout
+node spike/src/eval-v20-exit-forks.ts --holdout --natural
+node spike/transport/v20-replay-host.ts --enforce
+node spike/transport/v20-replay-host.ts --unknown
+node spike/src/eval-v20-capacity-report.ts --large --full
+```
+
+[动态保留](../eval/benchmarks/v20-retention_CN.md)按有效输入估算经济性。[混合任务](../eval/benchmarks/v20-mixed_CN.md)比较连续截图、反复查看和转文字时的预测收益。[组合策略](../eval/benchmarks/v20-router_CN.md)增加自然用语和同轮工具动作，检查首次改写和转文字后整段费用。[容量回放](../eval/benchmarks/v20-capacity_CN.md)按实际编码字节和模拟限额判断能否发送。[长任务自动化](../eval/benchmarks/v20-automation_CN.md)分别比较完成率、短对话开销、增量重发及宿主压缩。容量对照和费用对照单列，失败不折算为节省。
+
+[截图追问与重连成本](../eval/benchmarks/v20-revisit_CN.md)分别核对脚本完成、统一退图、额外图像输入与重连后保留的共同前缀。帧报告使用实际编码数据和估算 token，脚本报告另测已知上限与断线位置。
+
+[完整重放保护](../eval/benchmarks/v20-replay-wire_CN.md)验证实际 WS 帧、zstd 请求、引擎重启和本地 MCP 取回。HTTP 脚本会启动临时引擎和回环上游。[长工具链转文字](../eval/benchmarks/v20-text-exit_CN.md)比较不同退图时点的估算费用。均使用合成数据。
+
+[第九轮回环](../eval/benchmarks/v20-tight-wire_CN.md)使用已安装的 Codex CLI、临时目录和本机模拟服务，默认接受所有有效重放。`--enforce` 实际拒绝超限请求，原生组预期在第 4 个结果失败。`--unknown` 只跑默认预算的 CAM，不预告服务端上限。不会使用真实模型账户。[百步任务与缓存](../eval/benchmarks/v20-endurance_CN.md)列出大图、普通追问和各项隔离实验的具体口径。
+
+[14 轮真机对照](../eval/validation/retrieval/v20-review_CN.md)另有配置预检和消耗额度的运行入口。仅 `--v20` 配对的原生组直连，历史订单脚本默认仍使用代理透传作传输对照。重试、失败与用量缺失不能按零处理。
+
+日常先做相关离线回归。有模型行为风险时补小规模配对验证。重要算法变更、发布性能结论或小样本无法判定时，按[评测方法](../eval/benchmarks/README_CN.md)先定预算和停止条件再扩大范围。报告和结果放在 [eval](../eval/README_CN.md)，正式对照用 `benchmarks/`，限定场景验证用 `validation/`，历史探索用 `archive/`。
+
+只引用版本、路径、模型和任务相符的证据。模拟服务只验证链路，单例不能推出普遍成功率。保留失败和零命中，缺失用量记未知。比较时同时检查取图与任务正确性、全程成本和缓存读写。总输入、上传字节和命中率都不能单独证明省钱。

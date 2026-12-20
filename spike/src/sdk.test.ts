@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createCAM, compactGeminiMedia } from "../../sdk/src/index.ts";
+import { createCAM, compactGeminiMedia, parseCall } from "../../sdk/src/index.ts";
 import { pngA, pngB, pngC } from "./claude-fixtures.ts";
 
 const f = "openai-responses";
@@ -56,6 +56,62 @@ test("switch protocol within one trusted task, no automatic access for another t
   b.close();
   assert.throws(()=>a.fetch([x]));
   assert.throws(()=>manager.session(scope).fetch([x]));
+});
+
+test("Responses to Messages and back: rebuild from original uploads after a manager restart", () => {
+  const cam = createCAM(), first = cam.session(scope);
+  const input = [user("Draft and approved design", pngA, pngB), user("Check the approved design")];
+  const before = structuredClone(input);
+  const history = { tools: [first.tool(f)], input };
+  const [, approved] = first.prepare(f, history).images;
+  first.decide(approved.id, "Second design approved");
+
+  const format = "anthropic-messages", reviewer = cam.session(scope);
+  const tool = reviewer.tool(format);
+  const use = { type: "tool_use", id: "review", name: tool.name, input: { ids: [approved.id] } };
+  const result = reviewer.result(format, use);
+  const review = reviewer.prepare(format, { tools: [tool], messages: [
+    { role: "user", content: "Inspect the chosen design.\n" + reviewer.handoff() },
+    { role: "assistant", content: [use] }, ...result,
+  ] });
+  const block = review.body.messages.at(-1).content[0];
+  assert.equal(review.stats.skipped, undefined);
+  assert.equal(block.tool_use_id, use.id);
+  assert.deepEqual(block.content[1].source, { type: "base64", media_type: "image/png", data: pngB });
+  assert.ok(!JSON.stringify(review.body).includes(pngA));
+  assert.throws(() => cam.session({ ...scope, tenant: "store B" }).result(format, use), /unavailable/);
+
+  const lookup = call([approved.id]);
+  const [reply] = cam.session(scope).result(f, lookup);
+  assert.equal(reply.output[1].image_url, "data:image/png;base64," + pngB);
+  const fresh = createCAM().session(scope);
+  const stale = fresh.prepare(f, { ...history, input: [...input, lookup, reply] });
+  assert.equal(stale.stats.skipped, "unverified-copy");
+  assert.deepEqual(fresh.catalog(), []);
+  const [, rebuilt] = fresh.prepare(f, history).images;
+  assert.throws(() => fresh.fetch([approved.id]), /unavailable/);
+  assert.equal(fresh.fetch([rebuilt.id])[0].data, pngB);
+  assert.deepEqual(input, before);
+});
+
+test("Chat Completions opt-in still requires the gateway to wrap fetched images", () => {
+  const task = createCAM().session(scope), chat = "openai-chat";
+  const tool = task.tool(chat);
+  const body = { tools: [tool], messages: [
+    { role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64," + pngA } }] },
+    { role: "assistant", content: "Received." }, { role: "user", content: "Check again." },
+  ] };
+  const standard = task.prepare(chat, body);
+  assert.equal(standard.stats.skipped, "gateway");
+  assert.equal(standard.body, body);
+  const gateway = task.prepare(chat, body, { chatImageResults: true });
+  assert.equal(gateway.stats.omitted, 1);
+  const ids = [gateway.images[0].id];
+  const item = { type: "function", id: "check", function: { name: tool.function.name, arguments: JSON.stringify({ ids }) } };
+  assert.throws(() => task.result(chat, item), /Chat Completions/);
+  const parsed = parseCall(chat, item);
+  assert.ok(parsed);
+  assert.equal(task.fetch(parsed.ids)[0].data, pngA);
 });
 
 test("missing capability, restricted history and full storage all pass through unchanged",()=>{

@@ -1,4 +1,4 @@
-// Purpose: v0.13 — small synthetic PDFs for the tests of core/pdf.ts and the PDF rewrite (docs/design.md §14). Each page
+// Purpose: v0.13 — small synthetic PDFs for the tests of core/pdf.ts and the PDF rewrite (docs/design.md#pdf). Each page
 // says which page it is ("PAGE-2"), in a content stream left uncompressed so a test can look for it. The file is
 // written plainly (a cross-reference table) or packed (an object stream and a cross-reference stream), with pages of
 // text (a font, taken from the page tree) or scanned (an image only), optionally with a link from one page to another,

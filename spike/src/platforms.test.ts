@@ -1,4 +1,4 @@
-// Purpose: v0.11 — platforms that use the core alone, without a panel (docs/v0.11/plan.md 3.8): the engine's rewrite
+// Purpose: v0.11 — platforms that use the core alone, without a panel (docs/history/v0.11/plan.md 3.8): the engine's rewrite
 // of their requests in each format (automatic selection always on, ids that stay from request to request, a fetched copy
 // sent in its own turn only), the session a request belongs to, the model's fetch tool, the registry and routes.
 // Input: synthetic requests in a temporary data folder. Output: test results.

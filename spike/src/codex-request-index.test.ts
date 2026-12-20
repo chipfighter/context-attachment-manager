@@ -64,6 +64,9 @@ test("a pre-compaction retry and a C1 retry keep their own serialized request af
   assert.deepEqual(oldIndex.requestTurn?.compactions, [4]);
   assert.equal(oldIndex.compaction?.notes.get("IMG-001")?.line, "left");
   assert.equal(oldIndex.images.length, 1);
+  const panel = s.full();
+  assert.deepEqual(panel.images.map(image => image.id), ["IMG-001", "IMG-002"]);
+  assert.equal(panel.notes.get("IMG-001")?.line, "right");
   const between = s.request([first, c1, ...b]);
   assert.deepEqual(between.images.map(i => !!i.compacted), [true, false]);
   assert.equal(between.notes.get("IMG-001")?.line, "left");

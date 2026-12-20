@@ -25,14 +25,6 @@
   </picture>
 </p>
 
-<table>
-  <tr>
-    <td align="center" width="33%"><h3>42,4 Mo → 0,12 Mo</h3>Une requête d’une conversation<br>Codex avec neuf images clés</td>
-    <td align="center" width="33%"><h3>20/20 contre 8/20</h3>Questions sur les images<br>après compression (Sonnet 5.5)</td>
-    <td align="center" width="33%"><h3>Coût presque identique</h3>Plus grosse requête : 41 859<br>contre 110 671 tokens</td>
-  </tr>
-</table>
-
 ## Démarrer en trois étapes
 
 **1. Installez.** Envoyez le message suivant à votre agent. Il détectera sa plateforme et effectuera l’installation correspondante.
@@ -73,10 +65,7 @@ Dans **Codex**, ouvrez **Context Assets** dans le panneau latéral de la tâche.
 
 ## Résultats
 
-- **Codex** : une conversation contenant neuf images clés a atteint 42,4 Mo, et l’envoi échouait après un redémarrage ou une compression de la conversation. Avec le plugin, les mêmes requêtes ne pesaient que 0,12 Mo.
-- **Claude Code (Sonnet 5.5)** : dans une tâche de court métrage de 16 tours, dont les images n’existent que dans la conversation, nous avons compressé la conversation puis posé des questions sur ces images. Avec le plugin, il a répondu juste aux 20 questions ; sans le plugin, à 8 sur 20. Sa plus grosse requête faisait 41 859 tokens au lieu de 110 671, pour un coût presque identique.
-
-Les résultats et les étapes pour reproduire les tests sont disponibles en anglais dans le [comparatif Codex](eval/README.md), le [comparatif sur la compression dans Claude Code](eval/compaction/README.md) et le [comparatif sur les tâches longues dans Claude Code](eval/long-task/README.md).
+Lors du [test avec Codex](eval/README.md), nous lui avons demandé de retrouver des commandes parmi les mêmes captures d’écran très similaires, avec et sans CAM. Avec CAM, le nombre total de tokens en entrée a diminué, mais celui des tokens hors cache a augmenté. Ces résultats ne suffisent pas à démontrer une baisse des coûts.
 
 ## Fonctionnement : préserver le cache
 
@@ -97,7 +86,7 @@ Les services de modèles mettent en cache le début de la conversation. Quand un
   <img src="docs/images/cache-fetch.svg" alt="Quand le modèle récupère IMG-001, l’original est ajouté à la fin du tour en cours et le texte de remplacement du tour 1 reste tel quel : tous les tours précédents sont lus depuis le cache. Au tour suivant, la copie récupérée devient une note d’une ligne et seul ce qui la suivait est traité à nouveau." width="100%">
 </p>
 
-Ce n’est pas gratuit. Après un tour contenant des images, le reste de ce tour est traité à nouveau une fois, et le modèle écrit une courte ligne pour chaque nouvelle image. Si vous modifiez une ancienne image dans le panneau (la décocher, la recocher ou cocher **Send every turn**), la conversation change à cet endroit et ce qui suit est traité à nouveau une fois. Dans notre [comparatif sur les tâches longues dans Claude Code](eval/long-task/README.md) (en anglais), 87 % de l’entrée a été lue depuis le cache avec le plugin, contre 91 % sans.
+Ce n’est pas gratuit. Après un tour contenant des images, le reste de ce tour est traité à nouveau une fois, et le modèle écrit une courte ligne pour chaque nouvelle image. Si vous modifiez une ancienne image dans le panneau (la décocher, la recocher ou cocher **Send every turn**), la conversation change à cet endroit et ce qui suit est traité à nouveau une fois.
 
 La compression de l’agent lui-même, et l’effacement d’anciens résultats d’outils côté API (par exemple le context editing d’Anthropic), retirent le contenu du début, si bien que ce qui suit est traité à nouveau : c’est la troisième ligne de la première figure.
 
@@ -132,11 +121,11 @@ Les étapes de configuration figurent dans [INSTALL.md](INSTALL.md#other-agents)
 
 ### Pourquoi les agents IA ralentissent-ils ou renvoient-ils une erreur « request too large » (413) quand il y a beaucoup d’images ?
 
-Les agents renvoient toutes les images précédentes à chaque nouveau message : la taille des requêtes et le coût en tokens augmentent vite, et les longues conversations peuvent heurter les limites de taille (comme `413 Payload Too Large`) ou ne plus partir. Dans Codex, une conversation contenant neuf images clés a atteint 42,4 Mo et l’envoi échouait après un redémarrage ou une compression. Avec Context Attachment Manager, les mêmes requêtes ne pesaient que 0,12 Mo.
+Les agents renvoient toutes les images précédentes à chaque nouveau message : la taille des requêtes et le coût en tokens augmentent vite, et les longues conversations peuvent heurter les limites de taille (comme `413 Payload Too Large`) ou ne plus partir.
 
 ### Comment retirer d’anciennes images du contexte sans casser le cache de prompts ?
 
-Context Attachment Manager remplace une seule fois chaque image des tours précédents par une ligne fixe avec identifiant, qui ne change plus ensuite. Quand le modèle récupère l’original via `cam_view_image`, celui-ci est ajouté à la fin du tour en cours, si bien que les tours précédents restent lus depuis le cache de prompts. Après un tour contenant des images, seul le reste de ce tour est traité à nouveau une fois. Dans notre comparatif sur les tâches longues dans Claude Code, 87 % de l’entrée a été lue depuis le cache avec le plugin, contre 91 % sans.
+Context Attachment Manager remplace une seule fois chaque image des tours précédents par une ligne fixe avec identifiant, qui ne change plus ensuite. Quand le modèle récupère l’original via `cam_view_image`, celui-ci est ajouté à la fin du tour en cours, si bien que les tours précédents restent lus depuis le cache de prompts. Après un tour contenant des images, seul le reste de ce tour est traité à nouveau une fois.
 
 ### Quelle différence avec la compression, la troncature de l’historique ou le redimensionnement des images ?
 

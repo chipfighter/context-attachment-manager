@@ -1,4 +1,4 @@
-// Purpose: eval — the plugin against no plugin on one short keyframe task of a short drama (eval/README.md).
+// Purpose: eval — the plugin against no plugin on one short keyframe task of a short drama (git show v0.19.0:eval/README.md).
 // Nine synthetic keyframes (1024×1536, grain added so they weigh what generated images weigh) are uploaded over six turns.
 // The user says once what the two leads look like, then where each scene takes place ("scene 3, on the beach at dusk,
 // two of them") but never which image is which, and rates by position ("the first one last turn is too dark"): which of

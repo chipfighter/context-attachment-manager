@@ -288,7 +288,7 @@ for (let k = 0; k < 10; k++) {
 }
 writeFileSync(join(day, `rollout-2026-09-24T14-00-00-${SCENES}.jsonl`), scenesLog);
 
-// ?thread=v12 (docs/v0.12/plan.md §3): a short film's task in the new feature lines: a heroine and her cat (character
+// ?thread=v12 (docs/history/v0.12/plan.md §3): a short film's task in the new feature lines: a heroine and her cat (character
 // sheets, then keyframes listing them), three places, a storyboard and a palette, a run of screenshots on a generation
 // site noted in one line, two scanned contract pages, a rating, and a last image the model has not noted yet.
 const V12 = `${THREAD.slice(0, -4)}a120`;

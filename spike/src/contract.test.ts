@@ -1,4 +1,4 @@
-// Purpose: v0.11 — the contract every request-format translator keeps (docs/v0.11/plan.md 3.4, 3.6), checked the same
+// Purpose: v0.11 — the contract every request-format translator keeps (docs/history/v0.11/plan.md 3.4, 3.6), checked the same
 // way for each: nothing left out gives the very same request back; an image left out is gone and its id is in the
 // text that took its place; fields the translator does not know stay as they were; the same input gives the same
 // output; the feature line note goes in once. A new translator adds an entry to TRANSLATORS with a sample request.

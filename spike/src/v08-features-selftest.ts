@@ -1,4 +1,4 @@
-// Purpose: v0.8 — feature lines end to end (docs/v0.8/plan.md §5). Does the model write a feature line for each new image
+// Purpose: v0.8 — feature lines end to end (docs/history/v0.8/plan.md §5). Does the model write a feature line for each new image
 // and note the user's ratings, with the right ids, at the start of its reply and without mentioning it? Does a new image
 // have its id from its own turn's first request on? After a compaction, does the model take the right image by its
 // feature line (the user's case: a medium shot first, a close-up later called the best, then a reference for the face),
@@ -13,7 +13,7 @@
 // Thread P (user 2026-10-21): uploads whose file names and the user's words carry a scene number, a version and what the
 // image is for ("03场_书房_首帧_v2.png"), as in a user's MV task where GPT-6 copied them into the scene; the first part of
 // each feature line must be the place alone, the same place for the two images of the study.
-// Thread C (v0.12, docs/v0.12/plan.md §5 gate 1): one image per category, the user's words naming none: a heroine's
+// Thread C (v0.12, docs/history/v0.12/plan.md §5 gate 1): one image per category, the user's words naming none: a heroine's
 // three views and her cat (characters, under the names the user gave), a keyframe of both (a place, listing both),
 // four screenshots (screen), a scanned contract page (document), a palette (other).
 // Input: [--label name] [--lang zh|en] [--port 17893] [--threads F,K,P,C]; CAM_TEST_MODEL, CAM_TEST_EFFORT.

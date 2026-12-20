@@ -1,4 +1,4 @@
-// Purpose: v0.11 — keeps the plugin's three layers apart (docs/v0.11/plan.md 3.6). The core imports only the core;
+// Purpose: v0.11 — keeps the plugin's three layers apart (docs/history/v0.11/plan.md 3.6). The core imports only the core;
 // the panel only the core; a request-format translator (adapters/protocols) the core and other translators; a
 // platform (adapters/<name>) the core, the translators and its own files, and the panel when it shows one (Codex
 // desktop, Claude Desktop). Files at the top of plugin/src are the entry points and the engine's lifecycle; they may

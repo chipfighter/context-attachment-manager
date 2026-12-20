@@ -2,7 +2,7 @@
 
 <p align="center"><b>Dozens of messages later, your agent can still find the right image.</b></p>
 
-**CAM** gives AI agents visual memory. Revisit screenshots, video keyframes and design drafts without uploading them again. Codex and Claude Code can fetch originals even after context compaction. [Switch agents](#handoff) and keep the draft you chose.
+**CAM** helps AI agents work through long tasks without repeatedly sending every screenshot, video keyframe or design draft. Codex and Claude Code can retrieve originals even after context compaction. Codex can also look up exact lines from earlier tool logs. [Switch agents](#handoff) and keep the draft you chose.
 
 <p align="center"><b><a href="#install">Install</a></b> · <a href="#platforms">14 platforms</a> · <a href="#sdk">SDK</a> · <a href="#developers">Architecture</a> · <a href="#handoff">Handoff demo</a> · <a href="#use-cases">Use cases</a> · <a href="#results">Tests</a></p>
 
@@ -18,8 +18,6 @@
 </p>
 
 <p align="center"><sub>“Keep the new layout. Put the heart back where it was in the first draft.” Codex fetched one of six screenshots.</sub></p>
-
-<p align="center"><a href="#results">Codex benchmark</a> · 50 screenshots · 2 originals in one call · <b>40–42% fewer total input tokens</b> including cache hits</p>
 
 <a name="developers"></a>
 
@@ -148,7 +146,7 @@ Install the generated `.tgz` in your project. Register `cam_view_image`, pass re
 **CAM provides multimodal context infrastructure for AI agents.** Your agent generates, reviews and revises content. CAM manages which assets it sends with each request.
 
 1. **Automated short dramas and video production** · An agent creates storyboards with an image model and renders shots with a video model. If it spots a red scarf turning blue in shot 8, it can use CAM to retrieve the character sheet and the last frame of shot 7 together, check continuity and regenerate just shot 8.
-2. **Computer use with continuous screenshots** · To save space in the context window, CAM replaces older screenshots with IDs and keeps recent screens visible. If a step fails, the agent can fetch the screens just before and after it in one call.
+2. **Computer use with continuous screenshots** · When a checkout test fails after dozens of steps, Codex can fetch the original screens from before and after the failure in one call. If CAM shortened a test log, Codex can [look up the exact lines](INSTALL.md#long-screenshot-sessions) without rerunning the test.
 3. **Video and audio review** · After [Gemini in Antigravity App](INSTALL.md#google-antigravity-app) reads a local MP4 or MP3 with `read_file`, CAM can skip sending it again while you edit captions. To check a line of dialogue or a visual detail, Gemini can reopen the file at its original path.
 
 ### More ways to use CAM
@@ -163,13 +161,13 @@ Install the generated `.tgz` in your project. Register `cam_view_image`, pass re
 
 <a name="results"></a>
 
-## Codex tests with similar screenshots
+## How does CAM handle long Codex tasks?
 
-**After compaction** · Three of 24 screenshots showed the same order with different dispatch PINs. Codex with CAM asked which batch we meant. We chose the second. It retrieved only screenshot 11 and read the PIN correctly.
+In a [live ten-turn review](eval/validation/retrieval/v20-pilot.md), Codex independently retrieved the exact log line and original screenshot. The test controller stopped the CAM session after answer nine. We resumed it for the final handoff. Stock Codex finished in one run. CAM used 2.69% less input but cost 19.69% more at the published rates.
 
-**Batch retrieval** · In three tests with 50 screenshots each, Codex with CAM fetched both images for comparison in one call. Each full chat used **40–42% fewer total input tokens** (including cached tokens) than stock Codex.
+In a [separate offline replay](eval/benchmarks/v20-general_CN.md) with a 3 MiB request limit, CAM completed all 105 steps. Stock Codex stopped at screenshot 11.
 
-[CAM evaluations, token counts and reproduction steps →](https://github.com/chipfighter/context-attachment-manager/tree/main/eval)
+[See the test cases, token counts and limitations →](eval/README.md)
 
 <a name="platforms"></a>
 

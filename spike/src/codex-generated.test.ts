@@ -85,7 +85,7 @@ test("32 and 64 checkpoints unlock only after 48 and 80 completed steps; retryin
   const at47 = trace.slice(0, 95), at48 = trace.slice(0, 97);
   const before = s.send(at47);
   assert.equal(before.sent, 1);
-  assert.deepEqual(before.output, s.send(at47, null).output);
+  assert.deepEqual(before.output, s.send(at47, { available: false }).output);
   assert.equal(before.noteAt, -1);
   assert.deepEqual(s.send(at48).ids, ["IMG-001"]);
   assert.deepEqual(s.send(at48).output, s.send(at48).output);
@@ -101,7 +101,8 @@ test("the first difference is at the output or its call; a later wave and correc
   const correction = { type: "message", role: "assistant", content: [{ type: "output_text", text: "[//]: # (cam IMG-001 corrected: later)" }] };
   trace.splice(97, 0, correction);
   const s = task(t, trace);
-  const baseline = s.send(early, null);
+  // Keep the same experimental instruction anchors even when access is denied.
+  const baseline = s.send(early, { available: false });
   for (const anchor of ["after", "before"] as const) {
     const first = s.send(early, { anchor });
     const next = s.send(trace, { anchor });

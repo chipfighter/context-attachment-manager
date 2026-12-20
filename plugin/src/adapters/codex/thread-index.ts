@@ -42,7 +42,10 @@ export type ThreadIndex = Omit<SessionIndex<IndexedImage>, "copies"> & {
   aliases?: Map<string, IndexedImage>;
   compaction?: { before: number; notes: Map<string, Notes> };
   requestAmbiguous?: boolean;
-  requestTurn?: { start: number; disabled: string[] | null; compactions?: number[] };
+  requestTurn?: { start: number; disabled: string[] | null; compactions?: number[]; compactionThrough?: number };
+  // Original item positions of earlier turns still visible after the last
+  // compaction. Only used to reproduce the wording of earlier placeholders.
+  earlierTurns?: Map<number, { id: string; start: number; end: number }>;
 };
 export type Parsed = { offset: number; type: string; payload: Json; timestamp: string | null };
 type FileStamp = { ino: number; size: number; mtimeMs: number; ctimeMs: number };
@@ -564,6 +567,33 @@ function checkedRow(file: string, { offset, length }: Source, hashOnly: boolean,
   return { digest: hash.digest("hex"), raw: hashOnly ? undefined : parseLine(bytes) };
 }
 
+// Only a direct, text-only result can be paged back. No getters, file
+// arguments or embedded URLs from tool output are evaluated here.
+export function toolText(item: Json): string | undefined {
+  if (item.type !== "function_call_output" && item.type !== "custom_tool_call_output") return;
+  if (typeof item.output === "string") return item.output;
+  if (!Array.isArray(item.output) || item.output.length !== 1) return;
+  const part = item.output[0];
+  if (part?.type === "input_text" && typeof part.text === "string" &&
+      Object.keys(part).every(k => k === "type" || k === "text")) return part.text;
+}
+
+export function verifiedToolText(item: Json,batch:ReadBatch={}): string | undefined {
+  const source = sources.get(item);
+  if (!source) return;
+  try {
+    const file = existing(source.file.replace(/\.zst$/, ""));
+    if (!file) return;
+    const row = checkedRow(file, source, false, batch).raw;
+    const actual = row?.payload;
+    if (row?.type !== "response_item" || actual?.type !== item.type || actual.id !== item.id ||
+        actual.call_id !== item.call_id || actual.role !== item.role ||
+        actual.internal_chat_message_metadata_passthrough?.turn_id !== item.internal_chat_message_metadata_passthrough?.turn_id) return;
+    const text = toolText(actual);
+    if (text === toolText(item)) return text;
+  } catch { /* Changed or unavailable original. */ }
+}
+
 function occurrence(index: ThreadIndex, image: IndexedImage) {
   if (index.byKey.get(image.key) !== image || !index.images.includes(image) ||
     !image.mime?.startsWith("image/") || image.base64Chars <= 0) return null;
@@ -851,7 +881,7 @@ export function sessionMetaOf(sessionsDir: string, threadId: string): Json | nul
 
 const noteTakers = new LruCache<boolean>();
 
-// v0.8: whether a thread's model writes feature lines (docs/v0.8/plan.md): the user's own tasks and their forks, not a
+// v0.8: whether a thread's model writes feature lines (docs/history/v0.8/plan.md): the user's own tasks and their forks, not a
 // subagent (started with history or without) or one of Codex's internal tasks. Without a first line yet, yes, and not
 // cached: a subagent's first request can come before its rollout is written (v0.7); a user's task's rarely does.
 export function writesNotes(sessionsDir: string, threadId: string): boolean {

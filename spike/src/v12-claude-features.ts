@@ -1,4 +1,4 @@
-// Purpose: v0.12 gate 1 on Claude (docs/v0.12/plan.md §5; user 2026-11-22: Codex's quota was used up, so the gate runs
+// Purpose: v0.12 gate 1 on Claude (docs/history/v0.12/plan.md §5; user 2026-11-22: Codex's quota was used up, so the gate runs
 // on Claude, and the user tries Codex by hand). Do the models write the new feature lines: one of five categories and a
 // name, the characters in the picture, the user's ratings, and nothing about it in the reply?
 // Claude Code's command line with a copy of this checkout's plugin, its own engine and the eval's own configuration

@@ -1,5 +1,5 @@
 // Purpose: v0.7 — a task's subagents (started without history) and side chats, as the engine sees their requests, are
-// recorded once each under the task, for its panel (docs/v0.7/plan.md).
+// recorded once each under the task, for its panel (docs/history/v0.7/plan.md).
 // Input: synthetic rollouts and temporary folders; output: Node test assertions only.
 
 import assert from "node:assert/strict";

@@ -25,14 +25,6 @@
   </picture>
 </p>
 
-<table>
-  <tr>
-    <td align="center" width="33%"><h3>42,4 MB → 0,12 MB</h3>Ukuran satu permintaan dalam percakapan Codex dengan sembilan keyframe</td>
-    <td align="center" width="33%"><h3>20/20 vs 8/20</h3>Jawaban benar tentang gambar setelah riwayat diringkas (Sonnet 5.5)</td>
-    <td align="center" width="33%"><h3>Biaya hampir sama</h3>Permintaan terbesar: 41.859 dibanding 110.671 token</td>
-  </tr>
-</table>
-
 ## Mulai dalam tiga langkah
 
 **1. Pasang plugin.** Kirim kalimat berikut ke agen Anda. Agen akan mengenali platformnya dan menjalankan langkah pemasangan yang sesuai.
@@ -71,10 +63,7 @@ Di Codex, buka **Context Assets** dari panel samping tugas. Di tab Code pada Cla
 
 ## Hasil pengujian
 
-- **Codex.** Dalam percakapan Codex dengan sembilan keyframe, permintaan membesar sampai 42,4 MB dan gagal dikirim setelah agen dijalankan ulang atau riwayat diringkas. Dengan plugin, permintaan yang sama berukuran 0,12 MB dan berhasil dikirim.
-- **Claude Code (Sonnet 5.5).** Pada tugas film pendek yang berlangsung 16 giliran, Sonnet 5.5 menjawab dengan benar 20 dari 20 pertanyaan tentang gambar yang hanya ada di percakapan setelah riwayat diringkas. Tanpa plugin, hanya 8 dari 20. Permintaan terbesar berisi 41.859 token alih-alih 110.671, dengan biaya hampir sama.
-
-Lihat hasil dan cara mengulangnya di [uji Codex](eval/README.md), [uji peringkasan Claude Code](eval/compaction/README.md), dan [uji tugas panjang Claude Code](eval/long-task/README.md).
+Dalam [uji Codex](eval/README.md), kami meminta Codex mencari pesanan tertentu di antara tangkapan layar yang mirip satu sama lain. Dengan gambar yang sama, mengaktifkan CAM mengurangi total token input, tetapi menambah jumlah token input yang tidak ada di cache. Hasil ini belum membuktikan adanya penghematan biaya.
 
 ## Cara menjaga cache tetap berguna
 
@@ -86,7 +75,7 @@ Layanan model dapat membaca bagian awal percakapan yang masih sama dari cache. P
 
 Penanda dibuat pada giliran setelah gambar muncul, lalu tetap sama pada permintaan berikutnya. Saat model mengambil gambar asli, gambar ditambahkan di akhir giliran saat ini dan penanda lama tetap di tempatnya.
 
-Setelah giliran yang memuat gambar, sisa giliran itu diproses ulang satu kali dan model menulis catatan singkat untuk setiap gambar baru. Mengubah pilihan gambar lama dari panel memicu pemrosesan ulang satu kali mulai dari titik tersebut. Dalam [uji tugas panjang](eval/long-task/README.md), 87% input dibaca dari cache dengan plugin dan 91% tanpa plugin.
+Setelah giliran yang memuat gambar, sisa giliran itu diproses ulang satu kali dan model menulis catatan singkat untuk setiap gambar baru. Mengubah pilihan gambar lama dari panel memicu pemrosesan ulang satu kali mulai dari titik tersebut.
 
 ## Agen yang didukung
 
@@ -106,7 +95,7 @@ Agen mengirim ulang semua gambar lama di setiap pesan baru, sehingga ukuran perm
 
 ### Bagaimana cara menghapus gambar lama dari konteks tanpa merusak prompt cache, dan apa bedanya dengan meringkas riwayat atau mengecilkan gambar?
 
-Meringkas riwayat atau mengecilkan gambar mengubah bagian awal percakapan sehingga prompt cache rusak dan hampir seluruh percakapan diproses ulang. Plugin ini mengganti gambar lama sekali saja dengan penanda ID tetap; saat model mengambil gambar asli lewat `cam_view_image`, gambar ditempel di akhir giliran saat ini sehingga giliran sebelumnya tetap terbaca dari prompt cache (87% vs 91% di uji tugas panjang).
+Meringkas riwayat atau mengecilkan gambar mengubah bagian awal percakapan sehingga prompt cache rusak dan hampir seluruh percakapan diproses ulang. Plugin ini mengganti gambar lama sekali saja dengan penanda ID tetap; saat model mengambil gambar asli lewat `cam_view_image`, gambar ditempel di akhir giliran saat ini sehingga giliran sebelumnya tetap terbaca dari prompt cache.
 
 ### Bisakah model menemukan gambar lama setelah riwayat diringkas?
 

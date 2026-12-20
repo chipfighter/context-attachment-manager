@@ -1,5 +1,5 @@
 // Purpose: what the core knows of a session's images, whatever the platform reads them from (v0.11: the shape both the
-// Codex and the Claude index had, moved here from thread-index.ts, docs/v0.11/plan.md). Ids follow the order the
+// Codex and the Claude index had, moved here from thread-index.ts, docs/history/v0.11/plan.md). Ids follow the order the
 // images first appeared in, and never change.
 // Input: a platform's index. Output: types, and whether an image is waiting for its feature line.
 
@@ -24,7 +24,7 @@ export type FetchedCopy = { key: string; of: string; turn: number | null };
 // such a stop.
 export type SessionIndex<I extends IndexedImage = IndexedImage> = { threadId: string; images: I[]; byKey: Map<string, I>; turns: number; turnNumbers: Map<string, number>; copies: Map<string, FetchedCopy>; notes: Map<string, Notes>; items?: Json[]; interrupted?: Set<number>; skipped?: Set<number> };
 
-// v0.10 (docs/v0.10/plan.md): an image of an interrupted turn without a feature line yet, with no turn finished since:
+// v0.10 (docs/history/v0.10/plan.md): an image of an interrupted turn without a feature line yet, with no turn finished since:
 // sent once more in the current turn, so the model can write its line (automatic selection would leave it out).
 export function awaitingLine(index: SessionIndex<IndexedImage>, image: IndexedImage, current: number): boolean {
   if (image.turn === null || image.turn >= current || index.notes.get(image.id)?.line || !index.interrupted?.has(image.turn)) return false;
@@ -47,11 +47,9 @@ export function missedLine(index: SessionIndex<IndexedImage>, image: IndexedImag
 // v0.12: at most this many images go out once more for their lines, the newest: a turn of screenshots may hold dozens.
 export const AWAITING_MAX = 5;
 
-// v0.12 (docs/v0.12/plan.md §4): a turn of computer use takes dozens of screenshots, each request of it carrying them
-// all. The images tools returned in the current turn (not files viewed with Read or view_image, not uploads, not
-// generated images) are left out too once there are many: the newest KEEP_IN_TURN stay originals, the older ones go in
-// batches of BATCH_IN_TURN, so the history changes, and the prompt cache breaks, once a batch, not at every step. Up to
-// KEEP_IN_TURN + BATCH_IN_TURN - 1 of them nothing changes. The model fetches one back with cam_view_image if it needs it.
+// Batch eligible tool results to avoid changing the prefix at every step. KEEP_IN_TURN is the usual minimum
+// to keep, not a cap. Whole tool groups can leave more originals in the request. A completed compaction
+// can retire an entire group after use. Uploads, viewed files and generated images are outside this rule.
 export const KEEP_IN_TURN = 5;
 export const BATCH_IN_TURN = 10;
 
@@ -85,24 +83,58 @@ function groupResults({ request, compacted }: ReturnType<ToolBatches>): Map<stri
   return groups;
 }
 
-export function inTurnOut(index: SessionIndex<IndexedImage>, current: number, pinned: Record<string, unknown>, batches?: ToolBatches): string[] {
-  const returned = index.images.filter((image) => image.turn === current && image.kind === "tool" && image.replaceable && !pinned[image.key]);
-  if (returned.length < KEEP_IN_TURN + BATCH_IN_TURN) return [];
-  const groups = batches && groupResults(batches());
-  const eligible = new Set(returned.map(image => image.key));
-  const keys = groups ? [...groups.keys()].filter(key => eligible.has(key)) : [...eligible];
+function eligibleTool(image: IndexedImage, pinned: Record<string, unknown>) {
+  return image.kind === "tool" && image.replaceable && !pinned[image.key];
+}
+
+function retiredCount(keys: string[], groups?: Map<string, Batch>, triggers?: Map<string, string>): number {
   // Advance by at least ten each time. Never cut through the results of one model action,
   // even if that means keeping more than five images or retiring more than ten at once.
   let out = 0;
   while (out + BATCH_IN_TURN <= keys.length - KEEP_IN_TURN) {
     let end = out + BATCH_IN_TURN;
+    // end is exclusive. Extend only the group containing the last image to omit.
     const group = groups?.get(keys[end - 1]);
     while (group && end < keys.length && groups?.get(keys[end]) === group) end++;
     // Only a completed compaction after a further model action can retire the active batch.
     if (end > keys.length - KEEP_IN_TURN && !group?.compactedAfterUse) break;
+    // The result containing the fifth retained image first made this whole batch
+    // eligible. Nothing written *after* that result belongs in its placeholders.
+    if (triggers && end <= keys.length - KEEP_IN_TURN) {
+      const trigger = keys[end + KEEP_IN_TURN - 1];
+      for (let i = out; i < end; i++) triggers.set(keys[i], trigger);
+    }
     out = end;
   }
-  return keys.slice(0, out);
+  return out;
+}
+
+export function inTurnOut(index: SessionIndex<IndexedImage>, current: number, pinned: Record<string, unknown>, batches?: ToolBatches): string[] {
+  const returned = index.images.filter((image) => image.turn === current && eligibleTool(image, pinned));
+  if (returned.length < KEEP_IN_TURN + BATCH_IN_TURN) return [];
+  const groups = batches && groupResults(batches());
+  const eligible = new Set(returned.map(image => image.key));
+  const keys = groups ? [...groups.keys()].filter(key => eligible.has(key)) : [...eligible];
+  return keys.slice(0, retiredCount(keys, groups));
+}
+
+// Recover the first omission boundary for current and past turns in a single
+// traversal. The adapter resolves the triggering key to its own record position.
+// Only for rendering notes. Never use a reconstructed cutoff to omit an image.
+export function inTurnTriggers(index: SessionIndex, pinned: Record<string, unknown>, batches: ToolBatches): Map<string, string> {
+  const triggers = new Map<string, string>();
+  if (index.images.length < KEEP_IN_TURN + BATCH_IN_TURN) return triggers;
+  const groups = groupResults(batches());
+  const turns = new Map<number, string[]>();
+  for (const key of groups.keys()) {
+    const image = index.byKey.get(key);
+    if (!image || image.turn === null || !eligibleTool(image, pinned)) continue;
+    const keys = turns.get(image.turn) ?? [];
+    keys.push(key);
+    turns.set(image.turn, keys);
+  }
+  for (const keys of turns.values()) retiredCount(keys, groups, triggers);
+  return triggers;
 }
 
 // v0.3: what automatic selection leaves out of a request of turn `current`: the images of earlier turns that can become

@@ -16,7 +16,7 @@ const columns = ["mode", "run", "arm", "step", "input", "cached", "uncached", "b
 const header = columns.join(",");
 const uncached = (row: Row) => row.input === null || row.cached === null ? null : row.input - row.cached;
 function archived(): Row[] {
-  const path = new URL("../../eval/media-cache/policies.csv", import.meta.url);
+  const path = new URL("../../eval/archive/media-cache/policies.csv", import.meta.url);
   const [first, ...lines] = readFileSync(path, "utf8").trim().split(/\r?\n/);
   assert.equal(first, header);
   return lines.map(line => {
