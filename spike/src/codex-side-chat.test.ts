@@ -84,9 +84,14 @@ test("a text-only fork cannot later adopt an identical upload from the source", 
 });
 
 test("a delayed first request stops before same-turn corrections and additional images", t => {
-  const s = fixture(t, record(a, note("first"), note("corrected: late"), b));
+  // A short word such as "late" can occur in localized instructions.
+  const correction = "side-chat-revision-8723";
+  const s = fixture(t, record(a, note("first"), note("corrected: " + correction), b));
   const result = s.send(a, note("first"));
-  assert.doesNotMatch(result.body.toString(), /late|IMG-002/);
+  const sent = result.body.toString();
+  assert.ok(!sent.includes(correction));
+  assert.doesNotMatch(sent, /IMG-002/);
+  assert.ok(!sent.includes(blue.toString("base64")));
   assert.equal(s.fetch("IMG-002").isError, true);
   s.reset(record(b, note("first")));
   assert.equal(s.fetch("IMG-001").isError, true, "an edited prefix cannot retarget the same number");
