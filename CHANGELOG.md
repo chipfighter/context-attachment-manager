@@ -2,6 +2,42 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.20.0] - 2026-12-21
+
+Codex can keep working through longer runs of screenshots and tool output, then retrieve an earlier image or the exact log lines it needs.
+
+### New
+
+- **Long screenshot sessions.** When Codex needs to resend a large conversation, CAM can leave out older screenshots in complete groups and remember those choices across reconnects. Recent screens and pinned originals take priority.
+- **Log retrieval.** In supported Codex tasks, CAM can replace eligible tool output with numbered excerpts. Codex can search the original or read specific lines without asking you to paste the log or rerun a command.
+- **Follow-up questions.** Recent screenshots can stay visible while you compare images or switch to writing. CAM uses existing usage reports to guide these decisions without sending extra prediction requests.
+
+### Fixes
+
+- Codex subagents that share a session with their parent can retrieve their own authorized images after CAM verifies the relationship.
+- After compaction, Codex checks which screenshots actually left the request before switching connections. A previous retrieval receipt no longer hides the only fetched copy when the retrieval tool becomes unavailable.
+- CAM checks whether reducing ordinary logs and screenshots frees enough room to keep error details intact.
+- Codex verifies inherited history in nested forks and defers loading large inline images. The updater also recognizes equivalent GitHub source URLs. Thanks to the contributors to [#37](https://github.com/chipfighter/context-attachment-manager/pull/37), [#38](https://github.com/chipfighter/context-attachment-manager/pull/38) and [#39](https://github.com/chipfighter/context-attachment-manager/pull/39).
+
+### After updating
+
+[Update CAM](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/INSTALL.md#update) and restart Codex so it can discover the new log reader. Automatic selection handles eligible requests without a new setting. Required content can still exceed the limits of the client or provider.
+
+### How we tested
+
+In a [live ten-turn review](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/eval/validation/retrieval/v20-pilot.md), Codex used CAM to recover the exact log line and original screenshot without hints. Stock Codex completed the task unattended. The CAM session reached the test controller's response limit after answer nine and completed the final handoff after a resume.
+
+We also ran Windows regressions, checked installation and upgrades, tested the SDK package in an isolated project and connected the Codex CLI to a simulated provider.
+
+<details>
+<summary>Live usage and offline replay details</summary>
+
+In the live GPT-6.2 Sol pair, total input fell 2.69% with CAM. Uncached input and output increased. At Standard rates the CAM run cost 1.1361 credits versus 0.9492 for stock Codex, a 19.69% increase including the resumed turn. These are usage-based equivalents for one task.
+
+In a synthetic 105-step task with a 3 MiB request limit, CAM finished the run. Without CAM, the request carrying screenshot 11 was rejected. Both completed at 64 MiB. These are transport results. They do not measure a live model's ability to choose tools.
+
+</details>
+
 ## [0.19.1] - 2026-12-18
 
 Stops Codex on Windows from repeatedly trying to refresh CAM after it is already up to date, avoiding the startup `os error 5` cache backup warning.
@@ -697,7 +733,7 @@ The plugin now works beyond Codex and Claude. Ten more agents leave earlier imag
 <details>
 <summary>Technical details</summary>
 
-- The code is now in three layers (docs/v0.11/plan.md): a core that knows no platform, the panel (Codex desktop and Claude Desktop only), and a thin adapter per platform. A layer test keeps them apart; 668 rewrite cases stay byte for byte what they were; one contract test checks each request-format translator: OpenAI Responses, OpenAI Chat Completions (new), Anthropic Messages and Gemini (new).
+- The code is now in three layers ([design notes](docs/history/v0.11/plan.md)): a core that knows no platform, the panel (Codex desktop and Claude Desktop only), and a thin adapter per platform. A layer test keeps them apart; 668 rewrite cases stay byte for byte what they were; one contract test checks each request-format translator: OpenAI Responses, OpenAI Chat Completions (new), Anthropic Messages and Gemini (new).
 - On the new agents the engine reads the images from the requests themselves, gives them ids by content, and keeps them in the data folder for `cam_view_image`. Automatic selection is always on; feature lines are off (a terminal would show them). A session is the one the agent's header names, else `x-cam-session` from our pi extension, else the first prompt.
 - `cam detect` reads the variables each agent sets for its shell commands (`CODEX_THREAD_ID`, `CLAUDECODE`, `CODEBUDDY`, `OPENCODE`, `GEMINI_CLI`, `PI_SESSION_ID`, `DSH_SHELL`, `QWEN_CODE`, `CLINE_ACTIVE`, `KILO`, `GOOSE_TERMINAL`); `cam connect <agent> --apply` writes the base URL and the MCP server into the agent's settings and records each changed value for `cam disconnect`. It never copies a settings file, since those often hold API keys. goose (YAML) and Cherry Studio (settings in the app) get printed steps.
 - DeepSeek Harness gets a dsh bundle that turns dsh's own `image-offload` row off and offloads earlier turns' images at each new turn, keeping dsh's over-budget offload as a fallback.
@@ -732,7 +768,7 @@ Long conversations keep their images. When Codex or Claude Code compacts a long 
 
 ### How we tested
 
-- A [long task in Claude Code](https://github.com/chipfighter/context-attachment-manager/blob/main/eval/long-task/README.md), with 51 images, two compactions and a fork: the model answered 19 of 20 questions about earlier images with the plugin. Without it, it answered all 20, because these images were files on disk it could read again; images pasted into the chat have no such copy.
+- A [long task in Claude Code](https://github.com/chipfighter/context-attachment-manager/blob/v0.19.0/eval/long-task/README.md), with 51 images, two compactions and a fork: the model answered 19 of 20 questions about earlier images with the plugin. Without it, it answered all 20, because these images were files on disk it could read again; images pasted into the chat have no such copy.
 - A real long session with 152 images, replayed turn by turn with two compactions: the model picked the right image for all 12 questions asked after them.
 - Unit tests, replays of real Codex and Claude sessions, a live test in Claude Desktop, and model tests in Codex (three checks failed, none because of this version's changes).
 
