@@ -66,10 +66,10 @@ export function codexManifest(missing: Described[], lang: Lang, groups: string[]
 // mode) as originals with their labels, in a user message. The same selection gives the same items, so the cached
 // prefix holds. No compaction item in the request: nothing changes.
 export function addCodexCompacted(items: Json[], listed: Described[], resend: Array<{ image: Described; url: string }>,
-  options: { lang?: Lang; auto?: boolean; groups?: string[][] } = {}): { items: Json[]; at: number | null } {
-  const { lang = "zh", auto = false } = options;
-  let at = -1;
-  items.forEach((item, position) => { if (item?.type === "compaction") at = position; });
+  options: { lang?: Lang; auto?: boolean; groups?: string[][]; after?: Json } = {}): { items: Json[]; at: number | null } {
+  const { lang = "zh", auto = false, after } = options;
+  let at = after ? items.indexOf(after) : -1;
+  if (at < 0) items.forEach((item, position) => { if (item?.type === "compaction" || item?.type === "context_compaction") at = position; });
   if (at < 0 || !listed.length) return { items, at: null };
   const sent = new Set(resend.map(({ image }) => image.id));
   const missing = listed.filter((image) => !sent.has(image.id));
@@ -93,6 +93,8 @@ export type RewriteOptions = {
   // Start the same-turn feature instructions with the compacted batch, even
   // when all of its originals have moved out of the input.
   restoredBatch?: boolean;
+  // Verified wire item marking the compaction boundary (opaque or local summary).
+  compactionMarker?: Json;
   // Automatic selection: the turn the request belongs to (core/plan.ts).
   auto?: PlanOptions<ImageRef>["auto"];
   // v0.8: the feature line note and an id label on every image sent.
@@ -113,12 +115,14 @@ export function rewriteItems(
   // Internal callers may already have scanned these exact occurrences.
   refs = findImages(items,typeof options!=="string" && options.allowRef),
 ): { items: Json[]; report: RewriteReport } {
-  const { lang = "zh", copies = new Map<string, string>(), auto, features = false, generated, restoredBatch, featureAfterTools }: RewriteOptions = typeof options === "string" ? { lang: options } : options;
+  const { lang = "zh", copies = new Map<string, string>(), auto, features = false, generated, restoredBatch, compactionMarker, featureAfterTools }: RewriteOptions = typeof options === "string" ? { lang: options } : options;
   // A copy the model fetched this turn is known by the line our fetch tool writes before it.
   const shared = features && auto?.sharedInstructions;
   const plan = planRewrite(refs, describe, unchecked, pixelHash, { lang, copies,
     auto: auto && { ...auto, sharedInstructions: shared }, features, fetched: (ref) => !!ref.fetchedId });
-  const marker = restoredBatch && features ? items.findLastIndex(i => i?.type === "compaction") : -1;
+  const marker = restoredBatch && features
+    ? (compactionMarker ? items.indexOf(compactionMarker) : items.findLastIndex(i => i?.type === "compaction" || i?.type === "context_compaction"))
+    : -1;
   if (!plan.changed && marker < 0) return { items, report: plan.report };
   if (shared && auto?.numberedScreens) compactScreenshotRuns(items, refs, plan, lang);
 

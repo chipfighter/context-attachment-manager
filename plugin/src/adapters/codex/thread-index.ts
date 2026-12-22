@@ -40,7 +40,7 @@ type CodexCopy = FetchedCopy & { compacted?: boolean; alias?: string };
 export type ThreadIndex = Omit<SessionIndex<IndexedImage>, "copies"> & {
   copies: Map<string, CodexCopy>;
   aliases?: Map<string, IndexedImage>;
-  compaction?: { before: number; notes: Map<string, Notes> };
+  compaction?: { before: number; notes: Map<string, Notes>; marker?: Json };
   requestAmbiguous?: boolean;
   requestTurn?: { start: number; disabled: string[] | null; compactions?: number[]; compactionThrough?: number };
   // Original item positions of earlier turns still visible after the last

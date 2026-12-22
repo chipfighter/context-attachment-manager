@@ -199,3 +199,17 @@ test("an old main-task tool invocation cannot read later calls or later turns", 
   assert.equal(s.fetch("IMG-002", THREAD, "t1").isError, true);
   assert.equal(s.fetch("IMG-002", THREAD, "t2").content[1].data, blue.toString("base64"));
 });
+
+test("a side chat inherits a unique local compaction without exposing later source images", t => {
+  const summaryText = "Local summary of turn 1";
+  const summary = { type: "message", role: "user", content: [{ type: "input_text", text: summaryText }] };
+  const s = fixture(t, record(a) + line("compacted", { message: summaryText, replacement_history: [summary] }) + turn("t2") + record(b));
+  const firstReply = s.send(summary);
+  assert.doesNotMatch(firstReply.body.toString(), /IMG-002|b\.png/);
+  assert.equal(s.fetch("IMG-001").content[1].data, red.toString("base64"));
+  assert.equal(s.fetch("IMG-002").isError, true);
+  s.select(false, true);
+  const replay = s.send(summary, call, output);
+  assert.deepEqual(replay.report.copies, ["IMG-001"]);
+  assert.ok(!replay.body.toString().includes(red.toString("base64")));
+});

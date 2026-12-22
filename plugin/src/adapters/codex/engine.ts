@@ -99,7 +99,9 @@ function lastMissingReply(index: ThreadIndex, input: Json[]): number {
   const records = (item: Json): string[] => item?.type === "message" && item.role === "assistant" && Array.isArray(item.content)
     ? item.content.flatMap((part: Json) => part?.type === "output_text" && typeof part.text === "string" &&
       part.text.includes("(cam") ? [part.text] : []) : [];
-  const wire = input.slice(input.findLastIndex(item => item?.type === "compaction") + 1).flatMap(records);
+  const marker = index.compaction?.marker ? input.indexOf(index.compaction.marker)
+    : input.findLastIndex(item => item?.type === "compaction" || item?.type === "context_compaction");
+  const wire = input.slice(marker + 1).flatMap(records);
   const items = index.items ?? [];
   const start = index.compaction?.before ?? 0;
   let seen = 0, missing = -1;
@@ -143,7 +145,7 @@ export function rewriteBody(original: Buffer, encoding: string | undefined, thre
   // Reuse it as the capacity check. Restorations or handoffs can expand
   // the request substantially and must be priced on the first pass.
   const quick = budget && !budget.confirmedOnly && decoded.length <= budget.limit &&
-    !options.handoff && Array.isArray(input) && !input.some((item:Json) => item?.type === "compaction")
+    !options.handoff && Array.isArray(input) && !input.some((item:Json) => item?.type === "compaction" || item?.type === "context_compaction")
     ? {...budget,confirmedOnly:true} : undefined;
   const rewrite = (amount?: ReplayBudget) => rewriteCodexInput({ json, text }, threadId, sessionsDir, dir,
     turnId, forkedFrom, undefined, options.resumeGroups, options.handoff, undefined, amount);
@@ -439,6 +441,7 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
     generated: generated && { anchors: generated.anchors,
       earlierTools: end => new Set(inTurnOut(index, current, selection.pinned ?? {}, () => batches(end))) },
     restoredBatch: generated?.restoredBatch,
+    compactionMarker: index.compaction?.marker,
     ...(selection.auto ? { auto: { currentTurn: current, numberedScreens: primary, sharedInstructions, temporary } } : {}) },requestImages);
   const { report } = rewritten;
   const needed = features && index.compaction ?
@@ -477,7 +480,7 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
     for (const image of needed.resend) allowed.delete(image.id);
     const groups = selection.auto && !origin ? screenshotGroups(index, allowed,
       new Set(Object.values(selection.pinned ?? {}).map(pin => pin.id))).map(group => group.map(image => image.id)) : [];
-    const added = addCodexCompacted(items, listed, resend, { lang: currentLang(), auto: !!selection.auto, groups });
+    const added = addCodexCompacted(items, listed, resend, { lang: currentLang(), auto: !!selection.auto, groups, after: index.compaction?.marker });
     if (added.at !== null) {
       manifest = allowed;
       items = added.items;

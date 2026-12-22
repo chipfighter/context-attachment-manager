@@ -216,3 +216,148 @@ test("a hosted generation at the end of the request still has its own occurrence
   assert.equal(index.images[0].replaceable, false);
   assert.deepEqual(s.send([first, hosted]).report.replaced, []);
 });
+
+test("local compaction without an opaque compaction item keeps indexing and omitting post-compaction screenshots", t => {
+  const shot = (id: string, bytes: Buffer) => [
+    { type: "function_call", name: "screenshot", call_id: id, arguments: "{}" },
+    { type: "function_call_output", call_id: id, output: [output(bytes)] },
+  ];
+  const dev = { type: "message", role: "developer", content: [{ type: "input_text", text: "system" }] };
+  const upload = {
+    type: "message", id: "msg_u1", role: "user",
+    content: [{ type: "input_text", text: "refs" }, output(red), output(blue)],
+    internal_chat_message_metadata_passthrough: { turn_id: "t1" },
+  };
+  const pre = Array.from({ length: 16 }, (_, i) => shot("pre_" + i, i % 2 ? blue : red)).flat();
+  const s = task(t, record(upload, ...pre));
+  const before = s.send([dev, upload, ...pre]);
+  assert.equal(before.report.unknown, undefined);
+  assert.equal(before.report.replaced.length, 10);
+
+  const summaryText = "Another language model started to solve this problem and produced a summary.\nDone so far.";
+  const summary = {
+    type: "message", role: "user",
+    content: [{ type: "input_text", text: summaryText }],
+    internal_chat_message_metadata_passthrough: { turn_id: "t1" },
+  };
+  const replacement = [dev, upload, summary];
+  const post = Array.from({ length: 18 }, (_, i) => shot("post_" + i, i % 2 ? red : blue)).flat();
+  s.add(line("compacted", { message: summaryText, replacement_history: replacement }) + record(...post));
+
+  const wire = [...replacement, ...post];
+  const index = s.request(wire);
+  assert.equal(index.requestAmbiguous, undefined);
+  assert.equal(index.images.length, 2 + 16 + 18);
+  assert.equal(index.compaction?.marker, summary);
+
+  const after = s.send(wire);
+  assert.equal(after.report.unknown, undefined);
+  assert.equal(after.report.images, 20);
+  // 16 compacted + 18 live = 34 tool images -> retire 20 (all 16 compacted + first 4 live).
+  assert.equal(after.report.replaced.length, 4);
+  const sent = JSON.parse(after.body.toString("utf8")).input as Json[];
+  const summaryAt = sent.findIndex(item => item.role === "user" && item.content?.[0]?.text === summaryText);
+  assert.ok(summaryAt >= 0);
+  assert.equal(after.report.compacted?.at, summaryAt);
+  assert.equal(after.report.compacted?.listed, 16);
+  assert.equal(sent[summaryAt + 1]?.role, "developer");
+  assert.match(sent[summaryAt + 1]?.content?.[0]?.text ?? "", /IMG-003/);
+
+  // Adding 3 more live screenshots reaches 37 total -> retire 30 (all 16 compacted + 14 live).
+  const more = Array.from({ length: 3 }, (_, i) => shot("post_" + (18 + i), i % 2 ? red : blue)).flat();
+  s.add(record(...more));
+  const later = s.send([...wire, ...more]);
+  assert.equal(later.report.unknown, undefined);
+  assert.equal(later.report.images, 23);
+  assert.equal(later.report.replaced.length, 14);
+
+  // A pre-compaction retry without the local summary still stops before the compaction.
+  const preRetry = s.request([dev, upload, ...pre]);
+  assert.equal(preRetry.compaction, undefined);
+  assert.equal(preRetry.images.length, 18);
+});
+
+test("local compaction with additional_tools, developer messages and a zero-image first post-compaction request", t => {
+  const shot = (id: string, bytes: Buffer) => [
+    { type: "function_call", name: "screenshot", call_id: id, arguments: "{}" },
+    { type: "function_call_output", call_id: id, output: [output(bytes)] },
+  ];
+  const pre = Array.from({ length: 16 }, (_, i) => shot("s_" + i, i % 2 ? blue : red)).flat();
+  const s = task(t, record(first, ...pre));
+  const summaryText = "SUMMARY";
+  const summary = { type: "message", role: "user", content: [{ type: "input_text", text: summaryText }] };
+  const replacement = [
+    { type: "additional_tools", role: "developer" },
+    { type: "message", role: "developer", content: [{ type: "input_text", text: "dev 1" }] },
+    { type: "message", role: "developer", content: [{ type: "input_text", text: "dev 2" }] },
+    { type: "message", role: "developer", content: [{ type: "input_text", text: "dev 3" }] },
+    { type: "message", role: "developer", content: [{ type: "input_text", text: "dev 4" }] },
+    { type: "message", role: "user", content: [{ type: "input_text", text: "context" }] },
+    first,
+    summary,
+  ];
+  s.add(line("compacted", { message: summaryText, replacement_history: replacement }));
+
+  // First post-compaction request: inputItems=8, images=0, same turn_id.
+  const initialIndex = s.request(replacement);
+  assert.equal(initialIndex.requestAmbiguous, undefined);
+  assert.equal(initialIndex.compaction?.marker, summary);
+  const initialSent = s.send(replacement);
+  assert.equal(initialSent.report.images, 0);
+  assert.equal(initialSent.report.unknown, undefined);
+  assert.equal(initialSent.report.compacted?.at, 7);
+  assert.equal(initialSent.report.compacted?.listed, 16);
+
+  // Subsequent same-turn tool screenshots remain known and automatically omitted.
+  const post = Array.from({ length: 21 }, (_, i) => shot("p_" + i, i % 2 ? red : blue)).flat();
+  s.add(record(...post));
+  const later = s.send([...replacement, ...post]);
+  assert.equal(later.report.images, 21);
+  assert.equal(later.report.unknown, undefined);
+  assert.equal(later.report.replaced.length, 14);
+});
+
+test("sequential local compactions isolate retries and reject repeated or pre-existing summary anchors", t => {
+  const summary = (text: string) => ({ type: "message", role: "user", content: [{ type: "input_text", text }] });
+  const localCompact = (text: string, ...items: Json[]) =>
+    line("compacted", { message: text, replacement_history: [...items, summary(text)] });
+  const s1 = "Summary one";
+  const s2 = "Summary two";
+  const start = [first, ...a];
+  const s = task(t, record(...start));
+  const original = s.send(start);
+
+  s.add(record(assistant("[//]: # (cam IMG-001 left)")) + localCompact(s1, first));
+  const afterFirst = s.send([first, summary(s1)]);
+  assert.deepEqual(afterFirst.report.compacted?.resent, ["IMG-001"]);
+
+  s.add(record(...b, assistant("[//]: # (cam IMG-001 corrected: right)")) + localCompact(s2, first));
+  assert.ok(s.send(start).body.equals(original.body));
+  assert.ok(s.send([first, summary(s1)]).body.equals(afterFirst.body));
+  assert.equal(s.request([first, summary(s1)]).compaction?.notes.get("IMG-001")?.line, "left");
+  assert.equal(s.request([first, summary(s2)]).compaction?.notes.get("IMG-001")?.line, "right");
+
+  // Duplicate local compaction summary is ambiguous and cannot select a boundary.
+  s.add(localCompact(s2, first));
+  const dup = s.request([first, summary(s2)]);
+  assert.equal(dup.requestAmbiguous, true);
+  assert.equal(dup.compaction, undefined);
+
+  // A summary whose text already appeared as a pre-compaction message cannot trigger local matching.
+  const reused = task(t, record(first, ...a) + line("compacted", { message: "generate", replacement_history: [first] }) + record(...b));
+  const retry = reused.request([first, ...a]);
+  assert.equal(retry.compaction, undefined);
+  assert.equal(retry.images.length, 1);
+});
+
+test("context_compaction opaque items align and require the same compaction item type", t => {
+  const ctx = { type: "context_compaction", id: "cmp_ctx", encrypted_content: "opaque-ctx" };
+  const s = task(t, record(first, ...a) + compact(first, ctx) + record(...b));
+  const ok = s.request([first, ctx, ...b]);
+  assert.equal(ok.requestAmbiguous, undefined);
+  assert.equal(ok.images.length, 2);
+  assert.equal(ok.compaction?.before, 3);
+  const wrongType = s.request([first, { ...ctx, type: "compaction" }, ...b]);
+  assert.equal(wrongType.requestAmbiguous, true);
+  assert.equal(wrongType.compaction, undefined);
+});

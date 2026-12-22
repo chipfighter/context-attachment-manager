@@ -125,7 +125,10 @@ export function inferRecalled(items: Json[], refs: ImageRef[], images: IndexedIm
 export function inferSideRecalled(items: Json[], refs: ImageRef[], index: ThreadIndex) {
   let marker = -1;
   if (index.compaction) {
-    for (let i = items.length - 1; i >= 0; i--) if (items[i]?.type === "compaction") { marker = i; break; }
+    marker = index.compaction.marker ? items.indexOf(index.compaction.marker) : -1;
+    if (marker < 0) {
+      for (let i = items.length - 1; i >= 0; i--) if (items[i]?.type === "compaction" || items[i]?.type === "context_compaction") { marker = i; break; }
+    }
   }
   const positions = new Map<string, number>();
   for (const ref of refs) {

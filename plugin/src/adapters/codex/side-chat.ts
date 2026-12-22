@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sessionKeyOf } from "../../core/selection.ts";
-import { inheritedEnd } from "./request-index.ts";
+import { inheritedCompaction } from "./request-index.ts";
 import { buildIndex, readVerifiedThreadHistory, type ThreadIndex } from "./thread-index.ts";
 
 function fingerprint(index: ThreadIndex): string {
@@ -29,9 +29,11 @@ export function sideChatIndex(sessionsDir: string, dir: string, threadId: string
   const history = readVerifiedThreadHistory(sessionsDir, origin);
   if (saved && saved.end > history.length) throw new Error("missing inherited records");
   if (saved) history.length = saved.end;
-  const end = input ? inheritedEnd(history, input) : history.length;
+  const inherited = input ? inheritedCompaction(history, input) : { end: history.length };
+  const end = inherited.end;
   if (saved && saved.end !== end) throw new Error("unverified side chat prefix");
   const index = buildIndex(origin, history.slice(0, end), { chronologicalNames: true, strict: true });
+  if (index.compaction && inherited.marker) index.compaction.marker = inherited.marker;
   // Freeze even an empty prefix. Later the two branches could happen to
   // receive the same upload and text without sharing that occurrence.
   const digest = fingerprint(index);
