@@ -2,6 +2,22 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.20.1] - 2026-12-23
+
+Fixes Codex automatic image omission stopping after context compaction on custom Responses endpoints.
+
+### Fixes
+
+- **Codex custom endpoint compaction ([#40](https://github.com/chipfighter/context-attachment-manager/issues/40)).** Custom Responses endpoints use Codex local compaction, which writes a `replacement_history` ending in a summary user message (`payload.message`) without an opaque `type: "compaction"` item. CAM now verifies and matches unique local compaction replacement prefixes (as well as `type: "context_compaction"` markers) in `requestIndex()` and side-chat inheritance, keeps indexing post-compaction tool-result screenshots so automatic omission continues working, and anchors pre-compaction manifests and pinned resends right after the matched summary item. Pre-compaction retries and ambiguous or repeated boundaries remain strictly isolated.
+
+### After updating
+
+[Update CAM](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.1/INSTALL.md#update) and restart Codex. No configuration changes are needed.
+
+### How we tested
+
+Added offline regressions covering local compaction with `additional_tools` / `developer` messages, zero-image first post-compaction requests, continued same-turn automatic screenshot omission, sequential local compactions with retry isolation, ambiguous/reused summaries, `context_compaction` items, and side-chat inheritance, and verified the full offline test suite and release checks on Windows.
+
 ## [0.20.0] - 2026-12-21
 
 Codex can keep working through longer runs of screenshots and tool output, then retrieve an earlier image or the exact log lines it needs.
