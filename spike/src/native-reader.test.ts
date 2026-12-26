@@ -153,6 +153,10 @@ test("main-thread audio returns a native MCP block without a grant and refuses i
   const meta = { threadId: THREAD, itemId: call.id, callId: "nested", plugin_id: PLUGIN_ID, [turnKey]: context };
   const read = (args = {}, claims: Json = meta) => callTool(name, { id, ...args }, claims, sessions);
   assert.deepEqual(read(), { isError: false, content: [{ type: "audio", data, mimeType: "audio/wav" }] });
+  const resumed = { ...context, turn_trigger: "resume_interrupted_task" };
+  assert.deepEqual(read({}, { ...meta, [turnKey]: resumed }), read());
+  assert(read({}, { ...meta, [turnKey]: { ...resumed, root_turn_id: "other" } }).isError);
+  assert(read({}, { ...meta, [turnKey]: { ...resumed, parent_thread_id: THREAD } }).isError);
   assert.equal(Buffer.from(read({ startMs: 1, endMs: 11 }).content[0].data, "base64").length, 44 + 320);
   for (const claims of [{}, { threadId: THREAD }, { ...meta, sessionId: "other" }, { ...meta, plugin_id: "other" },
     { ...meta, call_id: "other" }, { ...meta, itemId: "missing" }, { ...meta, parent_thread_id: THREAD },

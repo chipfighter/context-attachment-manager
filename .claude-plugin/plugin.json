@@ -1,7 +1,7 @@
 {
   "name": "codex-attachment-manager",
   "displayName": "Context Attachment Manager",
-  "version": "0.21.0",
+  "version": "0.21.1",
   "description": "Keep older images and PDFs as short references. Claude can retrieve originals when needed. With CAM in Codex too, continuing a design in the same folder can send descriptions, decisions and requested PNGs to the other provider.",
   "author": {
     "name": "chipfighter"

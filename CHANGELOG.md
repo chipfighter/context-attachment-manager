@@ -2,6 +2,25 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.21.1] - 2026-12-26
+
+Resuming an interrupted Codex task could resend earlier audio clips on every request, making uploads unnecessarily large.
+
+### Fix
+
+Resumed main tasks now follow the same audio rules as ordinary messages. With Auto-select and the audio reader available, CAM replaces eligible earlier clips with references and lets Codex replay them on demand. New clips still go through in full.
+
+### After updating
+
+[Update CAM](https://github.com/chipfighter/context-attachment-manager/blob/v0.21.1/INSTALL.md#update), fully quit Codex, and reopen the original conversation. No configuration changes are needed.
+
+<details>
+<summary>Verification</summary>
+
+Offline tests cover compressed HTTP uploads, WebSocket replay after compaction, and audio retrieval through MCP. They also check that prediction requests, subagents, and conflicting task identities cannot use the main task's audio reader.
+
+</details>
+
 ## [0.21.0] - 2026-12-26
 
 Codex can replay a clip from the conversation without sending every earlier recording with each request.
