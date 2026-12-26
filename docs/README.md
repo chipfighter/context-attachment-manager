@@ -13,14 +13,23 @@
 例如，核对某次发布之后新增了什么，可把下面的标签换成实际目标。先确认标签在本地存在，比较提交后再看未提交改动。
 
 ```sh
-git log --oneline v0.19.1..HEAD
-git diff v0.19.1 -- plugin/src sdk/src
+git log --oneline v0.20.1..HEAD
+git diff v0.20.1 -- plugin/src sdk/src
 ```
 
 <a id="plans"></a>
 ## 方案状态
 
-v0.20.0 的[方案和实验](history/v0.20/plan.md)、[任务清单](history/v0.20/tasks.md)与[验收记录](history/v0.20/acceptance.md)已归档。现行规则见[产品规格](spec.md)，实测范围与限制见[评测索引](../eval/README_CN.md)。
+### v0.21 工作树
+
+| 场景 | 当前默认行为 | 验证范围与待办 |
+| --- | --- | --- |
+| Codex 对话内的音频 | 主任务开启自动选择且可用 `cam_read_audio` 时，可从原始记录回听，无需项目授权。 | [同轮与压缩后回听](../eval/validation/retrieval/native-audio_CN.md)已核对原声字节。宿主未记录的音频无法恢复。 |
+| Codex 项目 WAV | 默认关闭。授权后，官方 Astra 主任务可在自动模式下用 [`cam_listen`](../eval/validation/retrieval/codex-c3_CN.md) 试听。完整 HTTP 请求按组换批，满 10 组后保留最近 2 组，另保护有效对比组。 | [C4](../eval/validation/retrieval/codex-c4_CN.md) 修正交付标记后待复测模型总结和缓存。[C5 的 WS 音频增量](../eval/validation/retrieval/codex-c5_CN.md)仅做过离线验证，默认关闭。 |
+| Codex 项目 MP4 | 需单独授权，可在面板保存版本、回看与比较。向模型发送受控视频片段默认关闭。 | [C6](../eval/validation/retrieval/codex-c6_CN.md) 已离线核对画面和原声，待验证线上模型的音画同步判断。 |
+| Antigravity App | 同轮保留完整音视频。下一问可省略符合重读条件的 `read_file` 整段 MP3、MP4，发现同名换版或重读失败时保留原件。 | [A1](../eval/validation/retrieval/antigravity-a1_CN.md) 已做离线回放，待在当前 App 验证工具调用和实际用量。 |
+
+[v0.21 阶段方案](history/v0.21/plan.md)已归档。[后续设想](history/v0.21/tasks.md)中的 Antigravity 旧版与区间回读（A2）、跨端共享决定（X1）和按需核对音视频（X2）尚未实现。现有图片交接权限不覆盖音视频。更早的方案见[历史索引](history/README.md)。
 
 ## 修改文档
 

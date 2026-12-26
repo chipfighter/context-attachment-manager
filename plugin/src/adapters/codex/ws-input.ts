@@ -5,10 +5,6 @@ import { createHash } from "node:crypto";
 import { hasUnsafeInteger } from "../../core/engine/transport.ts";
 import { knownImageDigest } from "../../core/images.ts";
 import type { CheckOmissions } from "./request-reader.ts";
-import { extendScreens, recordScreens, screenBoundary, type StageScreens } from "./screen-continuity.ts";
-import { screenTrace, type ScreenTrace } from "./screen-cache.ts";
-import type { CacheObserver } from "../../core/cache-feedback.ts";
-import { codexObserver } from "./cache-samples.ts";
 import { inTurnOut, KEEP_IN_TURN } from "../../core/session.ts";
 import type { Selection } from "../../core/selection.ts";
 import { findImages, type ImageRef } from "../protocols/openai-responses/images.ts";
@@ -25,6 +21,8 @@ import { buildIndex, readVerifiedThreadHistory, sessionMetaOf, type Parsed, type
 type Json = Record<string, any>;
 export type WsContext = {
   threadId: string; turnId: string; sessionsDir: string; dir: string;
+  // A conflicting socket or frame identity disables only the audio reader.
+  native?: boolean;
   calls?: readonly string[];
   featureAfterTools?: boolean;
   // Supplied by the bridge, never by a client frame. Decoded bytes.
@@ -32,8 +30,6 @@ export type WsContext = {
   // Decoded full replay budget supplied by the host, independent of the raw decoder.
   fullLimit?: number;
   stageReplay?: (confirm: () => void) => void;
-  stageScreens?: StageScreens;
-  meter?: (observer:CacheObserver)=>void;
   confirmedOnly?: boolean;
   checkOmissions?: CheckOmissions;
   // In-memory transport experiment only. Never take policy from JSON.
@@ -49,9 +45,6 @@ export type WsPrefix = {
   // Current-turn screenshots already replaced in a confirmed full replay.
   // Independent of the normal 15/25/... schedule and its retry fingerprint.
   omitted?: ReadonlySet<string>;
-  screensEnabled?: boolean;
-  screenTrace?: ScreenTrace;
-  afterAssistant?: ScreenTrace;
   // Only a completed, unmodified text response on this very socket can
   // fill in answer. No transcript or response ID is kept in this proof.
   text?: { settings:string; request:string; answer?:string };
@@ -401,11 +394,7 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
     const selection = fingerprint(saved);
     if (delta && previous?.selection !== selection) return reject("selection changed");
     const history = readVerifiedThreadHistory(sessionsDir, threadId);
-    const trace=ctx.stageScreens?screenTrace(json,delta?previous?.afterAssistant??previous?.screenTrace:undefined,
-      delta?undefined:screenBoundary(dir,threadId)):undefined;
-    const prefix = { threadId, turnId, selection, ...(trace?{screenTrace:trace}:{}) };
-    const meter=trace&&ctx.meter?codexObserver("ws",dir,saved,json,trace):undefined;
-    if(meter)ctx.meter?.(meter);
+    const prefix = { threadId, turnId, selection };
     if (!delta) {
       const index = requestIndex(threadId, history, input, turnId);
       if (!index.requestTurn || index.requestAmbiguous) return pending();
@@ -421,9 +410,9 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
       if (!through || index.turnNumbers.get(turnId) !== index.turns) return pending();
       const next = { ...json };
       const { changed, report } = rewriteIndexedInput(next, index, saved, sessionsDir, turnId, null, {
+        nativeDir: ctx.native === false ? undefined : dir,
         featureAfterTools: ctx.featureAfterTools, checkOmissions: ctx.checkOmissions, budget: ctx.fullLimit && ctx.stageReplay
-          ? { dir, limit: ctx.fullLimit, group: "ws", stage: ctx.stageReplay, stageScreens:ctx.stageScreens,
-              screenTrace:trace, cacheObserver:meter,confirmedOnly:ctx.confirmedOnly } : undefined });
+          ? { dir, limit: ctx.fullLimit, group: "ws", stage: ctx.stageReplay, confirmedOnly: ctx.confirmedOnly } : undefined });
       if (report.skipped === "full replay exceeds limit") return reject(report.skipped);
       if (report.skipped || report.historyUnavailable || !report.auto) return reject("full rewrite failed");
       if (report.images !== imageCount(input)) return reject("unsupported image");
@@ -459,13 +448,9 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
       return { ok: true, changed, json: next, report,
         prefix: { ...prefix, through, attemptedImage, features: report.featureAt !== undefined, ...(text?{text}:{}),
           sharedInstructions: !index.requestTurn.disabled?.some(id => id.split("@")[0] === "codex-attachment-manager"),
-          ...(ctx.stageScreens && index.requestTurn.disabled ? {screensEnabled:true} : {}),
           pages: pagesThrough(history, through), ...(omitted?.size ? { omitted } : {}), ...batch } };
     }
     const prior = previous!;
-    // An assistant response belongs only between two successive inputs.
-    // Do not propagate it again when the next prefix spreads the prior.
-    const continued={...prior,...prefix,afterAssistant:undefined};
     if (history.length < prior.through || prior.pages.some(({ at, record }) => record.deref() !== history[at])) {
       return reject("history changed");
     }
@@ -474,7 +459,7 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
       if (!through) return pending();
       if (through<0) return reject("unverified text turn");
       return {ok:true,changed:false,json,report:{auto:true,images:0,replaced:[],locked:[],sentImageHashes:[]},
-        prefix:{...continued,turnId,through,pages:pagesThrough(history,through,prior),text:{...prior.text!,answer:undefined},
+        prefix:{...prior,turnId,through,pages:pagesThrough(history,through,prior),text:{...prior.text!,answer:undefined},
           replayBytes:prior.replayBytes+replayFloor(input)}};
     }
     if (prior.text?.answer) return reject("completed text turn");
@@ -490,18 +475,14 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
     const recorded = findImages(results);
     if (recorded.length !== refs.length || refs.length !== imageCount(input) ||
       refs.some((ref, i) => ref.item !== recorded[i].item || !same(ref, recorded[i]))) return reject("image mismatch");
-    if(!refs.length&&trace&&ctx.stageScreens&&prior.sharedInstructions&&prior.screensEnabled)
-      extendScreens(dir,threadId,prior.screenTrace,trace,ctx.stageScreens);
     if (!refs.length) return { ok: true, changed: false, json, report: { auto: true, images: 0, replaced: [], locked: [], sentImageHashes: [] },
-      prefix: { ...continued, through, pages, replayBytes: prior.replayBytes + replayFloor(input),
+      prefix: { ...prior, through, pages, replayBytes: prior.replayBytes + replayFloor(input),
         fixedBytes: prior.fixedBytes + toolFloor(input) } };
     const index = buildIndex(threadId, history.slice(0, through), { strict: true, chronologicalNames: true });
     if (index.turnNumbers.get(turnId) !== index.turns) return reject("turn changed");
     const pinned = canonicalSelection(index, saved).pinned ?? {};
     if (refs.some(ref => (index.byKey.get(ref.key) ?? index.copies.get(ref.key))?.turn !== index.turns)) return reject("image mismatch");
     const {batch,covered:satisfied} = screens(index, input, pinned, refs, prior);
-    if(trace&&prior.screenTrace&&ctx.stageScreens && prior.sharedInstructions && prior.screensEnabled)
-      recordScreens(dir,index,saved,refs,ctx.stageScreens,trace,prior.screenTrace);
     // Never break a usable delta just to ask for a full frame that cannot
     // pass our own decoder. This does not authorize any new original. A
     // subsequent full request independently runs the usual selection.
@@ -531,6 +512,6 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
         cannotFit ? "required replay exceeds target" : "transport trial" } : {}),
       sentImageHashes: report.sentContentIds.map(id => id.slice(0, 16)), ...(featureAt !== undefined ? { featureAt } : {}) };
     return { ok: true, changed: at !== undefined, json: at === undefined ? json : { ...json, input: items }, report: summary,
-      prefix: { ...continued, through, pages, features: prior.features || at !== undefined, ...batch } };
+      prefix: { ...prior, through, pages, features: prior.features || at !== undefined, ...batch } };
   } catch { return reject("history unavailable"); }
 }

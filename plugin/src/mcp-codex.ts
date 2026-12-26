@@ -3,6 +3,10 @@
 // Input: MCP tool calls and resource reads from Codex. Output: panel state, images, and fetched originals.
 
 import { join } from "node:path";
+import { audioPublisher } from "./adapters/codex/audio-announcement.ts";
+import { callListen, listenDeclaration, callViewClip, viewClipDeclaration } from "./audio-rpc.ts";
+import { videoAvailable } from "./core/media/enabled.ts";
+import { panelVideoAsync, videoPanelDeclaration } from "./adapters/codex/video-panel.ts";
 import { bindThread, isUserThread, newThreads, resolveThread } from "./adapters/codex/binding.ts";
 import { codexHome } from "./adapters/codex/codexconfig.ts";
 import { PLUGIN_ID } from "./adapters/codex/install.ts";
@@ -10,7 +14,10 @@ import { currentLang, rememberLang } from "./adapters/codex/language.ts";
 import { applySelection, imageFor, loadPanelState } from "./adapters/codex/panel.ts";
 import { effectiveSelection, sideChatSelection } from "./adapters/codex/selection.ts";
 import { loadFetchIndex } from "./adapters/codex/request-index.ts";
-import { announceLogReader, logToolFor, readLog } from "./adapters/codex/tool-logs.ts";
+import { announceReaders } from "./adapters/codex/history-readers.ts";
+import { logToolFor, readLog } from "./adapters/codex/tool-logs.ts";
+import { nativeToolFor } from "./adapters/codex/native-reader.ts";
+import { nativeOwner, readNativeAudio } from "./adapters/codex/native-audio.ts";
 import { sideChatIndex } from "./adapters/codex/side-chat.ts";
 import { connectDirectly, useEngine, usesEngine } from "./adapters/codex/setup.ts";
 import { hasRollout, readThreadHistory, sessionMetaOf, sideChatOrigin, verifiedImages, type ThreadIndex } from "./adapters/codex/thread-index.ts";
@@ -39,7 +46,7 @@ const APP_ONLY = { ui: { visibility: ["app"] } };
 // The tool list speaks the language at the moment Codex starts this service (language.ts). Codex keeps it: desktop 26.924
 // shares it between tasks for up to 30 minutes and ignores notifications that it changed, so after the user changes
 // Codex's language the tab's title follows once Codex restarts.
-export function toolsFor(lang: Lang) {
+export function toolsFor(lang: Lang, audio = false, videoPanel = false, video = false) {
   // Codex already puts full usage instructions next to the first image.
   // Keep discovery useful on hosts that inline every function declaration.
   const images=fetchToolFor(lang);
@@ -102,6 +109,10 @@ export function toolsFor(lang: Lang) {
     },
     images,
     logToolFor(lang),
+    nativeToolFor(lang),
+    ...(audio ? [listenDeclaration(lang)] : []),
+    ...(videoPanel ? [videoPanelDeclaration(lang==="zh")] : []),
+    ...(video ? [viewClipDeclaration(lang)] : []),
   ];
 }
 export const TOOLS = toolsFor("zh");
@@ -184,23 +195,44 @@ function newTasks(sessionsDir: string, shown: unknown): Json[] {
   });
 }
 
+// A reader is scoped to the model's own turn. Panel bindings and arguments
+// cannot select a different thread. Older clients omit optional aliases.
+function readerThread(sessionsDir: string, meta: Json, turn: Json, audio: boolean): string | undefined {
+  const thread = turn?.thread_id;
+  if (typeof thread !== "string" || !THREAD_ID.test(thread) || typeof turn.turn_id !== "string" || !turn.turn_id ||
+      meta.threadId !== thread || ("plugin_id" in meta && meta.plugin_id !== PLUGIN_ID)) return;
+  const local = sessionMetaOf(sessionsDir, thread);
+  if (!local || !isUserThread(local) || sideChatOrigin(thread, null, sessionsDir)) return;
+  if (audio && (local.id !== thread || ![meta, turn, local].every(source => nativeOwner(thread, source)))) return;
+  for (const source of [meta, turn]) {
+    if (["threadId", "thread_id", "sessionId", "session_id"].some(k => source[k] != null && source[k] !== thread) ||
+        ["forked_from_thread_id", "parent_thread_id", "subagent_kind", "x-codex-parent-thread-id", "x-openai-subagent"]
+          .some(k => source[k] != null)) return;
+    if (["turnId", "turn_id"].some(k => source[k] != null && source[k] !== turn.turn_id)) return;
+    if (audio && (["pluginId", "plugin_id"].some(k => k in source && source[k] !== PLUGIN_ID) ||
+        ["itemId", "item_id"].some(k => k in source && source[k] !== meta.itemId) ||
+        ["callId", "call_id"].some(k => k in source && source[k] !== meta.callId) ||
+        (source.root_turn_id != null && source.root_turn_id !== turn.turn_id))) return;
+  }
+  return thread;
+}
+
 export function callTool(name: string, args: Json, meta: Json | undefined, sessionsDir = join(codexHome(), "sessions")): Json {
-  if (name === "cam_read_log") {
-    const unavailable = { isError:true,content:[{type:"text",text:"Log or requested range unavailable."}] };
+  if (name === "cam_read_log" || name === "cam_read_audio") {
+    const audio = name === "cam_read_audio";
+    const text = audio ? "Audio or requested range unavailable." : "Log or requested range unavailable.";
+    const unavailable = { isError:true,content:[{type:"text",text}] };
     try {
       const turn = meta?.["x-codex-turn-metadata"];
-      const thread = turn?.thread_id;
-      if (typeof thread!=="string" || !THREAD_ID.test(thread) || typeof turn.turn_id!=="string" || !turn.turn_id ||
-          !meta || meta.threadId!==thread || ("plugin_id" in meta && meta.plugin_id!==PLUGIN_ID)) return unavailable;
-      for (const source of [meta,turn]) {
-        if (["threadId","thread_id","sessionId","session_id"].some(k=>source[k]!=null&&source[k]!==thread) ||
-            ["turnId","turn_id"].some(k=>source[k]!=null&&source[k]!==turn.turn_id) ||
-            ["forked_from_thread_id","parent_thread_id","subagent_kind","x-codex-parent-thread-id","x-openai-subagent"].some(k=>source[k]!=null))
-          return unavailable;
-      }
-      if (!isUserThread(sessionMetaOf(sessionsDir,thread)) || sideChatOrigin(thread,null,sessionsDir)) return unavailable;
+      if (!meta || !turn || (audio && Object.keys(args).some(k=>!["id","startMs","endMs"].includes(k)))) return unavailable;
+      const thread = readerThread(sessionsDir,meta,turn,audio);
+      if (!thread) return unavailable;
       const dir=selectionDirOf(dataDir()), selection=effectiveSelection(thread,sessionsDir,dir);
       if (selection.threadId!==thread) return unavailable;
+      if (audio) {
+        const clip=readNativeAudio(sessionsDir,dir,selection,turn.turn_id,args,meta.itemId,meta.callId);
+        return clip ? {isError:false,content:[{type:"audio",data:clip.data,mimeType:clip.mime}]} : unavailable;
+      }
       const page=readLog(sessionsDir,dir,selection,turn.turn_id,args,meta.itemId,meta.callId);
       return page ? {isError:false,content:[{type:"text",text:JSON.stringify(page)}]} : unavailable;
     } catch { return unavailable; }
@@ -233,7 +265,9 @@ export function callTool(name: string, args: Json, meta: Json | undefined, sessi
   // The model's bare image numbers belong to its task. A panel binding is UI state.
   const threadId = name === "cam_view_image" ? own : resolveThread(own, sessionsDir);
   const options = { sessionsDir };
-  const panel = (state: PanelState, extra: Json = {}) => ({ ...state, engineRunning, setup: setupState(), update: updateView("codex", versionOf()), ...(threadId === own ? {} : { switchedFrom: own }), ...extra });
+  const panel = (state: PanelState, extra: Json = {}) => ({ ...state, engineRunning, setup: setupState(), update: updateView("codex", versionOf()),
+    ...(threadId===own && !fromModel(meta) && videoAvailable(dataDir()) ? {videoPanel:true}:{}),
+    ...(threadId === own ? {} : { switchedFrom: own }), ...extra });
   if (name === "cam_panel") {
     const state = loadPanelState(threadId, options);
     // Only the panel page says when it was on screen; Codex's own first call does not, and gets no list.
@@ -317,8 +351,10 @@ export function callTool(name: string, args: Json, meta: Json | undefined, sessi
   throw new Error(`unknown tool ${name}`);
 }
 
-export function createCodexHost(port: number): { host: McpHost; setEngineRunning: (running: boolean) => void } {
+export function createCodexHost(port: number): { host: McpHost<Json | Promise<Json>>; setEngineRunning: (running: boolean) => void } {
   let listed=false;
+  const audio = audioPublisher(dataDir());
+  const video = audioPublisher(dataDir(),"video");
   enginePort = port;
   // v0.6: the panel may read a selection before the engine has started: the same start for both (selection.ts).
   ensureAutoDefault(selectionDirOf());
@@ -333,12 +369,18 @@ export function createCodexHost(port: number): { host: McpHost; setEngineRunning
     host: {
       lang: () => currentLang(),
       tools: () => {
-        if(!listed) { announceLogReader(selectionDirOf()); listed=true; }
-        return toolsFor(currentLang());
+        const tools = toolsFor(currentLang(), audio.list(),videoAvailable(dataDir()),video.list());
+        if(!listed) { announceReaders(selectionDirOf()); listed=true; }
+        return tools;
       },
       resources: () => [{ uri: PANEL_URI, name: say(currentLang(), "resource.name"), mimeType: PANEL_MIME }],
       readResource,
-      callTool: (name, args, meta) => callTool(name, args, meta),
+      callTool: (name, args, meta) => {
+        if(name==="cam_video_panel")return panelVideoAsync(dataDir(),codexHome(),args,meta);
+        if(name==="cam_view_clip")return callViewClip(port,video,currentLang(),args,meta);
+        if(name==="cam_listen")return callListen(port,audio,currentLang(),args,meta);
+        return callTool(name, args, meta);
+      },
       shouldLogCall: (name, meta) => ["cam_set_selection", "cam_setup", "cam_bind"].includes(name) || fromModel(meta),
       fromModel,
     },

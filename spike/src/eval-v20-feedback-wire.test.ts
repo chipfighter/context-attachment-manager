@@ -117,8 +117,8 @@ test("cold in-turn replays cannot force an extra fetch immediately after changin
     const {cam}=await feedbackWire(scene,{http,profile:"cold"});
     assert.equal(cam.checked,3);
     assert.deepEqual(cam.rows.find(r=>r.label==="follow1")!.images,baseline.cam.rows.find(r=>r.label==="follow1")!.images);
-    assert(cam.rows.find(r=>r.label==="follow2")!.images.includes("s4"));
-    assert(cam.total.recalls<=baseline.cam.total.recalls);
+    assert.deepEqual(cam.rows.filter(r=>r.turn==="follow2").map(r=>r.images),[[],["fetch2"]]);
+    assert.equal(cam.total.recalls,baseline.cam.total.recalls);
   }
 });
 

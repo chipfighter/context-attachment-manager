@@ -1,7 +1,7 @@
 // Synthetic histories only. No adapter, network, model or real price table.
 import assert from "node:assert/strict";
 import { ledger, type LedgerEvent, type Rates } from "./eval-v20-ledger.ts";
-import { planRetention, type RetentionFrame } from "../../plugin/src/core/retention.ts";
+import { planRetention, type RetentionFrame } from "./eval-v20-retention.ts";
 import { BATCH_IN_TURN, KEEP_IN_TURN } from "../../plugin/src/core/session.ts";
 
 export type Policy = "native" | "adaptive" | "keep" | "v019" | "early" | "delay" | "five" | "compact" | "pressure" | "sync";

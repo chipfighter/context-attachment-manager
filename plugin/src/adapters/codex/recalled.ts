@@ -2,6 +2,7 @@
 // labels that normally identify copies. Recognise a narrow, complete forwarding
 // script and require the entire result to match the requested originals in order.
 // Unsupported scripts keep their ordinary occurrence ids. Never evaluate source.
+import { lastCompaction } from "../protocols/openai-responses/compaction.ts";
 import type { Selection } from "../../core/selection.ts";
 import type { ImageRef } from "../protocols/openai-responses/images.ts";
 import type { IndexedImage, ThreadIndex } from "./thread-index.ts";
@@ -126,9 +127,7 @@ export function inferSideRecalled(items: Json[], refs: ImageRef[], index: Thread
   let marker = -1;
   if (index.compaction) {
     marker = index.compaction.marker ? items.indexOf(index.compaction.marker) : -1;
-    if (marker < 0) {
-      for (let i = items.length - 1; i >= 0; i--) if (items[i]?.type === "compaction" || items[i]?.type === "context_compaction") { marker = i; break; }
-    }
+    if (marker < 0) marker = lastCompaction(items);
   }
   const positions = new Map<string, number>();
   for (const ref of refs) {
@@ -171,12 +170,13 @@ export function compactedImages(index: ThreadIndex, current: number, auto: boole
   const recalled = new Set<string>(), kept = new Set<string>();
   if (auto && !index.requestAmbiguous) {
     for (const copy of index.copies.values()) {
-      if (copy.turn !== current || copy.compacted === undefined || folded?.has(copy.key)) continue;
+      if (index.nativeVideoKeys?.has(copy.key) || copy.turn !== current || copy.compacted === undefined || folded?.has(copy.key)) continue;
       if (present.has(copy.key)) kept.add(copy.of);
       else if (copy.compacted) recalled.add(copy.of);
     }
   }
   for (const image of index.images) {
+    if (index.nativeVideoKeys?.has(image.key)) continue;
     const dropped = image.compacted && !present.has(image.key);
     const restore = recalled.has(image.id) && !kept.has(image.id) && (dropped || omitted.has(image.key));
     if (dropped || restore) listed.push(image);

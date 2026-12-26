@@ -63,7 +63,7 @@ test("an unchecked upload becomes one plain placeholder in place of Codex's tag,
   assert.match(texts(out[5])[1], /^\[图片 IMG-004 已省略｜a\.png｜工具查看的图片｜第 1 轮｜4×4\]\n.*需要 IMG-004/s);
   assert.deepEqual(modes(report), [["IMG-001", "plain", null], ["IMG-004", "plain", null]]);
   assert.equal(out[0], input[0], "untouched items keep their identity");
-  assert.equal(input[1].content.length, 10, "the input is not mutated");
+  assert.deepEqual(input, items(), "the input is not mutated");
 });
 
 test("one developer message explains omitted images: seen when they appeared, earlier answers still hold", () => {

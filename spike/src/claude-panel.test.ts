@@ -49,7 +49,10 @@ test("Claude's panel follows its app setting without sharing the model or Codex 
 });
 
 test("under Claude Code only the fetch tool is listed for the model", () => {
-  assert.deepEqual(claudeToolsFor("zh").map((tool) => tool.name), ["cam_view_image"]);
+  const tools = claudeToolsFor("zh");
+  assert.equal(tools.length, 1);
+  assert("name" in tools[0]);
+  assert.equal(tools[0].name, "cam_view_image");
 });
 
 test("the panel API answers only the panel: our header, no browser Origin, a session id", () => {

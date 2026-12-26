@@ -27,14 +27,18 @@ async function fixture(t: TestContext, handler: (stream: http2.ServerHttp2Stream
   const root = mkdtempSync(join(tmpdir(), "cam-h2-"));
   const seen: Seen = { sessions: 0, pings: 0, streams: [] };
   const upstream = http2.createServer();
-  upstream.on("session", (session) => { seen.sessions++; session.on("ping", () => { seen.pings++; }); session.on("error", () => {}); });
-  upstream.on("stream", (stream, headers) => {
-    stream.on("error", () => {});
-    const chunks: Buffer[] = [];
-    stream.on("data", (chunk: Buffer) => chunks.push(chunk));
-    stream.on("end", () => {
-      seen.streams.push({ headers, body: Buffer.concat(chunks) });
-      handler(stream, headers, seen);
+  upstream.on("session", (session) => {
+    seen.sessions++;
+    session.on("ping", () => { seen.pings++; });
+    session.on("error", () => {});
+    session.on("stream", (stream, headers) => {
+      stream.on("error", () => {});
+      const chunks: Buffer[] = [];
+      stream.on("data", (chunk: Buffer) => chunks.push(chunk));
+      stream.on("end", () => {
+        seen.streams.push({ headers, body: Buffer.concat(chunks) });
+        handler(stream, headers, seen);
+      });
     });
   });
   await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));

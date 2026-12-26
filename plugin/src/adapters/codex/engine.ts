@@ -6,6 +6,7 @@
 // goes to api.openai.com/v1. 0.11.2: a placeholder keeps the notes it first went out with.
 // Input: request headers and bodies, the thread's rollout and selection. Output: the body to send and a report.
 
+import { isCompactionItem, lastCompaction } from "../protocols/openai-responses/compaction.ts";
 import type { IncomingHttpHeaders } from "node:http";
 import { join } from "node:path";
 import { decodeBody, encodeBody, hasUnsafeInteger, type ParsedBody } from "../../core/engine/transport.ts";
@@ -13,6 +14,8 @@ import { BodyTooLarge } from "../../core/engine/request-body.ts";
 import { revisionQuestion, type Described } from "../../core/words.ts";
 import { ambiguousRevisions } from "../../core/revision-match.ts";
 import { groupOriginals } from "./ws-images.ts";
+import { nativeVideoImageKeys } from "./video-native.ts";
+import { nativeOwner, nativeReplay } from "./native-audio.ts";
 import { currentLang } from "./language.ts";
 import { effectiveSelection, sideChatSelection } from "./selection.ts";
 import { selectionDir, type Selection } from "../../core/selection.ts";
@@ -32,9 +35,6 @@ import { generatedOmissions, type Access } from "./generated.ts";
 import { earlierReplayNotes, fitReplay, replayTurn, type ReplayBudget } from "./replay.ts";
 import { fitHistory } from "./history-budget.ts";
 import { hasLogReader } from "./tool-logs.ts";
-import { planScreens, recordScreens, screenBoundary } from "./screen-continuity.ts";
-import { screenHeader, screenTrace } from "./screen-cache.ts";
-import { codexObserver, inputChange, sample, sampleLimit } from "./cache-samples.ts";
 import { isUserThread } from "./binding.ts";
 
 type Json = Record<string, any>;
@@ -56,6 +56,18 @@ export function requestIdentity(headers: IncomingHttpHeaders): RequestIdentity {
     forkedFrom: meta.forked_from_thread_id ?? null, parentThreadId: meta.parent_thread_id ?? header("x-codex-parent-thread-id"), subagentKind: meta.subagent_kind ?? null,
     turnTrigger: meta.turn_trigger ?? null,
   };
+}
+
+// A parent thread, side chat or conflicting session cannot use a main
+// thread's reader even if it happens to carry the same tool declaration.
+export function nativeRequest(headers: IncomingHttpHeaders, identity: RequestIdentity) {
+  const { threadId, turnId, forkedFrom, parentThreadId, subagentKind } = identity;
+  if (!threadId || !turnId || forkedFrom || parentThreadId || subagentKind) return false;
+  try {
+    const meta = JSON.parse(String(headers["x-codex-turn-metadata"]));
+    return meta.thread_id === threadId && nativeOwner(threadId, meta, turnId) &&
+      headers["x-openai-subagent"] == null && (!headers["thread-id"] || headers["thread-id"] === threadId);
+  } catch { return false; }
 }
 
 // The images a request carried and the base64 characters each took, under the same keys as the thread index.
@@ -99,8 +111,7 @@ function lastMissingReply(index: ThreadIndex, input: Json[]): number {
   const records = (item: Json): string[] => item?.type === "message" && item.role === "assistant" && Array.isArray(item.content)
     ? item.content.flatMap((part: Json) => part?.type === "output_text" && typeof part.text === "string" &&
       part.text.includes("(cam") ? [part.text] : []) : [];
-  const marker = index.compaction?.marker ? input.indexOf(index.compaction.marker)
-    : input.findLastIndex(item => item?.type === "compaction" || item?.type === "context_compaction");
+  const marker = lastCompaction(input, index.compaction?.marker);
   const wire = input.slice(marker + 1).flatMap(records);
   const items = index.items ?? [];
   const start = index.compaction?.before ?? 0;
@@ -133,7 +144,7 @@ export function currentAlias(index: ThreadIndex, ref: ImageRef, current: number)
 // v0.7: a side chat's request carries the history of the task it came from: that task's index, with every one of its
 // turns counting as earlier (sideChatSelection).
 // v0.12: `pre`, the body the engine already decoded and parsed (transport.ts, parseBody); it is not parsed again.
-export function rewriteBody(original: Buffer, encoding: string | undefined, threadId: string, sessionsDir: string, dir = selectionDir, turnId: string | null = null, forkedFrom: string | null = null, pre?: ParsedBody, options: { deferEncode?: boolean; resumeGroups?: boolean; handoff?: Offer | null; replayBudget?: ReplayBudget } = {}): { body: Buffer; raw?: Buffer; report: Json } {
+export function rewriteBody(original: Buffer, encoding: string | undefined, threadId: string, sessionsDir: string, dir = selectionDir, turnId: string | null = null, forkedFrom: string | null = null, pre?: ParsedBody, options: { deferEncode?: boolean; resumeGroups?: boolean; handoff?: Offer | null; replayBudget?: ReplayBudget; native?: boolean } = {}): { body: Buffer; raw?: Buffer; report: Json } {
   const decoded = pre?.decoded ?? decodeBody(original, encoding);
   if (!decoded) return { body: original, report: { skipped: "undecodable body" } };
   const text = pre?.text ?? decoded.toString("utf8");
@@ -145,10 +156,10 @@ export function rewriteBody(original: Buffer, encoding: string | undefined, thre
   // Reuse it as the capacity check. Restorations or handoffs can expand
   // the request substantially and must be priced on the first pass.
   const quick = budget && !budget.confirmedOnly && decoded.length <= budget.limit &&
-    !options.handoff && Array.isArray(input) && !input.some((item:Json) => item?.type === "compaction" || item?.type === "context_compaction")
+    !options.handoff && Array.isArray(input) && !input.some(isCompactionItem)
     ? {...budget,confirmedOnly:true} : undefined;
   const rewrite = (amount?: ReplayBudget) => rewriteCodexInput({ json, text }, threadId, sessionsDir, dir,
-    turnId, forkedFrom, undefined, options.resumeGroups, options.handoff, undefined, amount);
+    turnId, forkedFrom, undefined, options.resumeGroups, options.handoff, undefined, amount, options.native);
   let { changed, report } = rewrite(quick ?? budget);
   if (!changed) return { body: original, report };
   let next = Buffer.from(JSON.stringify(json), "utf8");
@@ -168,7 +179,7 @@ export function rewriteBody(original: Buffer, encoding: string | undefined, thre
 // Only the buffered path can fall back to the original bytes when rewriting is unsafe.
 export function rewriteCodexInput({ json, text }: Pick<ParsedBody, "json" | "text">, threadId: string, sessionsDir: string, dir: string,
   turnId: string | null, forkedFrom: string | null, access?: Access, resumeGroups = false, handoff?: Offer | null,
-  checkOmissions?: CheckOmissions, replayBudget?: ReplayBudget): { changed: boolean; report: Json } {
+  checkOmissions?: CheckOmissions, replayBudget?: ReplayBudget, native = true): { changed: boolean; report: Json } {
   if (!Array.isArray(json.input)) return { changed: false, report: { skipped: "no input array" } };
   if (hasUnsafeInteger(text)) return { changed: false, report: { skipped: "integer beyond 2^53 would change when re-serialized" } };
   const origin = sideChatOrigin(threadId, forkedFrom, sessionsDir);
@@ -192,8 +203,9 @@ export function rewriteCodexInput({ json, text }: Pick<ParsedBody, "json" | "tex
     return { changed: false, report: { historyUnavailable: true } };
   }
   const replay = resumeGroups && saved.auto && !origin && !index.requestAmbiguous;
-  const result = rewriteIndexedInput(json, index, saved, sessionsDir, turnId, origin, { access, featureAfterTools: replay || undefined, checkOmissions,
-    budget: replayBudget && { ...replayBudget, stageScreens:handoff?undefined:replayBudget.stageScreens, group: replay ? "replay" : undefined } });
+  const result = rewriteIndexedInput(json, index, saved, sessionsDir, turnId, origin, { access,
+    nativeDir: native && !forkedFrom ? dir : undefined, featureAfterTools: replay || undefined, checkOmissions,
+    budget: replayBudget && { ...replayBudget, group: replay ? "replay" : undefined } });
   // External images live only in this outbound result, never in local numbering.
   if (handoff && !origin && saved.auto && !index.requestAmbiguous && !index.compaction && !result.report.unknown) {
     const applied = applyHandoff("codex", json.input, handoff);
@@ -213,10 +225,10 @@ export function rewriteCodexInput({ json, text }: Pick<ParsedBody, "json" | "tex
 // A managed full frame has already verified the request prefix. Use that
 // exact snapshot for both the rewrite and the next continuation's cursor.
 type RewriteOptions = {
+  nativeDir?: string;
   access?: Access; featureAfterTools?: boolean; checkOmissions?: CheckOmissions;
   budget?: ReplayBudget;
   folded?: ReadonlySet<string>;
-  keptScreens?: ReadonlySet<string>;
   // Isolated replays only. Never set from a request, preference or proxy.
   // Previously included upload occurrences, bound to their original bytes.
   replayUploads?: ReadonlyMap<string,string>;
@@ -227,48 +239,62 @@ type RenderContext={
 };
 export function rewriteIndexedInput(json: Json, index: ThreadIndex, saved: Selection, sessionsDir: string,
   turnId: string | null, origin: string | null, options: RewriteOptions = {}) {
+  // Price the smaller input before deciding whether images and logs fit.
+  // Insert any missing-audio list only after position-sensitive operations.
+  let audio: ReturnType<typeof nativeReplay>;
+  if (options.nativeDir && !origin && turnId && !options.access && !options.checkOmissions && !json.previous_response_id) {
+    try { audio = nativeReplay(json, index, sessionsDir, options.nativeDir, saved, turnId, currentLang()); }
+    catch { /* Unverifiable inputs keep the original sound. */ }
+  }
+  if (!audio) return rewriteVisualInput(json, index, saved, sessionsDir, turnId, origin, options);
+  const body = { ...json, input: audio.input };
+  // The manifest is a fixed part of every candidate. Reserve its serialized
+  // size without shifting any request positions used for matching originals.
+  const note = audio.manifest
+    ? { type: "message", role: "developer", content: [{ type: "input_text", text: audio.manifest }] }
+    : undefined;
+  if (note) {
+    const reservedBytes = Buffer.byteLength(JSON.stringify(note)) + Number(body.input.length > 0);
+    audio.report.savedBytes -= reservedBytes;
+    if (options.budget) options = { ...options, budget: { ...options.budget, reservedBytes } };
+  }
+  const result = rewriteVisualInput(body, index, saved, sessionsDir, turnId, origin, options);
+  if (result.report.skipped) return result;
+  if (note) {
+    let at = lastCompaction(body.input, index.compaction?.marker) + 1;
+    while (body.input[at]?.type === "additional_tools") at++;
+    body.input = [...body.input.slice(0, at), note, ...body.input.slice(at)];
+  }
+  json.input = body.input;
+  return { changed: true, report: { ...result.report, nativeAudio: audio.report } };
+}
+
+function rewriteVisualInput(json: Json, index: ThreadIndex, saved: Selection, sessionsDir: string,
+  turnId: string | null, origin: string | null, options: RewriteOptions) {
   // All trial renders start with the same occurrences. A log candidate
   // only substitutes text in place, never changing an image or its slot.
-  const selection=canonicalSelection(index,saved),refs=findImages(json.input);
+  const selection = canonicalSelection(index, saved);
+  let refs = findImages(json.input);
+  const nativeVideoKeys = nativeVideoImageKeys(json.input, refs, index.nativeVideoKeys);
+  if (nativeVideoKeys) {
+    // Keep native frames out of automatic planning without mutating the
+    // panel's index, historical numbering or manual selection.
+    index = { ...index, nativeVideoKeys };
+    if (selection.auto) {
+      index.images = index.images.filter(im => !nativeVideoKeys.has(im.key));
+      refs = refs.filter(ref => !nativeVideoKeys.has(ref.key));
+    }
+  }
   const context={index,selection,sessionsDir,turnId,origin,requestImages:refs};
   const budget=options.budget;
   if (budget && turnId && !origin && !options.access && !options.replayUploads &&
       replayTurn(index,turnId,selection) && isUserThread(sessionMetaOf(sessionsDir,saved.threadId))) {
-    const primary=budget.stageScreens && !options.checkOmissions;
-    const track=primary&&index.images.length?budget.stageScreens:undefined;
-    const trace=track ? budget.screenTrace??screenTrace(json,undefined,screenBoundary(budget.dir,index.threadId)) : undefined;
-    // Account for the text and tool header preceding the first image,
-    // as WS already does. No screen proof or extra call for text alone.
-    const meter=primary&&!trace?.closed&&budget.stageFeedback&&!budget.group&&!index.compaction&&
-      refs.reduce((n,r)=>n+r.base64Chars,trace?.bytes??0)<=sampleLimit?
-      codexObserver("http",budget.dir,saved,json,trace??{header:screenHeader(json)}):undefined;
-    const observer=meter??budget.cacheObserver;
-    const proposed=trace && budget.confirmedOnly && !budget.pressure?.bind(index,turnId,selection)
-      ? planScreens(budget.dir,index,selection,json,refs,budget.limit,trace,observer) : undefined;
-    let reader:boolean|undefined;
-    const canReadLogs=()=>reader??=hasLogReader(json,index,turnId,budget.dir);
-    const risk=proposed?.releaseWithoutReader;
-    const plan=risk&&!canReadLogs()?undefined:proposed;
-    const onCut=plan?.window?.keepFrom!==undefined?(plan.onCut??plan.stay):undefined;
-    const render=(body:Json,amount:ReplayBudget,folded?:ReadonlySet<string>,joint=false)=>
-      renderIndexed(body,context,{...options,budget:amount,folded,
-        keptScreens:(joint?onCut:plan?.stay)?.keys});
-    const raw=json.input;
-    const result = fitHistory(json,index,turnId,selection,budget,render,canReadLogs,plan?.window) ?? render(json,budget);
-    const report=result.report;
-    if(!plan&&risk&&report.replaced?.some((r:Json)=>r.id===risk.id))
-      observer?.reserve(risk.amount);
-    if(meter&&budget.stageFeedback&&!report.unknown&&!report.skipped&&!report.locked?.length&&report.auto)
-      budget.stageFeedback(trace?sample(meter,json.input,false,undefined,inputChange(raw,json.input,report)).commit:meter.countOnly());
-    const kept=report.sampledLogs?onCut:plan?.stay;
-    if(kept&&report.sampledBehind)kept.discount=report.sampledBehind;
-    if(track&&trace)recordScreens(budget.dir,index,selection,
-      report.skipped||report.unknown||report.locked?.length||report.currentLogs||
-      report.compacted||!report.auto?[]:refs,track,trace,false,report.keptScreens?kept:undefined,
-      report.replaced?.length?new Set(report.replaced.map((r:Json)=>r.id)):undefined);
-    return result;
+    const render = (body: Json, amount: ReplayBudget, folded?: ReadonlySet<string>) =>
+      renderIndexed(body, context, { ...options, budget: amount, folded });
+    const canReadLogs = () => hasLogReader(json, index, turnId, budget.dir);
+    return fitHistory(json, index, turnId, selection, budget, render, canReadLogs) ?? render(json, budget);
   }
-  return renderIndexed(json,context,options);
+  return renderIndexed(json, context, options);
 }
 
 function renderIndexed(json: Json, context:RenderContext, options: RewriteOptions,
@@ -365,7 +391,7 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
     cuts = fitReplay(index, turnId, selection, json.input, requestImages, leaveOut, budget, proposed => {
       const candidate = { ...json };
       const result = renderIndexed(candidate, context,
-        { featureAfterTools: options.featureAfterTools, folded:options.folded, keptScreens:options.keptScreens }, { cuts:proposed,limit:budget.limit,verify:options.checkOmissions,earlier });
+        { featureAfterTools: options.featureAfterTools, folded:options.folded }, { cuts:proposed,limit:budget.limit,verify:options.checkOmissions,earlier });
       // Equal-sized alternatives can refer to entirely different actions.
       // Only the exact immutable trial can be reused for the final output.
       last = result.report.trialOversize ? undefined : { input: candidate.input, proposed, ...result };
@@ -378,9 +404,6 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
   }
   if (cuts) for (const key of cuts.keys()) leaveOut.add(key);
   const temporary = new Set<string>();
-  if(primary && options.keptScreens)for(const key of options.keptScreens) {
-    if(!cuts?.has(key)&&!earlier?.has(key)&&leaveOut.delete(key))temporary.add(key);
-  }
   if (options.replayUploads?.size && primary && !access && !index.compaction && threadId === index.threadId) {
     const uploads = new Map<number, ImageRef[]>();
     for (const ref of requestImages) if (json.input[ref.item]?.role === "user") {
@@ -437,12 +460,18 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
     json.input[opening.item]?.role === "user" && requestImages.length >= 4 &&
     requestImages.slice(0,4).every(r => r.item === opening.item && r.source === "upload" &&
       r.replaceable && r.base64Chars > 0 && index.byKey.get(r.key)?.contentId === r.contentId);
+  // Keep legacy manual exclusions and their proven copies effective even
+  // inside a mixed result. Never label the remaining frames individually.
+  const protectedKeys = index.nativeVideoKeys;
+  const editable = !selection.auto && protectedKeys
+    ? requestImages.filter(r => !protectedKeys.has(r.key) || leaveOut.has(r.key) || copies.has(r.key))
+    : requestImages;
   const rewritten = rewriteItems(json.input, describe, leaveOut, pixels, { lang: currentLang(), copies, features, featureAfterTools, uploadBatch,
     generated: generated && { anchors: generated.anchors,
       earlierTools: end => new Set(inTurnOut(index, current, selection.pinned ?? {}, () => batches(end))) },
     restoredBatch: generated?.restoredBatch,
     compactionMarker: index.compaction?.marker,
-    ...(selection.auto ? { auto: { currentTurn: current, numberedScreens: primary, sharedInstructions, temporary } } : {}) },requestImages);
+    ...(selection.auto ? { auto: { currentTurn: current, numberedScreens: primary, sharedInstructions, temporary } } : {}) },editable);
   const { report } = rewritten;
   const needed = features && index.compaction ?
     compactedImages(index, current, !!selection.auto, requestImages, report.replaced, leaveOut,options.folded) : null;
@@ -528,7 +557,6 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
     sentImageHashes: report.sentContentIds.map((id) => id.slice(0, 16)),
     ...(selection.auto ? { auto: true } : {}),
     ...(cuts?.size ? { replayOmitted: cuts.size } : {}),
-    ...(options.keptScreens && temporary.size ? { keptScreens:temporary.size } : {}),
     ...(uploadBatch ? { uploadBatch: true } : {}),
     ...(conflict.length ? { revisionConflict: conflict } : {}),
     ...(report.copies.length ? { copies: report.copies } : {}),

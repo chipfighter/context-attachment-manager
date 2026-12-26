@@ -109,10 +109,9 @@ async function simulate(root: string, scene: LogScene, cam: boolean, { http, wid
       previous_response_id: full ? undefined : "r" + events.length };
     let data: Buffer = bytes({ ...head, ...meta, input: source });
     let confirm: (() => void) | undefined;
-    let screens: (() => void) | undefined;
     if (cam && http) {
       data = rewriteBody(data, undefined, THREAD, sessionsDir, dir, turnId, null, undefined, {
-        replayBudget: { limit, dir, stage: fn => { confirm = fn; },stageScreens:fn=>{screens=fn;} },
+        replayBudget: { limit, dir, stage: fn => { confirm = fn; } },
       }).body;
     } else if (cam) {
       if (full) socket = new WsTurn({ threadId: THREAD, sessionsDir, dir, fullLimit: limit });
@@ -150,7 +149,6 @@ async function simulate(root: string, scene: LogScene, cam: boolean, { http, wid
     prefix = sent.concat(output);
     if (cam && !http) socket!.observe(bytes({ type: "response.completed", response: { id: "r" + step, status: "completed", output } }));
     confirm?.();
-    screens?.();
     return true;
   }
   function totals() {

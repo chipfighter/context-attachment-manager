@@ -1,6 +1,6 @@
 // Offline only. Inputs are the current quote and already delivered actions.
 // No task name, transcript, targets, server outcome or remaining length.
-import { planRetention, type RetentionFrame } from "../../plugin/src/core/retention.ts";
+import { planRetention, type RetentionFrame } from "./eval-v20-retention.ts";
 import { oneMore, Predictor, type Signal } from "./eval-v20-predict.ts";
 import type { followUp } from "./eval-v20-cue.ts";
 

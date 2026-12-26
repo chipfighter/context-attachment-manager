@@ -110,9 +110,9 @@ if (import.meta.main) {
   assert(layoutBytes >= 32 * 1024);
   const runs = profiles.map(profile => run(cli, profile));
   assert.equal(new Set(runs.map(r => r.version)).size, 1);
-  const [missing, hot, cold] = runs;
   const allWS = runs.every(run => run.rows.every(r => r.wire.startsWith("ws")));
-  const controlsAgree = missing.followImages.every((n, i) => hot.followImages[i] === n);
-  const fewerAfterMisses = cold.followImages.some((n, i) => n < Math.min(missing.followImages[i], hot.followImages[i]));
-  console.log(JSON.stringify({ pictures, layoutBytes, allWS, controlsAgree, fewerAfterMisses, runs }, null, 2));
+  for (const run of runs) {
+    assert.deepEqual(run.followImages, phases.slice(1).map(() => 0), run.profile);
+  }
+  console.log(JSON.stringify({ pictures, layoutBytes, allWS, runs }, null, 2));
 }

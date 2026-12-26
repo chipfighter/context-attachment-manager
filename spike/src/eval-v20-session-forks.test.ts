@@ -51,13 +51,13 @@ test("no-reader WS endings include the full prefix and charge any immediate imag
   }
 });
 
-test("HTTP counts the log lookup in the stopped turn and keeps it separate from the next image", async () => {
+test("HTTP reads the original log in the stopped turn and fetches the next image separately", async () => {
   const job = { ...audio, followups: audio.followups.slice(0, 7) };
   const [{ stop, rechecks: [again] }] = await sessionForks(job, { http: true, profile: "hot" });
-  assert.equal(stop.cam.logReads, 1);
+  assert.equal(stop.cam.logReads, 0);
   assert.equal(stop.cam.checkedLogs, 1);
-  assert.equal(stop.cam.requests, stop.native.requests + stop.cam.imageFetches + 1);
-  assert.equal(again.cam.logReads, 1);
+  assert.equal(stop.cam.requests, stop.native.requests + stop.cam.imageFetches);
+  assert.equal(again.cam.logReads, 0);
   assert.equal(again.cam.imageFetches, stop.cam.imageFetches + 1);
   assert.equal(again.cam.requests, stop.cam.requests + 2);
   assert.equal(again.cam.checked, 2);

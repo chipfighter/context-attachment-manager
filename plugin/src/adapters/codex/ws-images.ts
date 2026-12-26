@@ -3,6 +3,7 @@
 // try to split one output (or parallel results) into extra messages.
 import { autoFeatureNote, featureNote } from "../../core/words.ts";
 import { knownImageDigest } from "../../core/images.ts";
+import { containsNativeVideo } from "./video-native.ts";
 import { toolOutputEnd, type ImageRef } from "../protocols/openai-responses/images.ts";
 
 type Json = Record<string, any>;
@@ -13,6 +14,7 @@ const hasNote = (item?: Json) => item?.type === "message" && item.role === "deve
 // No quality evidence for native files, audio/video or remote data on this
 // route. Let Codex replay the regular HTTP request before sending this frame.
 export function needsFullMedia(input: Json[]) {
+  if(containsNativeVideo(input))return true;
   for (const item of input) {
     if (item.type === "image_generation_call" || /(?:^|_)(?:audio|video|file|document)$/.test(item.type)) return true;
     for (const parts of [item.content, item.output]) {

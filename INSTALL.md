@@ -231,7 +231,7 @@ CAM adds its tool to `~/.gemini/config/mcp_config.json` (or `$GEMINI_HOME/config
 
 **MP4 and MP3.** Ask Gemini to read a local video or audio file with `read_file`. CAM keeps the files in full while Gemini works, even when it calls other tools. After Gemini answers and you send a follow-up, CAM replaces eligible media in the outgoing history with a reminder to read the original path again. A text follow-up can then skip the upload. Checking what happened in the last frame can bring back just the video.
 
-Keep the files in place. The app handles each new read. CAM can detect a missing or changed file only after a new read and can preserve the old bytes only if the app still includes them in its history. Direct uploads and ambiguous results pass through unchanged. Re-reading a file takes an extra tool call and can increase uncached input.
+Keep the files in place. The app handles each new read. CAM can detect a missing or changed file only after a new read and can preserve the old bytes only if the app still includes them in its history. Separate files let Gemini reopen earlier edits. Direct audio and video uploads, partial reads, signed results and mixed image and audio or video results stay intact. Re-reading a file takes an extra tool call and can increase uncached input. See the [24-edit offline replay](eval/validation/retrieval/antigravity-a1_CN.md) (Chinese).
 
 Antigravity sends its history to CAM before CAM can reduce it. CAM automatically processes large Gemini requests in chunks. The default limit is **256 MiB** after decompression, including Base64 and other request content. If you see HTTP 413, try fewer clips in a new chat or check the [request size limit](#long-screenshot-sessions).
 
@@ -282,13 +282,9 @@ If space is still tight, CAM may fold an older copy of a screenshot the agent re
 
 If the provider returns HTTP 413, CAM can use the rejected size to shrink a client retry within the next minute in the same turn. CAM does not issue retries itself. A request can still fail if the required images and tool output alone exceed the limit, or if the client cannot send the request to CAM.
 
-On automatic Codex main tasks, recent tool screenshots may stay visible for a visual follow-up or to preserve cached text, including code and drafts. If two successive batches are still present on the same WebSocket, CAM can keep them together after verifying both. This requires recent successful delivery and spare capacity. A size limit or loss of the local confirmation returns the task to normal selection. The agent can still retrieve omitted images. Short, verified text-only conversations can continue on the same WebSocket across turns.
+When a new turn starts, Auto-select replaces eligible earlier screenshots with placeholders. Pin a screenshot to keep sending it or ask the agent to retrieve the original by ID. The size of later logs and the provider's cache counts do not extend screenshot retention. CAM only shortens logs to fit a request or to apply an already confirmed omission. Short, verified text-only conversations can continue on the same WebSocket across turns.
 
-When CAM first omits an older tool screenshot, it may also shorten repetitive measurement logs that followed it in previous turns. This requires access to `cam_read_log` and a verified local original. The excerpts include line numbers and selected changes. The agent can request exact lines when needed. These lookups can add a model round trip. CAM weighs that cost and the length of drafts after the screenshots when deciding whether to release them during extended writing.
-
-When log retrieval is unavailable, CAM keeps the original logs. If cache hits persist across a long pause, CAM may release old screenshots during a lighter text turn to reduce the cost of a later busy turn. This can cost more if the task ends immediately or the next question needs the same image.
-
-CAM can use cache counts from successful responses to adjust how long Codex keeps screenshots and how Claude Code prioritizes competing cache markers. This feedback stays in memory for the current task. Missing counts leave the usual rules in effect. No extra model calls or setup are required.
+Claude Code can use cache counts from successful responses to prioritize competing cache markers. This adjustment does not affect image selection.
 
 ## Open the panel
 
@@ -394,6 +390,32 @@ If the App already runs separately, quit it and run the previously printed `disc
 **For all projects**, run `./cam handoff off` from the CAM checkout on macOS or Linux, or `.\cam.cmd handoff off` on Windows. Global off takes precedence. Both `cam handoff status` and the `handoffEnabled` field of `cam status` show the global setting, which can be on while a particular project is off. Use `cam handoff on` to restore global access. Turning off Auto-select in Codex or Claude Code also stops handoffs involving that client.
 
 ### Your data
+
+#### Conversation audio
+
+In a Codex main thread with Auto-select and the `cam_read_audio` tool available, CAM can replace previous inline audio with references once the conversation advances, even within a turn. After compaction, ask to hear a previous clip again. CAM reads the original from this thread's local history. No project grant is needed. WAV excerpts take both `startMs` and `endMs` (exclusive). A single playback can return up to 4 MiB. MP3 playback requires the whole clip to fit. Mixed video results stay together. If you installed the update while Codex was open, restart it to load the new tool. See the [replay checks](eval/validation/retrieval/native-audio_CN.md).
+
+#### Project WAV files
+
+Project file access is opt-in. For signed-in `gpt-6.3-astra` main threads with Auto-select and Code Mode, CAM can offer `cam_listen` and send the requested audio to the official model. Granting access alone does not scan a directory, monitor writes or import old exports.
+
+If Codex is already open when you first grant access, fully quit and reopen it, then resume your task. Codex 0.179.0 can cache an older tool list even in a new thread. Once loaded, ask the model to listen to each export before it overwrites the same WAV. Later you can ask for an earlier take and the current one together. Only versions captured on a managed listen can be recalled this way. Native audio calls can bypass CAM. CAM sends the original recording on each new managed listen. In a long turn, it normally keeps the two most recent groups when the eleventh arrives, along with still-valid comparisons. Older positions retain short references. Ask for a saved take again to hear it at a new position. Switching turns stops automatic replay. This reduces upload size but can increase uncached input tokens.
+
+From a standalone terminal in the checkout, use `./cam media grant <thread-id>` or `.\cam.cmd media grant <thread-id>` on Windows. Choose a main Codex thread in the intended project and confirm the displayed directory. The grant covers that physical directory and its subdirectories for the same Codex profile, user and account. Other main threads in the same project can reuse the grant but cannot browse another thread's versions. Use `status`, `revoke` or `clear` in place of `grant` with the same thread ID. If the original project or thread is gone, `cam media revoke --all` and `cam media clear --all` affect **all local audio projects and accounts** and require confirmation.
+
+Managed reads keep the entire authorized PCM16 WAV, including metadata, even for a short excerpt. The local database under `state/media/v1` contains project identity, filenames, versions, snapshots and short-lived playback references. It relies on local account permissions. Keep the data directory private. Limits are 64 MiB per file, 256 MiB of audio per thread and 1 GiB total, plus database and transaction overhead. When full, it refuses new captures. Revoke stops access but keeps local copies. Granting again starts a fresh history. Clear revokes access and removes saved copies without changing project files. Windows requires a local fixed NTFS volume and system PowerShell with permission to compile the file reader. Linux support is experimental. macOS project reads are disabled.
+
+#### Local MP4 versions
+
+In a separate terminal, open the CAM checkout and run `.\cam.cmd video grant <thread-id>` on Windows or `./cam video grant <thread-id>` on Linux (experimental). Project video access is unavailable on macOS. Choose a signed-in main thread and check the project directory before confirming. Fully restart Codex the first time to refresh the panel tools. The project and its subdirectories need a separate video grant. An existing WAV grant does not enable video.
+
+Open **Video** in the panel, enter a relative path such as `out/edit.mp4`, and choose **Save version** before overwriting an export. Save again after each edit you want to keep. Select **Compare** to seek two revisions to the same time. The timestamp on each image shows the actual displayed frame. Different edits may place the same event at different times. Local playback is available for supported clips up to 8 MiB when the host allows it. Larger clips can still be inspected by frame.
+
+This requires local FFmpeg and FFprobe on the executable search path. The supported subset is self-contained MP4 with one H.264 or MPEG-4 video stream and up to four AAC or 16-bit ALAC audio tracks. Each source is limited to 64 MiB and ten minutes. CAM keeps the full original, including metadata, in `state/media/v1/video.sqlite` even when only a short interval was reviewed. Video limits are 256 MiB per thread and 1 GiB total, plus database overhead. The local storage and platform restrictions for [project WAV files](#project-wav-files) also apply to video. CAM does not watch project files. Only the capturing main thread can recall its versions.
+
+Use `cam video status <thread-id>` to check access. Replace `status` with `revoke` to stop access while keeping the local copies, or `clear` to revoke and delete them. Reauthorizing starts a new history. Both destructive commands accept `--all` instead of a thread ID for all local video projects and accounts. Neither changes project files or WAV permissions. Panel playback and previews stay local. The model video path is disabled by default and has only been tested offline.
+
+#### Storage and privacy
 
 Your selections and logs stay in the data folder: `%USERPROFILE%\.codex-attachment-manager` on Windows, `~/Library/Application Support/codex-attachment-manager` on macOS, `~/.local/share/codex-attachment-manager` on Linux. It holds selections, request statistics (sizes and counts, never content), logs (no conversation content or credentials) and the backup of `config.toml`. Delete it if you don't need it.
 

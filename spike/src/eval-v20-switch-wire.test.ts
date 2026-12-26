@@ -58,8 +58,8 @@ test("interleaved WS transfers charge compressed frames, actual deltas and accep
       assert.equal(row.firstChange, "append");
     }
   }
-  assert.equal(cam.total.recalls, 0);
-  assert(cam.rows.find(r => r.turn === "follow2")!.images.includes("s2"));
+  assert.equal(cam.total.recalls, 1);
+  assert.deepEqual(cam.rows.filter(r => r.turn === "follow2").map(r => r.images), [[], ["fetch2"]]);
 });
 
 test("full HTTP turns preserve pins and verify both visible and fetched answer paths with explicit tools", async () => {
@@ -79,9 +79,9 @@ test("full HTTP turns preserve pins and verify both visible and fetched answer p
   }
 });
 
-test("deferred HTTP commits the accepted visual group for a later holdout lookup", async () => {
+test("deferred HTTP retrieves the requested image for a later holdout lookup", async () => {
   const { cam } = await switchWire(job("field-recorder"), { http: true });
   assert.equal(cam.checked, 1);
-  assert.equal(cam.total.recalls, 0);
-  assert(cam.rows.at(-1)!.images.includes("s3"));
+  assert.equal(cam.total.recalls, 1);
+  assert.deepEqual(cam.rows.at(-1)!.images, ["fetch3"]);
 });

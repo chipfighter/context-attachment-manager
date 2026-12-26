@@ -4,8 +4,7 @@ import assert from "node:assert/strict";
 import { quote } from "./eval-v20-pilot.ts";
 
 type Counts={inputTokens:number;cachedInputTokens:number;outputTokens:number;reasoningOutputTokens?:number};
-// The paired allowance is still 36. Rehearse two tool discoveries in
-// addition to the two reads. Keep a response of headroom on each arm.
+// Keep the paired allowance of 36, including room for tool discovery.
 export const responseLimit=(managed:boolean)=>managed?20:16;
 const keys=["inputTokens","cachedInputTokens","outputTokens"] as const;
 export class PilotMeter {

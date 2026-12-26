@@ -103,6 +103,7 @@ https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
 <details>
 <summary>Panel, manual selection, audio and video</summary>
 
+- In Codex, [replay earlier conversation audio](INSTALL.md#conversation-audio) by ID, even after compaction. Project WAV and MP4 files require separate permission.
 - Open **Context Assets** in Codex desktop or enter `/cam` in Claude Desktop’s Code tab. Pin a reference to send it on every turn.
 - In Antigravity App, Gemini can reread eligible local MP4 and MP3 files after reading them in full with `read_file`. Direct uploads are unchanged.
 - [Large requests and reconnects](INSTALL.md#long-screenshot-sessions)

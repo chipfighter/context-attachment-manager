@@ -217,8 +217,7 @@ function onHttp1(socket: net.Socket, target: Target, out: Outgoing, signal: Abor
   });
 }
 
-// Tests: the open connections, and closing them all.
-export const openConnections = () => [...pools.values()].reduce((sum, pool) => sum + pool.filter(usable).length, 0);
+// Close pooled connections after an isolated transport run.
 export function closeConnections(): void {
   for (const pool of pools.values()) for (const pooled of pool) pooled.session.destroy();
   pools.clear();

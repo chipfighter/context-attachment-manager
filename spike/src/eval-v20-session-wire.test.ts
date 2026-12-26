@@ -35,8 +35,7 @@ test("each long session retains earlier turns, verifies evidence, and charges ev
 
 test("a later batch can still be fetched after a Code Mode copy reserved an image number", async () => {
   const job=sessions[1];
-  // A short pause can legitimately keep the second batch. Force expiry
-  // here so both calls must actually resolve their original occurrences.
+  // Resolve the original occurrences even after a long pause.
   const { cam } = await sessionWire({...job,followups:job.followups.map((f,i)=>
     i===9?{...f,pauseMs:31*60_000}:f)}, { profile: "cold" });
   assert.equal(cam.total.cached, 0);
@@ -46,53 +45,53 @@ test("a later batch can still be fetched after a Code Mode copy reserved an imag
   assert.equal(cam.total.recalls, copies.length + cam.logReads);
 });
 
-test("a new group earns its own stay after an earlier image and log lookup",async()=>{
+test("later lookups fetch only the requested screenshot and keep the original log",async()=>{
   for(const http of [false,true]){
     const {cam}=await sessionWire(sessions[1],{http,profile:"hot"});
     const at=(label:string)=>cam.rows.find(r=>r.label===label)!;
-    assert.equal(cam.logReads,1);
-    assert.deepEqual(at("follow6").logRefs,["t2"]);
-    assert.deepEqual(at("follow10").images,["s4","s5"]);
+    assert.equal(cam.logReads,0);
+    assert.equal(at("follow6").logRefs,undefined);
+    assert.deepEqual(at("follow10").images,[]);
     assert.deepEqual(at("follow15").images,[]);
     assert(!cam.rows.some(r=>r.logRefs?.includes("t1")),"pre-image text must remain untouched");
-    assert(!cam.rows.some(r=>r.images.includes("fetch10")));
+    assert.deepEqual(cam.rows.find(r=>r.turn==="follow10"&&r.label==="recall")!.images,["fetch10"]);
   }
 });
 
-test("WS keeps the earlier rewrite position when a new batch arrives via delta",async()=>{
+test("WS omits the new batch on the next replay and leaves earlier logs intact",async()=>{
   const {cam}=await sessionWire(sessions[0],{profile:"hot"});
   const transition=cam.rows.find(r=>r.label==="follow7")!;
-  assert.equal(transition.firstChange,"s1");
-  assert.deepEqual(transition.logRefs,["t1","t2","t3"]);
-  assert.deepEqual(transition.images,["s3","s4"]);
+  assert.equal(transition.firstChange,"s3");
+  assert.equal(transition.logRefs,undefined);
+  assert.deepEqual(transition.images,[]);
   assert.deepEqual(cam.rows.find(r=>r.label==="follow9")!.images,[]);
   assert.equal(cam.checked,3);
 });
 
-test("without usage or log access a confirmed WS overlap expires once, with all text intact",async()=>{
+test("without usage or log access WS omits prior screenshots and preserves text",async()=>{
   const {cam}=await sessionWire(sessions[0],{profile:"missing",noReader:true});
   assert.equal(cam.logs,0);
   assert.equal(cam.logReads,0);
   const before=cam.rows.find(r=>r.label==="follow7")!;
-  assert.deepEqual(before.images,["s1","s2","s3","s4"]);
-  assert.equal(before.firstChange,"append");
+  assert.deepEqual(before.images,[]);
+  assert.equal(before.firstChange,"s3");
   const exit=cam.rows.find(r=>r.label==="follow9")!;
   assert.deepEqual(exit.images,[]);
-  assert.equal(exit.firstChange,"s1");
+  assert.equal(exit.firstChange,"append");
   assert(cam.rows.slice(cam.rows.indexOf(exit)).every(r=>!r.images.some(id=>/^s[1-4]$/.test(id))));
 });
 
-test("a recent review keeps the original available if the user stops or immediately checks again",async()=>{
+test("stopping or checking again leaves earlier requests unchanged and fetches expire after use",async()=>{
   const job=sessions[0], options={profile:"hot" as const,noReader:true};
   const {cam}=await sessionWire(job,options);
   assert.equal(cam.logs,0);
   assert.equal(cam.logReads,0);
   const at=(label:string)=>cam.rows.find(r=>r.label===label)!;
-  assert.deepEqual(at("follow4").images,["s1","s2"]);
-  assert.equal(at("follow5").firstChange,"append");
-  assert.deepEqual(at("follow5").images,["s1","s2"]);
-  assert.deepEqual(at("follow7").images,["s1","s2","s3","s4"]);
-  assert.equal(at("follow9").firstChange,"s1");
+  assert.deepEqual(at("follow4").images,[]);
+  assert.equal(at("follow5").firstChange,"fetch4");
+  assert.deepEqual(at("follow5").images,[]);
+  assert.deepEqual(at("follow7").images,[]);
+  assert.equal(at("follow9").firstChange,"append");
   assert.deepEqual(at("follow9").images,[]);
   assert(at("follow5").cost<at("follow9").cost);
   // Use the same history up to the decision, then stop or go directly
@@ -104,34 +103,34 @@ test("a recent review keeps the original available if the user stops or immediat
   assert.deepEqual(stopped.cam.rows,past);
   assert.deepEqual(again.cam.rows.slice(0,past.length),past);
   assert.equal(again.cam.checked,2);
-  assert.deepEqual(again.cam.rows.at(-1)!.images,["s1","s2"]);
-  assert.equal(again.cam.total.recalls,0);
+  assert.deepEqual(again.cam.rows.at(-1)!.images,["fetch6"]);
+  assert.equal(again.cam.total.recalls,2);
   const cold=await sessionWire(job,{...options,profile:"ttl2"});
-  assert.deepEqual(cold.cam.rows.find(r=>r.label==="follow5")!.images,["s1","s2"]);
+  assert.deepEqual(cold.cam.rows.find(r=>r.label==="follow5")!.images,[]);
 });
 
-test("a later affordable cut still limits the final withdrawal without a reader",async()=>{
+test("without a log reader each image lookup is limited to the requesting turn",async()=>{
   for(const http of [false,true]) {
     const {cam}=await sessionWire(sessions[1],{http,profile:"hot",noReader:true});
     const at=(label:string)=>cam.rows.find(r=>r.label===label)!;
-    assert(at("follow7").images.includes("s1"));
-    assert.equal(at("follow11").firstChange,"s4");
-    assert.equal(at("follow15").firstChange,"s6");
+    assert.deepEqual(at("follow7").images,[]);
+    assert.equal(at("follow11").firstChange,"fetch10");
+    assert.equal(at("follow15").firstChange,"append");
     assert.deepEqual(at("follow15").images,[]);
     assert.equal(cam.checked,3);
     assert.equal(cam.logReads,0);
   }
 });
 
-test("an explicit visual check after a pause avoids the immediate no-reader round trip",async()=>{
+test("an explicit visual check after a pause fetches the image without a log reader",async()=>{
   for(const http of [false,true]){
     const {cam}=await sessionWire(sessions[1],{profile:"missing",http,noReader:true});
     assert.equal(cam.checkedLogs,1);
     assert.equal(cam.checked,3);
     assert.equal(cam.logs,0);
     const checks=cam.rows.filter(r=>r.turn==="follow6");
-    assert.equal(checks.length,1);
-    assert(checks[0].images.includes("s1"));
+    assert.equal(checks.length,2);
+    assert.deepEqual(checks.map(r=>r.images),[[],["fetch6"]]);
     assert(!cam.rows.find(r=>r.label==="follow8")!.images.includes("s1"));
   }
 });

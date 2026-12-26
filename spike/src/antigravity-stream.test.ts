@@ -170,6 +170,15 @@ test("Antigravity streams large Gemini and Code Assist requests through the HTTP
     const fn = JSON.parse(again).request.contents.at(-1).parts[0].functionResponse;
     assert.ok(fn.parts?.length === 1 && fn.parts[0].inlineData.data === image);
     assert.ok(!fn.response.output.includes(note));
+    for (const part of [
+      { ...fetch.parts[0], thoughtSignature: "opaque" },
+      { functionResponse: { ...fetch.parts[0].functionResponse, willContinue: true } },
+      { functionResponse: { ...fetch.parts[0].functionResponse, startOffset: "1s" } },
+    ]) {
+      const wrapped = { ...fetch, parts: [part] };
+      const delivered = await send(JSON.stringify({ request: { ...request, contents: [...contents, wrapped] } }), { gzip: true });
+      assert.deepEqual(JSON.parse(delivered).request.contents.at(-1), wrapped);
+    }
   });
 
   await t.test("invalid streamed JSON fails locally", async () => {

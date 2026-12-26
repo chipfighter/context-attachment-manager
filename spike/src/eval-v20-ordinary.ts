@@ -84,14 +84,10 @@ async function messages(root: string, http: boolean, upload: boolean, runtime?: 
     let wire: Buffer, decoded: Buffer;
     if (http) {
       const body = encodeBody(request, "zstd");
-      let confirm:(()=>void)|undefined, feedback:(()=>void)|undefined;
       wire = runtime ? runtime.rewriteBody(body, "zstd", THREAD, sessionsDir, dir, turn_id, null, undefined, {
-        replayBudget:{ dir, limit:32*1024**2, stage:()=>assert.fail("unexpected emergency cut"),
-          stageScreens:fn=>{confirm=fn;},stageFeedback:fn=>{feedback=fn;} },
+        replayBudget:{ dir, limit:32*1024**2, stage:()=>assert.fail("unexpected emergency cut") },
       }).body : body;
       decoded = decodeBody(wire, "zstd")!;
-      confirm?.();
-      feedback?.();
     } else {
       const data = socket ? (await socket.prepare(request)).data : request;
       socket?.checkSelection();

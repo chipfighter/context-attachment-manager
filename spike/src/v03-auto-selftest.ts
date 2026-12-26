@@ -217,7 +217,8 @@ async function main(): Promise<void> {
       D_pairAnswers12: says(reply(D.pair), 12),
     } : {}),
     // A retried reconnect is Codex moving the task to HTTP (the engine declines its WebSocket), not a failure.
-    noErrors: [...Object.values(A), ...Object.values(B), ...Object.values(C), ...Object.values(D)].every((t: Json) => t.status === "completed" && !t.errors.some((error: Json) => !error.willRetry)),
+    noErrors: [A, B, C, D].every(turns => Object.values<Json>(turns).every(
+      t => t.status === "completed" && !t.errors.some((error: Json) => !error.willRetry))),
   };
   // Fetching an image it already answered about is not wrong, only slower.
   result.notes = {

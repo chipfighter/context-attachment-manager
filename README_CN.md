@@ -103,6 +103,7 @@ https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
 <details>
 <summary>面板、手动选图和音视频</summary>
 
+- Codex 可按编号[回听对话中的音频](INSTALL.md#conversation-audio)，压缩后仍可取回。项目中的 WAV 和 MP4 文件需分别授权。
 - 在 Codex 桌面版打开「上下文素材」，或在 Claude 桌面版的 Code 标签页输入 `/cam`。固定参考图可让 Agent 每轮都看到它。
 - 在 Antigravity App，Gemini 通过 `read_file` 完整读取符合条件的本地 MP4 或 MP3 后，可以按需重读。直接上传不受影响。
 - [大请求和重连限制](INSTALL.md#long-screenshot-sessions)

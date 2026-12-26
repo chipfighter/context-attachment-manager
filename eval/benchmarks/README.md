@@ -2,7 +2,7 @@
 
 [简体中文](README_CN.md) · [Evaluation index](../README.md)
 
-This directory defines how to run a formal comparison. Cases in `eval/validation/` describe earlier builds. A release can ship with regression checks alone.
+This directory defines how to run a formal comparison. Cases in `eval/validation/` describe earlier builds. A release can ship with regression checks alone. The [v0.20 archive](../archive/README.md#v020) groups the screenshot retention, replay and retrieval trials by topic. The reports remain at their original paths.
 
 ## Choose the smallest test that answers the question
 

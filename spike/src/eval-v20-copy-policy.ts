@@ -118,7 +118,7 @@ export function replay(trace:ReturnType<typeof prepare>, policy:Policy, visual=5
     const need=sum(history,"bytes")-limit;
     if (policy==="keep" || need<=0) return;
     const expired=copies.filter(p=>visible(p)&&(fetches.get(p.n)===1||p.age>=15));
-    const plans=policy==="oldest" ? expired.map((_,i)=>expired.slice(0,i+1)) : copyPlans(expired,need,changedAt);
+    const plans=policy==="oldest" ? expired.map((_,i)=>expired.slice(0,i+1)) : copyPlans(expired,need);
     for (const drop of plans) {
       if (drop.reduce((s,p)=>s+history[p.item].bytes-p.note.bytes,0)<need) continue;
       for (const p of drop) { omit(p); folds.push(shots+"!"+p.n); }

@@ -1,17 +1,11 @@
 // A retry may reach the proxy long after Codex has appended another tool result
 // or compacted again. Pick this request's prefix before numbering or recovering
 // images. The panel independently reads the complete timeline.
+import { lastCompaction } from "../protocols/openai-responses/compaction.ts";
 import { findImages } from "../protocols/openai-responses/images.ts";
 import { buildIndex, readVerifiedThreadHistory, type Parsed, type ThreadIndex } from "./thread-index.ts";
 
 type Json = Record<string, any>;
-
-const isCompactionItem = (item: Json) => item?.type === "compaction" || item?.type === "context_compaction";
-
-function lastCompaction(input: Json[]): number {
-  for (let i = input.length - 1; i >= 0; i--) if (isCompactionItem(input[i])) return i;
-  return -1;
-}
 
 // Some clients omit item ids. Require at least one shared identifier and never
 // accept an id match when the opaque content says otherwise (or vice versa).
@@ -289,7 +283,7 @@ export function inheritedEnd(history: Parsed[], input: Json[]): number {
 // can precede the disk write. Retain normal access to the current timeline
 // when the host supplied no matching position.
 export function loadFetchIndex(sessionsDir: string, threadId: string, turnId?: string, itemId?: string, callId?: string,
-  requireEnabled = false): ThreadIndex {
+  requireEnabled = false, requireInvocation = false): ThreadIndex {
   const history = readVerifiedThreadHistory(sessionsDir, threadId);
   let end = history.length, active: string | undefined, matched = false, found = false;
   const disabled = new Set<string>();
@@ -308,6 +302,7 @@ export function loadFetchIndex(sessionsDir: string, threadId: string, turnId?: s
     }
     if (type !== "response_item" || !["function_call", "custom_tool_call"].includes(payload.type)) continue;
     if ((itemId && itemId === payload.id) || (callId && callId === payload.call_id)) {
+      if (requireInvocation && itemId && payload.id && itemId !== payload.id) throw new Error("conflicting invocation");
       // A position only narrows the visible history. It must never skip
       // checking the host's requested turn or select a different turn.
       if (matched || (turnId && active !== turnId)) throw new Error("unverified invocation");
@@ -316,7 +311,7 @@ export function loadFetchIndex(sessionsDir: string, threadId: string, turnId?: s
       if (active && disabled.has(active)) throw new Error("CAM disabled at invocation");
     }
   }
-  if ((requireEnabled && (!found || !enabled || active !== turnId)) ||
+  if ((requireInvocation && !matched) || (requireEnabled && (!found || !enabled || active !== turnId)) ||
       (turnId && disabled.has(turnId)) || (!found && active && disabled.has(active)))
     throw new Error("CAM disabled in requesting turn");
   return buildIndex(threadId, history.slice(0, end), { chronologicalNames: true, strict: true });

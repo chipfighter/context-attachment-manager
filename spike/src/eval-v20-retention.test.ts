@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { planRetention, type RetentionFrame } from "../../plugin/src/core/retention.ts";
+import { planRetention, type RetentionFrame } from "./eval-v20-retention.ts";
 import { compare, simulate, type Scene } from "./eval-v20-timing.ts";
 import { groups, single } from "./eval-v20-timing-report.ts";
 import { relative, replayReview } from "./eval-v20-upload.ts";

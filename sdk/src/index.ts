@@ -2,6 +2,7 @@
 // credentials, filesystem access, request interception or background process.
 import { randomBytes } from "node:crypto";
 import { canReadMedia, foldReadMedia } from "../../plugin/src/adapters/protocols/gemini/antigravity-media.ts";
+import { knownAppParts } from "../../plugin/src/adapters/protocols/gemini/antigravity-parts.ts";
 import { geminiContents, withContents } from "../../plugin/src/adapters/protocols/gemini/rewrite.ts";
 import { safeField } from "../../plugin/src/core/handoff/match.ts";
 import { available, declaration, readHistory, snapshot, type Format, type Json } from "./protocol.ts";
@@ -218,7 +219,9 @@ export function compactGeminiMedia(body:Json,lang:Language="en") {
   const unchanged={body,omitted:0};
   try {
     const contents=geminiContents(body);
-    if(!contents || !canReadMedia(Array.isArray(body.contents)?body:body.request))return unchanged;
+    const direct=Array.isArray(body?.contents);
+    if(!contents || (direct && Array.isArray(body.request?.contents)) ||
+      !canReadMedia(direct?body:body.request) || !knownAppParts(contents))return unchanged;
     const result=foldReadMedia(snapshot(contents),lang);
     return result.count ? {body:withContents(body,result.contents),omitted:result.count} : unchanged;
   } catch {return unchanged;}

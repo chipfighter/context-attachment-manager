@@ -8,9 +8,9 @@ export type ResponseUsage = {
 };
 type Json = Record<string, any>;
 type Format = "responses" | "chat" | "messages";
-type Observer = {
+type Observer<T = ResponseUsage> = {
   push(chunk: Uint8Array): void;
-  finish(): ResponseUsage | undefined;
+  finish(): T | undefined;
   abort(): void;
 };
 
@@ -42,11 +42,14 @@ function openAI(usage: unknown, chat = false): ResponseUsage | undefined {
 }
 
 // Shared by HTTP JSON, SSE response.completed and the already matched WS response.
+export function completedResponse(response: unknown): response is Json {
+  return record(response) && response.status === "completed" && clean(response) &&
+    (response.type === undefined || response.type === "response") &&
+    (response.object === undefined || response.object === "response");
+}
+
 export function completedUsage(response: unknown): ResponseUsage | undefined {
-  if (!record(response) || response.status !== "completed" || !clean(response) ||
-      (response.type !== undefined && response.type !== "response") ||
-      (response.object !== undefined && response.object !== "response")) return;
-  return openAI(response.usage);
+  if (completedResponse(response)) return openAI(response.usage);
 }
 
 // Messages reports base input, cache reads and cache writes separately.
@@ -77,7 +80,7 @@ function whole(format: Format, v: Json): ResponseUsage | undefined {
 
 // JSON.parse silently overwrites duplicate fields. Reject ambiguous objects,
 // including escaped spellings of a key. Skip quoted values without rescanning.
-function parse(text: string): Json {
+export function parseResponseObject(text: string): Json {
   const value = JSON.parse(text);
   if (!record(value)) throw Error();
   const stack: Set<string>[] = [];
@@ -122,7 +125,7 @@ class Events {
       this.done = true;
       return;
     }
-    const v = parse(data);
+    const v = parseResponseObject(data);
     if (!clean(v) || (event && event !== v.type) || (v.status != null && v.status !== "completed")) throw Error();
     if (format === "responses") {
       if (this.result || typeof v.type !== "string" || !v.type.startsWith("response.") ||
@@ -174,31 +177,45 @@ class Events {
 // One bounded JSON document or SSE frame at a time. Also cap cumulative
 // decoding work, even for a stream of tiny keepalives. No stream listeners,
 // queue, decompression, asynchronous work or backpressure on the proxy.
-const FRAME = 512 * 1024, TOTAL = 8 * 1024 * 1024;
+const FRAME = 512 * 1024;
+export const RESPONSE_LIMIT = 8 * 1024 * 1024;
 export function responseUsage(path: string, headers: Record<string, string | string[] | undefined>): Observer | undefined {
   const format = /\/responses$/.test(path) ? "responses" : /\/chat\/completions$/.test(path) ? "chat" :
     /\/messages$/.test(path) ? "messages" : undefined;
   const type = headers["content-type"], encoding = headers["content-encoding"], length = headers["content-length"];
   if (!format || typeof type !== "string" || (encoding !== undefined && encoding !== "identity")) return;
+  const events = new Events();
+  return observeResponseBody(type, {
+    accept: (event, data) => events.accept(format, event, data),
+    json: value => whole(format, value),
+    finish: () => events.done || format === "responses" ? events.result : undefined,
+  }, length);
+}
+
+// The cache sampler and audio delivery have separate state and success criteria.
+// Only the bounded UTF-8, JSON and SSE framing is shared.
+export function observeResponseBody<T>(type: string, sink: {
+  accept(event: string, data: string): void;
+  json(value: Json): T | undefined;
+  finish(): T | undefined;
+}, length?: string | string[]): Observer<T> | undefined {
   const mime = /^(application\/json|text\/event-stream)(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.exec(type.trim());
   if (!mime) return;
   const sse = mime[1].toLowerCase() === "text/event-stream";
+  const limit = sse ? RESPONSE_LIMIT : FRAME;
   if (length !== undefined && (typeof length !== "string" || !/^\d+$/.test(length) ||
-      Number(length) > (sse ? TOTAL : FRAME))) return;
-  return observer(format, sse, length === undefined ? undefined : Number(length));
-}
-
-function observer(format: Format, sse: boolean, expected?: number): Observer {
+      Number(length) > limit)) return;
+  const expected = length === undefined ? undefined : Number(length);
   const decoder = new TextDecoder("utf-8", { fatal: true });
-  let events: Events | undefined = new Events();
+  let active = true;
   let total = 0, frame = 0, fields = 0, frames = 0;
   let line = "", event = "", data = "", cr = false;
-  const abort = () => { events = undefined; line = event = data = ""; };
+  const abort = () => { active = false; line = event = data = ""; };
   function endLine() {
     if (!line) {
       if (data) {
         if (++frames > 32768) throw Error();
-        events!.accept(format, event, data.slice(0, -1));
+        sink.accept(event, data.slice(0, -1));
       } else if (event) throw Error();
       event = data = "";
       fields = frame = 0;
@@ -238,22 +255,22 @@ function observer(format: Format, sse: boolean, expected?: number): Observer {
   return {
     abort,
     push(chunk) {
-      if (!events) return;
+      if (!active) return;
       try {
         total += chunk.byteLength;
-        if (total > (sse ? TOTAL : FRAME) || (expected !== undefined && total > expected)) return abort();
+        if (total > limit || (expected !== undefined && total > expected)) return abort();
         for (let i = 0; i < chunk.byteLength; i += 16384)
           consume(decoder.decode(chunk.subarray(i, i + 16384), { stream: true }));
       } catch { abort(); }
     },
     finish() {
-      if (!events) return;
+      if (!active) return;
       try {
         if (!total || (expected !== undefined && total !== expected)) return;
         consume(decoder.decode());
-        if (!sse) return whole(format, parse(data));
-        if (line || fields || (!events.done && format !== "responses")) return;
-        return events.result;
+        if (!sse) return sink.json(parseResponseObject(data));
+        if (line || fields) return;
+        return sink.finish();
       } catch { return; }
       finally { abort(); }
     },

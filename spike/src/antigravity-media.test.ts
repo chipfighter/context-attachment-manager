@@ -253,3 +253,100 @@ test("Antigravity: image and native read tools are gated independently in a mixe
     assert.equal(out.body.includes(video.data), !tools.includes(read));
   }
 });
+
+test("A1: unknown capability, conflicting aliases or duplicate declarations cannot authorize omissions", t => {
+  const send = fixture(t);
+  const image = { inlineData: { mimeType: "image/png", data: png(3, 3, () => [8, 90, 20]).toString("base64") } };
+  const history = [{ role: "user", parts: [...prompt.parts, image] }, ...pair(video), reply, next];
+  const defs = { functionDeclarations: [read, fetch] };
+  for (const choice of [{ mode: 3 }, { mode: "UNKNOWN" }, { allowedFunctionNames: read.name },
+    { allowedFunctionNames: [null, read.name] }, { allowedFunctionNames: [], allowed_function_names: [read.name] }, null]) {
+    send(history, { tools: [defs], toolConfig: { functionCallingConfig: choice } }).unchanged();
+  }
+  send(history, { tools: [defs, defs] }).unchanged();
+  send(history, { tools: [defs], toolConfig: {}, tool_config: {} }).unchanged();
+  send(history, { tools: [{ ...defs, function_declarations: [read] }] }).unchanged();
+  const out = send(history, { tools: [{ function_declarations: [fetch, read] }],
+    tool_config: { function_calling_config: { mode: "ANY", allowed_function_names: [read.name] } } });
+  assert.equal(out.report.omittedMedia, 1);
+  assert.deepEqual(out.sent[0], history[0]);
+});
+
+test("A1: progressive reads, ranges and signed results protect every prior copy of that source", t => {
+  const send = fixture(t);
+  const first = appCall(clip), part = first.parts[0];
+  const signedCall = model({ ...part, thoughtSignature: "opaque" });
+  const result = appResult(clip), fn = result.parts[0].functionResponse;
+  const history = old(signedCall, result);
+  const out = send(history);
+  assert.equal(out.report.omittedMedia, 1);
+  assert.deepEqual(out.sent[1], signedCall);
+  const changed = (extra: Json) => model({ functionResponse: { ...fn, ...extra } });
+  for (const extra of [{ startOffset: "1s" }, { thoughtSignature: "" }, { thought_signature: "opaque" },
+    { signature: "opaque" }, { will_continue: true }, { willContinue: 0 }, { scheduling: "SILENT" }]) {
+    send([...history, first, changed(extra)]).unchanged();
+  }
+  for (const extra of [{ partialArgs: [] }, { willContinue: true }, { endOffset: "2s" }]) {
+    send([...history, model({ functionCall: { ...part.functionCall, ...extra } }), result]).unchanged();
+  }
+  for (const item of [{ ...result, thoughtSignature: "x" }, { ...result, role: "tool" },
+    appResult(clip, { videoMetadata: { contentLayers: ["FRAMES"] } })]) {
+    send([...history, first, item]).unchanged();
+  }
+  for (const Path of ["C:/fixture//short clip.mp4", "c:/fixture/./short clip.mp4", "C:\\fixture\\.\\SHORT CLIP.MP4"]) {
+    send([...history, appCall(clip, { Path }), changed({ parts: [] })]).unchanged();
+  }
+  send([...history, appCall(clip, { Path: "D:/new.mp4", path: clip.path }), result]).unchanged();
+});
+
+test("A1: graphic and sound from one result stay together, including signed, ranged or referenced groups", t => {
+  const send = fixture(t);
+  const image = { inlineData: { mimeType: "image/png", data: png(3, 3, () => [8, 90, 20]).toString("base64") } };
+  const media = result(video).functionResponse.parts[0];
+  const fn = { name: "read_file", response: { output: "image" }, parts: [image] };
+  const tools = allowed(read, fetch);
+  for (const part of [
+    { functionResponse: fn, thoughtSignature: "opaque" },
+    { functionResponse: { ...fn, thought_signature: "" } },
+    { functionResponse: { ...fn, parts: [image, media] } },
+    { functionResponse: { ...fn, parts: [image, { fileData: { fileUri: "file:///opaque" } }] } },
+    { functionResponse: { ...fn, parts: [image, { ...image, thought: true }] } },
+    { functionResponse: { ...fn, parts: [image, { inlineData: { ...image.inlineData, displayName: "linked" } }] } },
+    { functionResponse: { ...fn, startOffset: 0 } },
+    { functionResponse: { ...fn, response: { output: "partial", error: "failed" } } },
+  ]) {
+    send(old(appCall(clip), model(part)), tools).unchanged();
+    const input = old(appCall(clip), model(part), ...pair(audio));
+    const out = send(input, tools);
+    assert.equal(out.report.omittedMedia, 1);
+    assert.deepEqual(out.sent[2], input[2]);
+    assert.equal(out.report.images, 0);
+  }
+  for (const group of [[{ ...image, thoughtSignature: "opaque" }], [image, media], [image, { fileData: {} }]]) {
+    send([{ role: "user", parts: [...prompt.parts, ...group] }, reply, next], tools).unchanged();
+  }
+});
+
+test("A1: buffered ambiguous JSON stays byte-exact, including escaped duplicate keys", t => {
+  const root = tempIndex(t);
+  const request = { contents: old(appCall(clip), appResult(clip)), tools: [{ functionDeclarations: [read] }] };
+  const json = JSON.stringify(request);
+  for (const wire of [json.replace('"Path":', '"P\\u0061th":"C:/other.mp4","Path":'),
+    json.replace('"data":', '"data":"AAAA","data":'), JSON.stringify({ ...request, request })]) {
+    const original = Buffer.from(wire);
+    const out = rewritePlatformRequest("antigravity", "/v1internal:streamGenerateContent", original, undefined, null, root, "en");
+    assert.ok(out.body.equals(original));
+    assert.equal(out.report.skipped, "ambiguous App request");
+  }
+});
+
+test("A1: unrecognized part aliases cannot hide the last call or a failed re-read", t => {
+  const send = fixture(t);
+  const first = appCall(clip);
+  const action = { function_call: first.parts[0].functionCall };
+  const failure = { function_response: { ...read, response: { error: "missing" } } };
+  send([...old(first, appResult(clip)), model(action), model(failure)]).unchanged();
+  send([...old(first, appResult(clip)), model(action), model({ functionResponse: failure.function_response })]).unchanged();
+  send(old(model(first.parts[0], action), appResult(clip))).unchanged();
+  send([prompt, first, appResult(clip), reply, model(action), next]).unchanged();
+});

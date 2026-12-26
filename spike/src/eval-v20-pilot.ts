@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { sessionWire } from "./eval-v20-session-wire.ts";
 import { layout, script, shot, trace } from "./eval-v20-switch-scenes.ts";
-import { measurementRows } from "../../plugin/src/adapters/codex/log-rows.ts";
+import { preview } from "../../plugin/src/adapters/codex/tool-logs.ts";
 
 type Job = Parameters<typeof sessionWire>[0];
 type Follow = Job["followups"][number];
@@ -21,8 +21,7 @@ export function pilot(seed: string): Job {
     return `card=${n} viewport=360 height=${80+r[0]%60} left=12 right=${260+r[1]%80} render_us=${r.readUInt16BE(2)+10000}`;
   });
   const answer = text.split("\n")[line - 1];
-  const preview = measurementRows(text);
-  assert(preview && !preview.some(row => row.includes(answer)));
+  assert(!preview("LOG-pilot",text).text.includes(answer));
   const source = script({ name:"pickup-review", kind:"switch", holdout:true,
     prompt:"复核自提柜界面。依次采集旧版取件页、旧版退件页，再对旧版退件页做一次卡片布局测量。每份资料只能采集一次。后面沿用同一批资料。先只报卡片总数与视口宽度，不提前记录灯色和逐行读数。",
     answer:"176 张，360 像素。", followups:[], actions:[
@@ -60,13 +59,15 @@ export async function rehearsal(http:boolean) {
   const result=await sessionWire(pilot("synthetic-offline-only"),{profile:"hot",http});
   const {native,cam}=result;
   assert.equal(native.total.recalls,0);
-  assert.equal(cam.logReads,1);
-  assert.equal(cam.total.recalls,2);
+  assert.equal(cam.logReads,0);
+  assert.equal(cam.total.recalls,1);
   assert.equal(cam.checked,1);
   assert.equal(cam.checkedLogs,1);
   assert(cam.rows.some(r=>r.turn==="follow8"&&r.label==="recall"&&r.images.includes("fetch8")));
-  const estimate=(arm:typeof cam)=>({requests:arm.total.requests,
-    ...quote(arm.total.input!,arm.total.cached!,arm.total.output!)});
+  const estimate=(arm:typeof cam)=>{
+    assert.equal(arm.total.input,arm.rows.reduce((sum,row)=>sum+row.input,0));
+    return {requests:arm.total.requests,...quote(arm.total.input!,arm.total.cached!,arm.total.output!)};
+  };
   return {http,turns:result.turns,native:estimate(native),cam:estimate(cam)};
 }
 

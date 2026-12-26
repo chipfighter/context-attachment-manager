@@ -31,9 +31,13 @@
   function Invoke-Codex([string[]]$CodexArgs, [switch]$AllowFailure, [switch]$PassThru) {
     $ErrorActionPreference = 'Continue'
     $stderrFile = [IO.Path]::GetTempFileName()
-    $output = (& $codex @CodexArgs 2>$stderrFile | ForEach-Object { "$_" }) -join "`n"
-    if ($LASTEXITCODE -ne 0 -and -not $AllowFailure) { throw "codex $($CodexArgs -join ' ') failed: $output $(Get-Content -LiteralPath $stderrFile -Raw)" }
-    if ($PassThru) { return $output }
+    try {
+      $output = (& $codex @CodexArgs 2>$stderrFile | ForEach-Object { "$_" }) -join "`n"
+      if ($LASTEXITCODE -ne 0 -and -not $AllowFailure) { throw "codex $($CodexArgs -join ' ') failed: $output $(Get-Content -LiteralPath $stderrFile -Raw)" }
+      if ($PassThru) { return $output }
+    } finally {
+      Remove-Item -LiteralPath $stderrFile -ErrorAction SilentlyContinue
+    }
   }
 
   # Pin tags to their peeled commit SHA so Codex does not treat annotated tags as stale on startup (#36).

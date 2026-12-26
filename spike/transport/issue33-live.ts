@@ -251,10 +251,12 @@ try {
     result.copies = [...idx.copies.values()].map(c => c.of);
     result.fetched = lines(join(data, "plugin-server.jsonl")).filter(e => e.event === "fetch" && e.threadId === id).map(e => e.found);
     if (name === "blind") {
-      const refs = findImages(idx.items);
-      const target = imageData(idx.items, refs[args.includes("--visual") ? 0 : 1]);
+      const { items } = idx;
+      assert(items, "blind comparison requires the indexed history");
+      const refs = findImages(items);
+      const target = imageData(items, refs[args.includes("--visual") ? 0 : 1]);
       result.returned = refs.slice(2).map(r => ({
-        labelledAs: r.fetchedId, targetBytes: !!target && imageData(idx.items, r) === target,
+        labelledAs: r.fetchedId, targetBytes: !!target && imageData(items, r) === target,
       }));
     }
     console.log(JSON.stringify({ name, status: done.status, ms: stats.ms, actions: result.actions, images: result.images, copies: result.copies, fetched: result.fetched, usage: usage.length, error: stats.error }));

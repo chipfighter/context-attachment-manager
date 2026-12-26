@@ -1,7 +1,7 @@
 // Abstract mixed histories. Only compare completed pairs. For real rendering,
 // permission checks and local MCP, see eval-v20-upload.ts.
 import assert from "node:assert/strict";
-import type { RetentionGroup } from "../../plugin/src/core/retention.ts";
+import type { RetentionGroup } from "./eval-v20-retention.ts";
 import { KEEP_IN_TURN, BATCH_IN_TURN } from "../../plugin/src/core/session.ts";
 import { ledger, type LedgerEvent } from "./eval-v20-ledger.ts";
 import { Predictor, predictedPlan, type Method } from "./eval-v20-predict.ts";

@@ -1,5 +1,7 @@
 # 在停顿、重连和回看之间选择截图退出时机
 
+> [v0.20 历史实验](../archive/README_CN.md#v020)。v0.21 已移除按缓存预测跨轮暂留截图的策略。当时的[完整命令](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/eval/benchmarks/v20-idle-wire_CN.md)包括已移除的缓存测试。可在 `v0.20.0` 的 `spike/src` 目录执行 `node --test codex-screen-cache.test.ts`，其余命令从该版本根目录运行。
+
 2026-12-20 · Windows · Node.js 24.14.0 · [首批任务](../../spike/src/eval-v20-idle-scenes.ts) · [独立复核](../../spike/src/eval-v20-return-scenes.ts) · [计价脚本](../../spike/src/eval-v20-idle-wire.ts)
 
 **22 条新任务中，原生和两版 CAM 在 HTTP、WebSocket 上均送达，28 次回看均能核对正确的原图。** 每种传输中，上一轮 CAM 需要额外取图 22 次，本轮 16 次。相对上一轮，WebSocket 的整批估算费用低 1.38%–6.50%。相对原生仍高 1.39%–13.01%。同一批协议回放改变缓存假设，不能将不同计价结果视为独立任务。
@@ -38,7 +40,7 @@
 ## 复现
 
 ```sh
-node --test spike/src/codex-screen-cache.test.ts spike/src/codex-idle-screen.test.ts spike/src/eval-v20-idle-scenes.test.ts spike/src/eval-v20-return-scenes.test.ts spike/src/eval-v20-idle-wire.test.ts
+node --test spike/src/codex-idle-screen.test.ts spike/src/eval-v20-idle-scenes.test.ts spike/src/eval-v20-return-scenes.test.ts spike/src/eval-v20-idle-wire.test.ts
 node spike/src/eval-v20-idle-wire.ts --full
 node spike/src/eval-v20-idle-wire.ts --holdout --full
 node spike/src/eval-v20-idle-wire.ts --http --full

@@ -42,7 +42,7 @@ function collect(name: string, j: Json) {
   const frames = rows.filter(f => f.transport === arm && f.generate === true);
   const warmup = rows.filter(f => f.transport === arm && f.generate === false);
   const client: Json[] = steps.flatMap(s => s.usage ?? []);
-  const run = { name, arm, frames, warmup, client };
+  const run: Run = { name, arm, frames, warmup, client };
   if (frames.length && frames.every(f => f.images === 0)) { rejected.noImages++; return; }
   if (!frames.length || frames.length !== client.length || frames.some(f => !Array.isArray(f.imageDetails) || f.images !== f.imageDetails.length)
       || !client.every(u => Number.isSafeInteger(u.inputTokens) && Number.isSafeInteger(u.outputTokens))) {
@@ -95,7 +95,7 @@ function usage(frame: Json, client: Json) {
 function compression(frames: Json[], phase: "request" | "created" | "completed") {
   const count = { enabled: 0, disabled: 0, auto: 0, missing: 0 };
   for (const f of frames) {
-    const value = f.contextCompression?.[phase];
+    const value: unknown = f.contextCompression?.[phase];
     if (value === "enabled" || value === "disabled" || value === "auto") count[value]++;
     else count.missing++;
   }
