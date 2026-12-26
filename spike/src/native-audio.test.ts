@@ -125,6 +125,9 @@ test("a full socket frame cannot expose the audio list under a conflicting owner
     return ids(JSON.parse(sent.data.toString()).input);
   }
   assert.equal((await list({}, {})).length, 1);
+  const resumed = { turn_trigger: "resume_interrupted_task" };
+  assert.deepEqual(await list(resumed, resumed), await list({}, {}));
+  assert.deepEqual(await list(resumed, { ...resumed, agent_path: "/root/child" }), []);
   for (const conflict of [{ agent_path: "/root/child" }, { root_turn_id: "other" }, { turn_trigger: "composer_predictions" }]) {
     assert.deepEqual(await list(conflict, {}), []);
     assert.deepEqual(await list({}, conflict), []);

@@ -26,13 +26,16 @@ const turnOf = (item: Json) => item.internal_chat_message_metadata_passthrough?.
 const owner = (item: Json) => JSON.stringify([item.type, item.id, item.call_id, turnOf(item)]);
 
 export function nativeOwner(thread: string, source: Json, turn?: string) {
+  // Resuming an interrupted main task is interactive too. The same guard
+  // applies to the outbound rewrite and to subsequent MCP playback.
+  const trigger = source.turn_trigger;
   return (!turn || ["turnId", "turn_id", "root_turn_id"].every(k => source[k] == null || source[k] === turn)) &&
     ["threadId", "thread_id", "sessionId", "session_id"].every(k => source[k] == null || source[k] === thread) &&
     ["forked_from_thread_id", "parent_thread_id", "subagent_kind", "x-codex-parent-thread-id", "x-openai-subagent",
       "forked_from_id", "parent_turn_id", "agent_id"].every(k => source[k] == null) &&
     ["agent_path", "initiating_agent_path"].every(k => source[k] == null || source[k] === "/root") &&
     (source.history_base == null || source.history_base.thread_id === thread) &&
-    (source.turn_trigger == null || source.turn_trigger === "composer");
+    (trigger == null || trigger === "composer" || trigger === "resume_interrupted_task");
 }
 
 function sourceOf(scope: string, item: Json, row: number, pos: number, url: string) {

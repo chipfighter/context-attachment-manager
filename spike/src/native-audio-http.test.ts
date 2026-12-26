@@ -87,7 +87,7 @@ test("streamed zstd HTTP keeps the first native WAV on retry and folds only repl
     },
   });
   const closed = once(child, "close");
-  async function post(options: Item = {}) {
+  async function post(options: Item = {}, turn_trigger?: string) {
     const archived = readFileSync(file);
     const raw = Buffer.from(JSON.stringify({ model: "gpt-6.3-astra", input, tools: [reader], tool_choice: "auto", ...options }));
     assert.ok(raw.length > 4 * 1024 ** 2, "exercise the streaming request reader");
@@ -96,7 +96,7 @@ test("streamed zstd HTTP keeps the first native WAV on retry and folds only repl
       method: "POST", body, signal: AbortSignal.timeout(15_000), headers: {
         authorization: "Bearer synthetic", "chatgpt-account-id": account,
         "content-type": "application/json", "content-encoding": "zstd",
-        "x-codex-turn-metadata": JSON.stringify({ thread_id: THREAD, session_id: THREAD, turn_id }),
+        "x-codex-turn-metadata": JSON.stringify({ thread_id: THREAD, session_id: THREAD, turn_id, turn_trigger }),
       },
     });
     assert.equal(response.status, status);
@@ -131,6 +131,11 @@ test("streamed zstd HTTP keeps the first native WAV on retry and folds only repl
     assert.match(marker.text, /AUD-/);
     const expected = input.with(2, result("first", marker, text("take A")));
     assert.ok(JSON.stringify(sent) === JSON.stringify(expected), "only the earlier audio part may change");
+
+    const resumed = await post({}, "resume_interrupted_task");
+    assert.ok(resumed.decoded.equals(replay.decoded), "resuming the main task should not re-upload old audio");
+    const prediction = await post({}, "composer_predictions");
+    assert.ok(prediction.decoded.equals(prediction.raw), "a prediction cannot borrow the main task's reader");
 
     for (const options of [{ tools: [] }, { tool_choice: "none" }]) {
       const full = await post(options);

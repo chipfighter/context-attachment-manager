@@ -132,6 +132,8 @@ Codex HTTP 主任务只在没有显式上限时多给一份 256 MiB 的历史预
 
 ## 对话音频的省略和回听
 
+HTTP、完整 WebSocket 请求和 MCP 回听共用[主任务身份检查](../plugin/src/adapters/codex/native-audio.ts)。普通输入和恢复中断任务分别对应 `composer` 与 `resume_interrupted_task`。旧客户端缺少该字段时仍按其余身份信息核验，其他明确的触发类型不启用。见 [HTTP 回放](../spike/src/native-audio-http.test.ts)、[压缩后恢复](../spike/src/native-audio.test.ts)和[回听权限](../spike/src/native-reader.test.ts)。
+
 [原件校验与按帧截取](../plugin/src/core/media/native-source.ts)和[引用规划](../plugin/src/core/media/native-replay.ts)不依赖供应商、模型名或缓存价格。适配器负责说明本次工具能力、哪些片段仍在输入里，以及是否已推进到下一次模型动作。首次出现、同一输入重试和重新回听保留声音。有可靠回读来源后才允许退出。原件不另建副本。WAV 支持 PCM 和浮点，允许管道写出的双未知长度标记。完整返回保留原始字节，区间按采样时间取左闭右开范围。MP3 校验帧链，仅整段返回。
 
 [Codex 适配器](../plugin/src/adapters/codex/native-audio.ts)按原始消息、工具调用和结果位置对齐同一组的文字与音频。完整请求先核对同一任务内的后续模型动作，才替换仍在请求中的旧音频。历史继续不保证模型听懂。签名、混合组、重复调用键或无法核对的内容不拆分。编号绑定自动选择时期、原始行位置、片段位置、所属记录、类型及内容摘要。取回时限制到当前调用之前，按原始行重新核验，不从输入参数取路径。
