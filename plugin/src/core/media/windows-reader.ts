@@ -1,4 +1,4 @@
-// Loaded only by source.ts using Windows PowerShell's Add-Type. Open each
+// Loaded only by source.ts using PowerShell's Add-Type. Open each
 // component relative to the previous handle. Never resolve a user-supplied
 // multi-component path through a junction, even during a directory swap.
 export const windowsReader = String.raw`
