@@ -47,9 +47,16 @@ function windowsSource(path: string, pin?: string, file?: string) {
   const { SystemRoot, TMP, TEMP } = process.env;
   check(SystemRoot && /^[A-Za-z]:[\\/]/.test(SystemRoot));
   const cwd = join(SystemRoot, "System32");
+  // PowerShell 7 compiles in process. Windows PowerShell's compiler can
+  // exceed the entire read deadline on each invocation. Only use the
+  // standard machine installation, including in workers with a minimal env.
+  const pwsh = join(parse(SystemRoot).root, "Program Files", "PowerShell", "7", "pwsh.exe");
+  const installed = lstatSync(pwsh, { throwIfNoEntry: false });
+  if (installed) check(installed.isFile() && realpathSync.native(pwsh).toLowerCase() === pwsh.toLowerCase());
+  const shell = installed ? pwsh : join(cwd, "WindowsPowerShell", "v1.0", "powershell.exe");
   const command = "$ErrorActionPreference='Stop'\nAdd-Type -TypeDefinition $env:CAM_READER\n" +
     "[ProjectWav]::Run($env:CAM_ROOT, $env:CAM_PIN, $env:CAM_WAV)";
-  return execFileSync(join(cwd, "WindowsPowerShell", "v1.0", "powershell.exe"),
+  return execFileSync(shell,
     ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command], {
       cwd, windowsHide: true, timeout: 15000, maxBuffer: MAX, stdio: ["ignore", "pipe", "ignore"],
       env: { SystemRoot, TMP, TEMP, CAM_ROOT: path, CAM_PIN: pin, CAM_WAV: file, CAM_READER: windowsReader },
