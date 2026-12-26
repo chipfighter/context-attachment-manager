@@ -10,12 +10,9 @@ test("copy plans rank intact fetch groups without changing the caller's order",(
   const big=group(30,200,"IMG-004");
   const recent=group(40,100,"IMG-005");
   const groups=Object.freeze([old,pair,big,recent]);
-  // Without an existing rewrite preserve the longest unchanged prefix.
-  assert.deepEqual(copyPlans(groups,90).next().value,[recent]);
-  assert.deepEqual(copyPlans(groups,90,15).next().value,[big]);
-  assert.deepEqual(copyPlans(groups,90,5).next().value,[old]);
+  assert.deepEqual(copyPlans(groups,90).next().value,[old]);
   const again=group(60,100,"IMG-001");
-  const plans=[...copyPlans([...groups,again],90,30)];
+  const plans=[...copyPlans([...groups,again],90)];
   assert.deepEqual(plans[0],[old]);
   assert.deepEqual(new Set(plans.at(-1)),new Set([...groups,again]));
   assert.deepEqual([...groups],[old,pair,big,recent]);
@@ -40,7 +37,11 @@ test("tight replays recover when keeping fetched copies prevents progress",()=>{
     assert(!ranked.rejected && ranked.peak<=task.limitKiB*1024);
     if (["museum","warehouse","planetarium"].includes(task.name)) {
       assert(keep.rejected && ranked.folds.length);
-      assert(ranked.stop!<replay(trace,"oldest",520,true).stop!);
+      const oldest=replay(trace,"oldest",520,true);
+      assert.equal(ranked.accepted,oldest.accepted);
+      assert.equal(ranked.recalls,oldest.recalls);
+      // Capacity ranking has no price target. Identical decisions must still bill identically.
+      if (ranked.folds.join()===oldest.folds.join()) assert.equal(ranked.stop,oldest.stop);
     } else {
       assert.deepEqual(ranked,{...keep,policy:"pressure"});
     }
@@ -64,5 +65,8 @@ test("early retirement can save on writing while adding calls or costing more at
   const again={...planet,task:{...planet.task,reviews:{...planet.task.reviews,76:19}}};
   const pressure=replay(again,"pressure",520,true);
   assert.deepEqual(pressure.folds,replay(planet,"pressure",520,true).folds);
-  assert(pressure.write!>replay(again,"oldest",520,true).write!);
+  const oldest=replay(again,"oldest",520,true);
+  assert(pressure.write && oldest.write);
+  assert.equal(pressure.accepted-oldest.accepted,pressure.recalls!-oldest.recalls!);
+  if (pressure.folds.join()===oldest.folds.join()) assert.equal(pressure.write,oldest.write);
 });

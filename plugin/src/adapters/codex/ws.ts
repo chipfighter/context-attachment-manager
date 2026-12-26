@@ -1,21 +1,21 @@
 // The server owns this socket's prefix. Only a verified text exchange
 // can cross a user turn without a full replay.
+import { isCompactionItem } from "../protocols/openai-responses/compaction.ts";
 import { createHash } from "node:crypto";
 import type { Duplex } from "node:stream";
-import { Transform } from "node:stream";
+import { Transform, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WsDecoder, wsFrame, wsFrameAsync } from "../../core/engine/ws-frames.ts";
 import { requestLimit } from "../../core/engine/request-body.ts";
 import { requestUsage, type RequestUsage } from "../../core/engine/request-usage.ts";
-import type { CacheObserver, Feedback, Stamp } from "../../core/cache-feedback.ts";
-import { completedUsage } from "../../core/engine/response-usage.ts";
-import { inputChange, lookupCall, sample, sampleLimit, stampOf } from "./cache-samples.ts";
-import { screenTrace } from "./screen-cache.ts";
+import { completedResponse, completedUsage, parseResponseObject } from "../../core/engine/response-usage.ts";
+import { callProof, type AudioPrefix, type WsAudio, type WsAudioEdit } from "./audio-ws.ts";
 import { hasUnsafeInteger } from "../../core/engine/transport.ts";
 import { findImages } from "../protocols/openai-responses/images.ts";
 import { applyHandoff, type Offer } from "../protocols/handoff.ts";
 import { groupOriginals, needsFullMedia, SAME_SIZE } from "./ws-images.ts";
 import { imageSizesOf } from "./engine.ts";
+import { nativeOwner } from "./native-audio.ts";
 import { batchFingerprint, mayDisplayImage, rewriteWsPayload, stillSelected, textAnswer, type WsContext, type WsPrefix } from "./ws-input.ts";
 import type { WsAttempt } from "./ws-recovery.ts";
 import { replayTarget, WS_INPUT_LIMIT as INPUT_LIMIT } from "./replay.ts";
@@ -34,13 +34,16 @@ type Context = Omit<WsContext, "turnId" | "calls" | "generated" | "featureAfterT
   // Only isolated benchmarks override the normal grouping policy.
   transportTrial?: boolean;
   onUsage?: (usage: RequestUsage) => void;
+  audioHttp?: (turnId: string, request: Json) => boolean | Promise<boolean>;
+  audioWs?: WsAudio;
+  audioUsage?: (counts: { inputTokens: number | null; cachedTokens: number | null }) => void;
   handoff?: (turnId: string, json: Json, delta: boolean, available: number) => Promise<Offer | null>;
   rebaseFirstImage?: boolean; guardToolImages?: boolean; preview?: WsPreview;
 };
 type ToolImage = { width: number; height: number; contentId: string };
-type Completion = { id: string; calls: string[]; prefix?: WsPrefix; lastImage?: ToolImage; expanded?:Stamp; lookup?:boolean };
+type Completion = { id: string; calls: string[]; prefix?: WsPrefix; lastImage?: ToolImage; audio?: AudioPrefix };
 type Flight = { warmup: boolean; prefix?: WsPrefix; calls: Set<string>; message: boolean; id?: string; visual?: boolean; lastImage?: ToolImage; delivered?: () => void; usage?: RequestUsage; answer?:string;
-  lookup?:boolean;sample?:{stamp?:Stamp;commit:Feedback} };
+  audio?:Omit<WsAudioEdit,"raw"|"counts"|"commit"> & {commit?:()=>boolean; pending?:boolean; created?:boolean; doneCall?:string} };
 const id = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length < 512;
 // A reconnect can carry the entire turn. Allow the #33 eight-image input
 // (21.45 MB of Base64) while still bounding both directions independently.
@@ -57,6 +60,8 @@ export class WsTurn {
   private sentImages = false;
   private completed?: Completion;
   private flight?: Flight;
+  private audioFailed = false;
+  private audioIds = new Set<string>();
   private ctx: Context;
   constructor(ctx: Context) { this.ctx = ctx; }
 
@@ -73,6 +78,11 @@ export class WsTurn {
   checkSelection() {
     const prefix = this.flight?.prefix;
     if (prefix && !stillSelected(this.ctx, prefix)) throw new Refusal("selection changed");
+    const audio = this.flight?.audio;
+    if (audio?.commit) {
+      if (!audio.commit()) throw new Refusal("audio permission changed");
+      delete audio.commit;
+    }
   }
 
   private checkStream(value: unknown) {
@@ -86,6 +96,7 @@ export class WsTurn {
   }
 
   private async prepareInput(data: Buffer, price: boolean): Promise<{data:Buffer;stats:Json}> {
+    if (this.audioFailed) throw new Refusal("audio requires HTTP");
     if (this.flight) throw Error("concurrent request");
     const base = Math.min(INPUT_LIMIT, requestLimit(true));
     if (data.length > historyCeiling(base,this.ctx.transportTrial)) throw new Refusal("client request too large");
@@ -117,20 +128,22 @@ export class WsTurn {
     const source = warm ? { ...j, previous_response_id: undefined } : j;
     const production = !this.ctx.transportTrial;
     if (production && needsFullMedia(j.input)) throw new Refusal("media requires HTTP");
+    // A tool receipt can look like ordinary text. Decide on the original
+    // frame once, before any rewrite, handoff or upstream write. Codex owns
+    // the full HTTP retry and that request must prove access independently.
+    if (production && !price && !this.ctx.audioWs && this.ctx.audioHttp && await this.ctx.audioHttp(turnId, j))
+      throw new Refusal("audio requires HTTP");
     const generated = !production && this.ctx.preview ? new WeakSet<object>() : undefined;
     const fullLimit = production ? Math.min(this.ctx.fullLimit ?? replayTarget(), base) : undefined;
     // A small compaction marker can expand into many restored originals.
     const confirmedOnly = !price && !delta && fullLimit !== undefined && data.length <= fullLimit &&
-      !j.input.some((i:Json) => i?.type === "compaction");
+      !j.input.some(isCompactionItem);
     const warmBytes = warm ? Buffer.byteLength(JSON.stringify({ previous_response_id: j.previous_response_id })) - 1 : 0;
     let confirm: (() => void) | undefined;
-    let confirmScreens: (() => void) | undefined;
-    let meter:CacheObserver|undefined;
     const ctx = { ...this.ctx, featureAfterTools: !this.ctx.rebaseFirstImage, generated, turnId, calls: delta ? prev?.calls : undefined,
+      native: this.ctx.native !== false && nativeOwner(this.ctx.threadId, meta, turnId) && nativeOwner(this.ctx.threadId, turn, turnId),
       fullLimit: fullLimit === undefined ? undefined : fullLimit - warmBytes,
       stageReplay: (save: () => void) => { confirm = save; },
-      stageScreens: production && !large ? (save: () => void) => { confirmScreens=save; } : undefined,
-      meter:production&&!large?(value:CacheObserver)=>{meter=value;}:undefined,
       confirmedOnly, checkOmissions: large?.check.verify, replayLimit: production ? base : undefined };
     const rewrite = () => rewriteWsPayload(source, ctx, delta ? prev?.prefix : undefined);
     let out = rewrite();
@@ -196,13 +209,27 @@ export class WsTurn {
       }
       flight.lastImage = last;
     }
-    const encoded = out.changed || grouped || preview || transfer ? Buffer.from(JSON.stringify(sent)) : data;
+    let encoded = out.changed || grouped || preview || transfer ? Buffer.from(JSON.stringify(sent)) : data;
     if (transfer && encoded.length > base) throw new Refusal("handoff needs full input");
     if (!delta && fullLimit !== undefined && encoded.length > fullLimit) {
       // The ordinary full path pays for a single render. Retry selection
       // locally only at the exact byte boundary, before publishing a flight.
       if (confirmedOnly && !transfer) return this.prepareInput(data,true);
       throw new Refusal("full replay exceeds limit");
+    }
+    if (production && this.ctx.audioWs) {
+      // Refuse before writing a changed frame. Existing native media and
+      // verified-history loans never pass through the experimental path.
+      if (large && await this.ctx.audioHttp?.(turnId,j)) throw new Refusal("audio requires HTTP");
+      const staged = large ? undefined : await this.ctx.audioWs(turnId,j,sent,
+        delta ? base : fullLimit!,delta,delta ? prev?.audio : undefined);
+      if (staged === false || (delta && prev?.audio && !staged)) throw new Refusal("audio requires HTTP");
+      if (staged) {
+        if (transfer || nextTurn) throw new Refusal("audio requires HTTP");
+        encoded = staged.raw;
+        flight.audio = { next: staged.next, commit: staged.commit, complete: staged.complete };
+        out.report.audio = staged.counts;
+      }
     }
     if (production && !delta) {
       // Account for the actual envelope, tool definitions, uploads, pins,
@@ -218,17 +245,10 @@ export class WsTurn {
       flight.delivered = () => { receipt(); prior?.(); };
     }
     const wireImages = refs.length;
-    if(confirmScreens && !transfer) {
-      const save=confirmScreens, prior=flight.delivered;
-      flight.delivered=()=>{prior?.();save();};
-    }
     this.sentImages ||= wireImages > 0;
-    if (!production || offer || out.changed || grouped || this.sentImages || (delta && !nextTurn))
+    if (!production || offer || out.changed || grouped || this.sentImages || flight.audio || (delta && !nextTurn))
       delete flight.prefix.text;
     flight.usage = requestUsage(out.report, data.length, encoded.length);
-    if(meter&&!transfer&&!preview&&out.prefix.screensEnabled&&out.prefix.sharedInstructions&&
-       !out.report.compacted&&!out.report.unknown&&!out.report.locked?.length&&encoded.length<=sampleLimit)
-      flight.sample=sample(meter,sent.input,delta,prev?.expanded,inputChange(j.input,sent.input,out.report,delta&&prev?.lookup));
     this.flight = flight;
     const stats: Json = { frame: "input", turnId, delta, waited, images: out.report.images, decodedBytes: data.length,
       wireImages, ...(preview === true ? { canvas: true } : {}),
@@ -241,16 +261,44 @@ export class WsTurn {
 
   // Observe completed events without retaining the response text. Stream all
   // server frames unchanged. Close only at a completed response boundary.
-  observe(data: Buffer): boolean {
-    const e = JSON.parse(data.toString("utf8"));
+  invalidateAudio() {
+    if (this.flight?.audio || this.completed?.audio) this.audioFailed = true;
+  }
+
+  observe(data: Buffer, defer?: (publish: () => void) => void): boolean {
+    try { return this.observeFrame(data,defer); }
+    catch (error) { this.invalidateAudio(); throw error; }
+  }
+
+  private observeFrame(data: Buffer, defer?: (publish: () => void) => void): boolean {
     const f = this.flight;
+    const e = f?.audio ? parseResponseObject(data.toString("utf8")) : JSON.parse(data.toString("utf8"));
+    if (this.audioFailed || (!f && this.completed?.audio && e.type === "response.completed"))
+      throw Error("stale audio response");
     if (!f) return false;
+    if (f.audio) {
+      const completed = e.type === "response.completed";
+      if (f.audio.commit || f.audio.pending || typeof e.type !== "string" || !e.type.startsWith("response.") ||
+          [e.status,e.response?.status].some(s=>s!=null && (completed ? s!=="completed" : s!=="in_progress"&&s!=="queued")) ||
+          /(?:^|\.)(?:failed|incomplete|cancelled|canceled|error)$/.test(e.type) ||
+          e.error != null || e.incomplete_details != null || e.response?.error != null ||
+          e.response?.incomplete_details != null || (e.response_id != null && e.response?.id != null &&
+          e.response_id !== e.response.id)) throw Error("unconfirmed audio response");
+      if (e.type === "response.created") {
+        if (f.audio.created || !id(e.response?.id)) throw Error("invalid audio opening");
+        f.audio.created = true;
+      }
+      if (e.type === "response.output_item.done" && e.item?.type === "custom_tool_call") {
+        const proof = callProof(e.item);
+        if (f.audio.doneCall || !proof) throw Error("ambiguous audio call");
+        f.audio.doneCall = proof;
+      }
+    }
     this.checkStream(e.stream_id);
     this.checkStream(e.response?.stream_id);
     const item = (v: Json) => {
       if ((v?.type === "custom_tool_call" || v?.type === "function_call") && id(v.call_id)) {
         f.calls.add(v.call_id);
-        if(lookupCall(v))f.lookup=true;
         // End before the first likely image, while the client runs the tool.
         // The new full input then uses the same note placement as HTTP.
         // A missed prediction is handled in prepare, before any image is sent.
@@ -275,36 +323,43 @@ export class WsTurn {
           e.type === "response.failed" || e.type === "response.incomplete" || e.type === "error") delete f.prefix.text;
     }
     if (e.type === "response.output_item.done") item(e.item);
-    if (e.type==="response.failed" || e.type==="response.incomplete" || e.type==="response.cancelled" ||
-        e.type==="response.error" || e.type==="error") {
-      f.sample?.commit();
-      f.sample=undefined;
-    }
     if (e.type === "response.completed") {
       const r = e.response;
       if (!id(r?.id) || (f.id && f.id !== r.id) || (r.status && r.status !== "completed")) throw Error("invalid completion");
+      if (f.audio) {
+        if (!completedResponse(r) || !Array.isArray(r.output) || needsFullMedia(r.output) || this.audioIds.has(r.id) ||
+            this.audioIds.size >= 512 || this.completed?.id === r.id) throw Error("unverified audio completion");
+        const calls = r.output.filter((p:Json) => p.type==="custom_tool_call"||p.type==="function_call");
+        const proof = calls.length===1 ? callProof(calls[0]) : undefined;
+        if ((f.audio.doneCall && f.audio.doneCall!==proof) ||
+            (calls.some((p:Json)=>p.type==="custom_tool_call") && !proof)) throw Error("changed audio call");
+        f.audio.next.call = proof;
+        f.audio.pending = true;
+      }
       if (Array.isArray(r.output)) r.output.forEach(item);
       if (f.prefix?.text && !f.calls.size && f.message && r.status === "completed" && Array.isArray(r.output) &&
           r.output.length === 1) {
         const answer = textAnswer(r.output[0]);
         if (answer && (!f.answer || f.answer === answer)) f.prefix.text.answer = answer;
       }
-      f.delivered?.();
-      const counts=f.sample?completedUsage(r):undefined;
-      f.sample?.commit(counts);
-      const expanded=f.sample?.stamp&&r.status==="completed"&&data.length<=sampleLimit&&Array.isArray(r.output)?
-        stampOf(r.output,f.sample.stamp):undefined;
-      // A later delta references this output implicitly. Hash progress
-      // messages for that continuation without giving the request itself
-      // credit for a response that has not yet been used as input.
-      if(f.calls.size&&f.prefix?.screenTrace&&r.status==="completed"&&data.length<=sampleLimit&&Array.isArray(r.output)) {
-        const input=r.output.filter((v:Json)=>v?.type==="message"&&v.role==="assistant");
-        if(input.length)f.prefix.afterAssistant=screenTrace({input},f.prefix.screenTrace);
-      }
-      if (f.prefix && !this.completed?.prefix) this.ctx.recovered?.();
-      this.completed = { id: r.id, calls: [...f.calls], prefix: f.prefix, lastImage: f.lastImage,expanded,lookup:f.lookup };
-      this.flight = undefined;
-      if (f.usage) this.ctx.onUsage?.(f.usage);
+      const counts = f.audio ? completedUsage(r) : undefined;
+      const responseId = r.id;
+      const publish = () => {
+        if (this.flight !== f || this.audioFailed) return;
+        if (f.audio) {
+          if (!f.audio.complete()) { this.audioFailed = true; return; }
+          this.audioIds.add(responseId);
+          // Missing usage remains distinct from a reported zero.
+          this.ctx.audioUsage?.({inputTokens:counts?.inputTokens??null,cachedTokens:counts?.cachedTokens??null});
+        }
+        f.delivered?.();
+        if (f.prefix && !this.completed?.prefix) this.ctx.recovered?.();
+        this.completed = { id: responseId, calls: [...f.calls], prefix: f.prefix, lastImage: f.lastImage, audio: f.audio?.next };
+        this.flight = undefined;
+        if (f.usage) this.ctx.onUsage?.(f.usage);
+      };
+      if (f.audio && defer) defer(publish);
+      else publish();
       return !f.warmup && !f.prefix?.text?.answer && ((!f.calls.size && f.message) || !!f.visual);
     }
     return false;
@@ -346,7 +401,9 @@ export function negotiation(header: string, key: string, offer = "") {
 
 type Bridge = Context & WsAttempt & { observeInput?: (json: string) => void; key: string; offer?: string; log: (stats: Json) => void };
 export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: Bridge) {
-  const turn = new WsTurn(ctx);
+  const turn = new WsTurn(ctx.audioWs ? { ...ctx,
+    audioUsage: counts => ctx.log({ frame: "audio-complete", ...counts }),
+  } : ctx);
   let header = Buffer.alloc(0) as Buffer;
   let down: WsDecoder | undefined;
   let ended = false, passthrough = false, cannotExtend = false, closePending = false;
@@ -382,6 +439,13 @@ export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: 
         if (ended || client.destroyed || socket.destroyed) return;
         if (data.length > negotiated.client.maxBytes) throw Error("oversize");
         const out = await wsFrameAsync(1, data, { masked: true, deflate: m.compressed, windowBits: negotiated.client.windowBits });
+        if (stats.rewrite?.audio) {
+          // The decoder limits the payload independently of its inflated
+          // length. RFC 6455 extended length and the mask are not payload.
+          const size = out[1] & 127;
+          const header = 6 + (size === 127 ? 8 : size === 126 ? 2 : 0);
+          if (out.length - header > negotiated.client.maxBytes) throw new Refusal("audio frame exceeds limit");
+        }
         if (ended || client.destroyed || socket.destroyed) return;
         if (cannotExtend || closePending) throw new Refusal("full restart required");
         // Selection can change while a large image waits in the zlib queue.
@@ -398,6 +462,10 @@ export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: 
     if (head.length) client.unshift(head);
     client.pipe(up).pipe(socket);
   };
+  // A terminal event may straddle provider chunks. Publish its audio proof
+  // only after the exact chunk containing the last byte has drained to the
+  // client. Keep the original pipe for sockets outside the experiment.
+  const pending = ctx.audioWs ? new WeakMap<Buffer, () => void>() : undefined;
   const response = new Transform({ transform(chunk: Buffer, _, done) {
     if (passthrough) return done(null, chunk);
     if (ended) return done();
@@ -419,7 +487,8 @@ export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: 
       try {
         for (const m of down!.push(chunk)) {
           if (m.opcode === 8) { passthrough = true; cannotExtend = true; break; }
-          if (m.opcode === 1 && turn.observe(m.data)) closePending = true;
+          if (m.opcode === 1 && turn.observe(m.data, pending && (publish => pending.set(chunk,publish)))) closePending = true;
+          if (m.opcode === 2) turn.invalidateAudio();
         }
       } catch {
         ctx.fallback();
@@ -440,8 +509,23 @@ export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: 
     } catch (e) { done(e as Error); }
   }});
   response.on("error", stop);
-  client.once("close", () => { up?.destroy(); response.destroy(); });
-  socket.pipe(response).pipe(client);
+  client.once("close", () => { turn.invalidateAudio(); up?.destroy(); response.destroy(); });
+  if (pending) {
+    const sink = new Writable({
+      write(chunk: Buffer, _, done) {
+        const confirm = pending.get(chunk);
+        client.write(chunk, error => {
+          if (error || client.destroyed) turn.invalidateAudio();
+          else confirm?.();
+          done(error);
+        });
+      },
+      final(done) { client.end(); done(); },
+    });
+    sink.on("error",stop);
+    client.once("close", () => sink.destroy());
+    socket.pipe(response).pipe(sink);
+  } else socket.pipe(response).pipe(client);
   // During engine replacement, an idle prewarm may be closed. Protect
   // uploads, active tool chains, time spent waiting for a model and EOF drain.
   return () => !!(partialUpload || up?.writableLength || turn.busy ||

@@ -3,10 +3,8 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { KEEP_IN_TURN } from "../../core/session.ts";
+import { KEEP_IN_TURN, recentImageCuts } from "../../core/session.ts";
 import type { Selection } from "../../core/selection.ts";
-import type { ScreenTrace } from "./screen-cache.ts";
-import type { CacheObserver, FeedbackStage } from "../../core/cache-feedback.ts";
 import { findImages, type ImageRef } from "../protocols/openai-responses/images.ts";
 import { groupOriginals } from "./ws-images.ts";
 import { compactedImages } from "./recalled.ts";
@@ -17,13 +15,11 @@ type Json = Record<string, any>;
 type Group = { images: IndexedImage[]; token: string; eligible: boolean };
 export type ReplayBudget = {
   dir: string; limit: number; group?: "ws" | "replay";
+  // Fixed additions inserted after position-sensitive edits.
+  reservedBytes?: number;
   // The bridge has the final serialized frame and can request an exact
   // fit if the unmodified request fits but labels push it over.
   confirmedOnly?: boolean;
-  stageScreens?: (commit:()=>void)=>void;
-  screenTrace?: ScreenTrace;
-  stageFeedback?: FeedbackStage;
-  cacheObserver?: CacheObserver;
   pressure?: ReturnType<ReplayPressure["open"]>;
   // A caller confirms only after the upstream accepted this request.
   stage: (confirm: () => void) => void;
@@ -236,33 +232,13 @@ function confirmReceipt(folder: string, file: string, line: string) {
   };
 }
 
-// When the usual five groups cannot fit, compare the alternatives for
-// the four older ones. Notes influence preference only, never eligibility.
-// Prefer keeping a recorded warning and its preceding state, then distinct
-// pixels (exact byte identity only), then the newest complete actions.
-const alert = /警告|报错|错误|异常|失败|冲突|超时|拒绝|\b(?:warn(?:ing)?|error|exception|fail(?:ure|ed)?|conflict|timeout|denied)\b/i;
-function alternatives(index: ThreadIndex, window: Group[], candidates: Group[], omitted: ReadonlySet<string>) {
-  const priority = new Set<Group>(), context = new Set<Group>();
-  for (const [i,g] of window.entries()) {
-    if (g.images.some(im => {
-      const note = index.notes.get(im.id);
-      return note?.ratings.length || (note?.line && !note.run && alert.test(note.line));
-    })) {
-      priority.add(g);
-      if (i) context.add(window[i-1]);
-    }
+export function replayBytes(json: Json, input: Json[], budget: ReplayBudget, stopAfter = Infinity) {
+  let bytes = replayItemBytes({ ...json, input: [] }) + (budget.reservedBytes ?? 0);
+  for (const [i, item] of input.entries()) {
+    bytes += Number(i > 0) + replayItemBytes(item);
+    if (bytes > stopAfter) break;
   }
-  const plans = [];
-  for (let mask = 1; mask < 2 ** candidates.length; mask++) {
-    const drop = candidates.filter((_,i) => mask & (1 << i));
-    const kept = window.filter(g => !drop.includes(g));
-    const distinct = new Set(kept.flatMap(g => g.images.filter(im => !omitted.has(im.key))
-      .map(im => im.mime + ":" + im.contentId)));
-    plans.push({ drop, mask, important: drop.filter(g => priority.has(g)).length,
-      context: drop.filter(g => context.has(g)).length, visible: distinct.size });
-  }
-  return plans.sort((a,b) => a.important-b.important || a.context-b.context || b.visible-a.visible ||
-    a.drop.length-b.drop.length || a.mask-b.mask);
+  return bytes;
 }
 
 type Render = (cuts: ReadonlyMap<string, number>) => { json: Json; report: Json };
@@ -276,17 +252,13 @@ function fits(budget: ReplayBudget, render: Render, cuts: ReadonlyMap<string, nu
     if ("input" in plan) json.input = plan.input;
     else valid = false;
   }
-  let bytes = replayItemBytes({ ...json, input: [] });
-  for (const [i, item] of json.input.entries()) {
-    bytes += Number(i > 0) + replayItemBytes(item);
-    if (bytes > budget.limit) return false;
-  }
+  const bytes = replayBytes(json, json.input, budget, budget.limit);
   // A grouping conflict alone never authorizes retirement. An independently
   // oversize snapshot may still have a smaller, collision-free solution.
   return bytes > budget.limit ? false : valid ? true : null;
 }
 
-// Screen retention, log/copy cuts and emergency replay must agree on
+// Log/copy cuts and emergency replay must agree on
 // which automatic turn can make decisions about this history.
 export type ReplayIndex=ThreadIndex & Required<Pick<ThreadIndex,"items"|"requestTurn">>;
 export function replayTurn(index:ThreadIndex,turn:string,selection:Selection):index is ReplayIndex {
@@ -366,7 +338,7 @@ export function fitReplay(index: ThreadIndex, turn: string, selection: Selection
     const required = refs.reduce((n,r) => {
       const copy = index.copies.get(r.key);
       return n + (omitted.has(r.key) || variable.has(r.key) || folded?.has(r.key) || (copy && copy.turn !== index.turns) ? 0 : r.base64Chars);
-    },0) + restored.reduce((n,r) => n + (variable.has(r.key) ? 0 : r.base64Chars),0);
+    },budget.reservedBytes ?? 0) + restored.reduce((n,r) => n + (variable.has(r.key) ? 0 : r.base64Chars),0);
     if (required >= configured.limit) return;
     if (!priced) {
       const fitsNow = fits(budget,render,confirmed);
@@ -412,10 +384,10 @@ export function fitReplay(index: ThreadIndex, turn: string, selection: Selection
       const accepted = attempt(older);
       if (accepted) return accepted;
     }
-    for (const plan of alternatives(index,window,recent,omitted)) {
-      if (minRecent + left - size(plan.drop) >= target.limit) continue;
-      if (!plan.drop.every(recoverable)) continue;
-      const accepted = attempt(older.concat(plan.drop));
+    for (const drop of recentImageCuts(window, recent, index.notes, omitted)) {
+      if (minRecent + left - size(drop) >= target.limit) continue;
+      if (!drop.every(recoverable)) continue;
+      const accepted = attempt(older.concat(drop));
       if (accepted) return accepted;
     }
     if (target !== budget) return minimum(budget);

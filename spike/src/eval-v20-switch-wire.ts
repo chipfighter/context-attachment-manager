@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rewriteBody } from "../../plugin/src/adapters/codex/engine.ts";
 import { toolText } from "../../plugin/src/adapters/codex/thread-index.ts";
-import { historyScope, logId, logSource, preview } from "../../plugin/src/adapters/codex/tool-logs.ts";
+import { historyScope } from "../../plugin/src/adapters/codex/history-readers.ts";
+import { logId, logSource, preview } from "../../plugin/src/adapters/codex/tool-logs.ts";
 import { WsTurn } from "../../plugin/src/adapters/codex/ws.ts";
 import { decodeBody, encodeBody } from "../../plugin/src/core/engine/transport.ts";
 import { WsDecoder, wsFrame } from "../../plugin/src/core/engine/ws-frames.ts";
@@ -22,7 +23,6 @@ import { line, startThread, THREAD, turn } from "./testfixtures.ts";
 
 type Item = Record<string, any>;
 type Timing = { pauseMs: number; reconnect?: boolean; change?: "instructions" | "model" | "tools" | "metadata" | "after" };
-type InputUsage = { inputTokens: number; cachedTokens?: number };
 type Work = Pick<SwitchScene, "steps" | "notes">;
 export type WireFollowup = SwitchScene["followups"][number] & {
   work?: Work; lookup?: { callId: string; line: number };
@@ -108,7 +108,7 @@ function audit(sent: Item[], raw: Item[], pins: number[], scope?: string) {
         const call = raw[i], text = logSource(call, before);
         assert(text);
         const id = logId(scope, i + 1, call, before, text);
-        const excerpt = delivered === preview(id, text).text ? delivered : preview(id, text, true).text;
+        const excerpt = preview(id, text).text;
         const output = Array.isArray(before.output) ? [{ ...before.output[0], text: excerpt }] : excerpt;
         assert.deepEqual(after, { ...before, output });
         logRefs.push(before.call_id);
@@ -194,13 +194,10 @@ async function simulate(root: string, job: WireScene, cam: boolean, { http, expl
     const meta = http ? {} : { type: "response.create", client_metadata: { thread_id: THREAD, turn_id: turnId },
       previous_response_id: full ? undefined : "r" + events.length };
     const request = bytes({ ...head, ...tags, ...meta, input: full ? raw : raw.slice(-1) });
-    let commit: (() => void) | undefined, screens: (() => void) | undefined;
-    let commitFeedback: ((usage?: InputUsage) => void) | undefined;
+    let commit: (() => void) | undefined;
     let wire: Buffer, decoded: Buffer;
     if (http) {
-      const replayBudget = { limit, dir, stage: (fn: () => void) => { commit = fn; },
-        stageScreens: (fn: () => void) => { screens = fn; },
-        ...(feedback && { stageFeedback: (fn: (usage?: InputUsage) => void) => { commitFeedback = fn; } }) };
+      const replayBudget = { limit, dir, stage: (fn: () => void) => { commit = fn; } };
       const body = encodeBody(request, "zstd");
       wire = cam ? rewriteBody(body, "zstd", THREAD, sessionsDir, dir, turnId, null, undefined, { replayBudget }).body : body;
       decoded = decodeBody(wire, "zstd")!;
@@ -222,8 +219,7 @@ async function simulate(root: string, job: WireScene, cam: boolean, { http, expl
     const changed = JSON.stringify(previous) !== JSON.stringify(head);
     const shared = prefix.length && !changed ? tokens(head) + size(prefix.slice(0, common)) : 0;
     const step = events.length + 1, input = tokens(head) + size(sent);
-    // The provider gets only the already rendered prompt's counters. Its
-    // report can affect a later request, never the one being priced here.
+    // Price the rendered prompt independently of the replay policy.
     const meter = feedback?.({ turn: turnId, label, step, input, shared, pauseMs: timing?.pauseMs ?? 0 });
     const cached = meter?.cached ?? shared;
     assert(Number.isSafeInteger(cached) && cached >= 0 && cached <= shared && shared <= input);
@@ -243,8 +239,6 @@ async function simulate(root: string, job: WireScene, cam: boolean, { http, expl
     const usage = meter?.report ? { input_tokens: input, input_tokens_details: { cached_tokens: cached } } : undefined;
     socket?.observe(bytes({ type: "response.completed", response: { id: "r" + step, status: "completed", output: [output], usage } }));
     commit?.();
-    screens?.();
-    commitFeedback?.(usage ? { inputTokens: input, cachedTokens: cached } : undefined);
     return output;
   }
   function totals(from = 0) {
@@ -393,8 +387,7 @@ export async function switchWire(job: WireScene, options: Options = {}) {
   return { name: job.name, kind: job.kind, holdout: job.holdout, native: await arm(false), cam: await arm(true) };
 }
 
-// Stress the point at which an early omission might only have been
-// postponed. The last request explicitly ends any voluntary stay.
+// Include the final text-only request in comparisons with older builds.
 export function extendedWriting(job:SwitchScene):SwitchScene {
   const followups=Array.from({length:16},(_,i)=>({
     prompt:"Revise the handoff note for section "+(i+1)+". Use only the verified facts.",answer:job.answer

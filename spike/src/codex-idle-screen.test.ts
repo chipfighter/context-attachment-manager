@@ -1,5 +1,4 @@
-// A long log can justify keeping a screenshot only while that part of
-// the previous request remains reusable. All histories are disposable.
+// Reconnects, pause length and repeated logs do not override the user’s image selection.
 import assert from "node:assert/strict";
 import { appendFileSync, globSync, mkdtempDisposableSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -40,20 +39,19 @@ function fixture(t: TestContext) {
     if (environment) add(message("<environment_context>Fixture</environment_context>", "context.environment"));
     add(message(text, "user.text"));
   }
-  function http(extra: Item = {}, source = input, usage?:{inputTokens:number;cachedTokens:number}) {
+  function http(extra: Item = {}, source = input) {
     const commits: (() => void)[] = [];
     const stage = (f: () => void) => { commits.push(f); };
     const result = rewriteBody(bytes({ ...head, client_metadata: { thread_id: THREAD, turn_id: id },
       input: source, ...extra }), undefined, THREAD, ctx.sessionsDir, ctx.dir, id, null, undefined, {
-      replayBudget: { dir: ctx.dir, limit: 2 * 1024 ** 2, stage, stageScreens: stage,
-        stageFeedback:usage ? commit=>stage(()=>commit(usage)) : undefined },
+      replayBudget: { dir: ctx.dir, limit: 2 * 1024 ** 2, stage },
     });
     const sent: Item[] = JSON.parse(result.body.toString()).input;
     const shot = sent.find(v => v.call_id === "s1" && Array.isArray(v.output));
     assert(shot);
     const images = shot.output.filter((p: Item) => p.type === "input_image");
     if (!images.length) assert(shot.output.some((p: Item) => p.text?.includes("IMG-001")));
-    return { images, kept: result.report.keptScreens, accept: () => commits.forEach(f => f()) };
+    return { images, included: sent.flatMap(i => Array.isArray(i.output) ? i.output.filter((p: Item) => p.type === "input_image") : []), accept: () => commits.forEach(f => f()) };
   }
   function initial() {
     add(inspect("before"), output("before", "grid ready"));
@@ -69,58 +67,12 @@ function fixture(t: TestContext) {
     abort: () => write(line("event_msg", { type: "turn_aborted", turn_id: id })) };
 }
 
-test("a forced tool choice prevents a speculative release even after sustained hits", t=>{
-  t.mock.timers.enable({apis:["Date"],now:Date.now()});
-  for(const tool_choice of ["auto","none"]) {
-    const f=fixture(t);
-    f.append();
-    f.add(inspect("work"),output("work",log));
-    for(const [i,pause] of [0,125000,20000,10000].entries()) {
-      t.mock.timers.tick(pause);
-      if(i){f.add(answer);f.follow();}
-      const inputTokens=60000+i*100;
-      const r=f.http({tool_choice},f.input,{inputTokens,cachedTokens:i?inputTokens-100:0});
-      assert.equal(r.images.length,tool_choice==="auto"&&i===3?0:1);
-      r.accept();
-    }
-  }
-});
-
-test("HTTP keeps a confirmed screen when only transport metadata changes", t => {
-  const f = fixture(t);
-  const original = f.initial();
-  f.follow();
-  const replay = f.http({ client_metadata: { thread_id: THREAD, turn_id: f.id,
-    "x-codex-ws-stream-request-start-ms": "123456789" } });
-  assert.equal(replay.kept, 1);
-  assert.deepEqual(replay.images, original);
-});
-
-for (const change of ["model", "instructions", "before", "after"]) {
-  test("HTTP releases a screen when the reusable prefix changes at " + change, t => {
-    const f = fixture(t);
-    const original = f.initial();
-    f.follow();
-    assert.deepEqual(f.http().images, original);
-    const source = structuredClone(f.input);
-    const extra: Item = {};
-    if (change === "model" || change === "instructions") extra[change] = "different";
-    else {
-      const item = source.find(v => v.call_id === change && typeof v.output === "string")!;
-      // Same byte count. In particular, the changed long log still clears
-      // the length threshold even though its first line no longer matches.
-      item.output = "X" + item.output.slice(1);
-    }
-    assert.equal(f.http(extra, source).images.length, 0);
-  });
-}
-
-test("HTTP stops carrying an older screen after the confirmed writing turn is aborted", t => {
+test("aborting a writing turn does not restore an older screenshot", t => {
   const f = fixture(t);
   f.initial();
   f.follow();
   const writing = f.http();
-  assert.equal(writing.kept, 1);
+  assert.equal(writing.images.length, 0);
   writing.accept();
   f.abort();
   f.follow();
@@ -134,13 +86,13 @@ test("an environment message cannot hide the real user's request to remove scree
   assert.equal(f.http().images.length, 0);
 });
 
-test("long drafts preserve prior confirmed work but an explicit withdrawal still wins",t=>{
+test("long drafts and explicit withdrawals both leave earlier screenshots out",t=>{
   const f=fixture(t);
-  const original=f.initial();
+  f.initial();
   const draft="Edit the paragraph before handing it over.\n".repeat(300);
   f.follow(draft);
   const first=f.http();
-  assert.deepEqual(first.images,original);
+  assert.equal(first.images.length,0);
   first.accept();
   f.add(answer);
   f.follow(draft+"\nDo not send screenshots.");
@@ -148,7 +100,7 @@ test("long drafts preserve prior confirmed work but an explicit withdrawal still
 });
 
 for (const idle of [1, 40]) {
-  test("WS measures inactivity from the confirmed text delta (" + idle + " min idle)", async t => {
+  test("WS omits earlier screenshots regardless of pause length (" + idle + " min idle)", async t => {
     t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
     const f = fixture(t);
     const frame = (input: Item[], previous_response_id?: string) => bytes({ type: "response.create", ...head,
@@ -167,19 +119,17 @@ for (const idle of [1, 40]) {
     f.add(output("after", log));
     const text = await socket.prepare(frame(f.input.slice(-1), "r2"));
     assert(text.stats.delta && !text.stats.wireImages);
-    // Time spent awaiting the result is not idle time. Use the completion
-    // timestamp, even when the last image went out much earlier.
     t.mock.timers.tick(39 * minute);
     done("r3", answer);
     f.add(answer);
     t.mock.timers.tick(idle * minute);
     f.follow();
     const next = await new WsTurn(f.ctx).prepare(frame(f.input));
-    assert.equal(next.stats.wireImages, idle === 1 ? 1 : 0);
+    assert.equal(next.stats.wireImages, 0);
   });
 }
 
-test("a confirmed WS progress message does not erase the following source on full replay",async t=>{
+test("WS progress and a long source listing do not retain earlier screenshots",async t=>{
   const f=fixture(t);
   f.append();
   const frame=(input:Item[],previous_response_id?:string)=>bytes({type:"response.create",...head,input,
@@ -194,7 +144,7 @@ test("a confirmed WS progress message does not erase the following source on ful
   socket.observe(bytes({type:"response.completed",response:{id:"r2",status:"completed",output:[answer]}}));
   f.add(answer);
   f.follow("Write a checklist.");
-  assert.equal((await new WsTurn(f.ctx).prepare(frame(f.input))).stats.wireImages,1);
+  assert.equal((await new WsTurn(f.ctx).prepare(frame(f.input))).stats.wireImages,0);
 });
 
 test("an inherited WS batch cannot revive a previously pinned picture after it is unpinned",async t=>{
@@ -209,7 +159,7 @@ test("an inherited WS batch cannot revive a previously pinned picture after it i
   f.follow("Continue.");
   const socket=new WsTurn(f.ctx);
   const initial=await socket.prepare(frame(f.input));
-  assert.equal(initial.stats.wireImages,2);
+  assert.equal(initial.stats.wireImages,0);
   f.append(1,40);
   function done(id:string,item:Item) {
     socket.observe(bytes({type:"response.completed",response:{id,status:"completed",output:[item]}}));
@@ -227,15 +177,15 @@ test("an inherited WS batch cannot revive a previously pinned picture after it i
   f.follow();
   writeSelection({...sel,pinned:{"function_call_output:s2#0":{id:"IMG-002",at}}},f.ctx.dir);
   const held=f.http();
-  assert.equal(held.images.length,1);
-  assert.equal(held.kept,2);
+  assert.equal(held.images.length,0);
+  assert.equal(held.included.length,1);
   held.accept();
   f.add(answer);
   f.follow();
   writeSelection(sel,f.ctx.dir);
   const released=f.http();
   assert.equal(released.images.length,0);
-  assert.equal(released.kept,1);
+  assert.equal(released.included.length,0);
   released.accept();
   f.add(answer);
   f.follow("Look at the first image again.");

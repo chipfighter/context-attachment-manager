@@ -178,3 +178,26 @@ test("Gemini read_file video/audio omit only with native reread, and restore on 
     assert.ok(JSON.stringify(contents).includes("AQID"));
   }
 });
+
+test("Gemini media stays intact when a failed reread uses unfamiliar parts or two histories are present",()=>{
+  const read={name:"read_file",args:{path:"/x.mp4"}};
+  const tools=[{functionDeclarations:[{name:read.name}]}];
+  const contents=[
+    {role:"user",parts:[{text:"review"}]},
+    {role:"model",parts:[{functionCall:read}]},
+    {role:"user",parts:[{functionResponse:{name:read.name,response:{output:"done"},
+      parts:[{inlineData:{mimeType:"video/mp4",data:"AQID"}}]}}]},
+    {role:"model",parts:[{text:"ready"}]},
+    {role:"user",parts:[{text:"check again"}]},
+  ];
+  assert.equal(compactGeminiMedia({request:{contents,tools}}).omitted,1);
+  const failed=[...contents,
+    {role:"model",parts:[{function_call:read}]},
+    {role:"user",parts:[{function_response:{name:read.name,response:{error:"missing"}}}]},
+  ];
+  for(const body of [{contents:failed,tools},{request:{contents:failed,tools}},{contents,tools,request:{contents:failed,tools}}]){
+    const out=compactGeminiMedia(body);
+    assert.equal(out.omitted,0);
+    assert.equal(out.body,body);
+  }
+});

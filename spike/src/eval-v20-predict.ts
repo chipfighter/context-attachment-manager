@@ -1,7 +1,7 @@
 // Session-local predictors for offline replay. Only supply a visible request
 // and *completed* batch fetches. An unfetched original might
 // have been useful. Never learn a negative label from the absence of a call.
-import { planRetention, type RetentionFrame } from "../../plugin/src/core/retention.ts";
+import { planRetention, type RetentionFrame } from "./eval-v20-retention.ts";
 
 export type Signal = {
   kind: "capture" | "upload" | "text";

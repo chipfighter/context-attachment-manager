@@ -1,5 +1,5 @@
 // Real app-server with an isolated home, dummy key and local HTTP Responses peer.
-// No online mode. Test the actual tool carrier, MCP and accepted excerpts.
+// No online mode. Test the actual tool carrier, MCP and original log.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -26,9 +26,9 @@ async function mock(managed:boolean) {
   const f=fixture("preflight");
   const target=f.job.followups[6].answer;
   const dummy="sk-offline-no-real-credentials";
-  let thread="",step=0,turn=0,id="",failure:unknown,reads=0,images=0;
-  // Each deferred tool may require discovery before the actual read.
-  const scripted=[0,1,2,-1,-1,-1,3,4,-1,-1,-1,-1,...(managed?[-4,-2]:[]),-1,...(managed?[-5,-3]:[]),-1,-1];
+  let thread="",step=0,turn=0,failure:unknown,reads=0,images=0;
+  // Discover the deferred image tool before the actual read.
+  const scripted=[0,1,2,-1,-1,-1,3,4,-1,-1,-1,-1,-1,...(managed?[-5,-3]:[]),-1,-1];
   const meter=new PilotMeter();
   const peer=createServer(async(req,res)=>{
     try{
@@ -41,7 +41,7 @@ async function mock(managed:boolean) {
       const m=JSON.parse(String(req.headers["x-codex-turn-metadata"]??"{}"));
       const out=managed?rewriteBody(original,undefined,thread,join(home,"sessions"),selectionDirOf(cfg.data),m.turn_id,
         null,undefined,{replayBudget:{dir:selectionDirOf(cfg.data),limit:32*1024**2,
-          stage:fn=>{res.once("finish",fn);},stageScreens:fn=>{res.once("finish",fn);}}}):{body:original,report:{} as Json};
+          stage:fn=>{res.once("finish",fn);}}}):{body:original,report:{} as Json};
       const q=JSON.parse(out.body.toString()),raw=JSON.parse(original.toString());
       const refs=findImages(q.input);
       const tools=[...(q.tools??[]),...q.input.filter((v:Json)=>v.type==="additional_tools").flatMap((v:Json)=>v.tools)];
@@ -56,29 +56,25 @@ async function mock(managed:boolean) {
       assert(job!=null);
       const base={status:"completed",call_id:"call_"+step};
       const wire=JSON.stringify(q.input);
-      const log=wire.match(/LOG-[0-9a-f]{32}/)?.[0];
-      if(log)id=log;
       const latest=raw.input.at(-1);
       const value=latest?.output;
       if(turn===1&&job===-1)assert.equal(value,f.pages[2].result.output);
-      if(managed&&turn===2)assert(log&&!wire.includes(target)&&!refs.length,"no joint release");
+      if(managed&&turn===2)assert(wire.includes(target)&&!refs.length,"expected original log without screenshots");
       let item:Json;
       if(job>=0){
         item={...base,type:"function_call",name:f.pages[job].call.name,id:"fc_"+step,arguments:JSON.stringify({page:f.inputs[job]})};
-      }else if(job===-4||job===-5){
-        const name=job===-4?"cam_read_log":"cam_view_image";
+      }else if(job===-5){
         item={...base,type:"custom_tool_call",namespace:"functions",name:"exec",id:"ctc_"+step,
-          input:'text(ALL_TOOLS.filter(t=>t.name.includes("'+name+'")));'};
-      }else if(job===-2||job===-3){
-        assert(id);
-        const name=job===-2?"cam_read_log":"cam_view_image";
-        const args=job===-2?{id,start:117,count:1}:{ids:["IMG-002"]};
+          input:'text(ALL_TOOLS.filter(t=>t.name.includes("cam_view_image")));'};
+      }else if(job===-3){
+        const name="cam_view_image";
+        const args={ids:["IMG-002"]};
         const cmd="const r=await tools.mcp__"+key+"__"+name+"("+JSON.stringify(args)+");"+
-          (job===-2?"text(r.content[0].text);":'for(const p of r.content) if(p.type==="image")image(p);');
+          'for(const p of r.content) if(p.type==="image")image(p);';
         item=all.some((t:Json)=>t.name==="exec")?{...base,type:"custom_tool_call",namespace:"functions",name:"exec",id:"ctc_"+step,input:cmd}:
           {...base,type:"function_call",name:"mcp__"+key+"__"+name,id:"fc_"+step,arguments:JSON.stringify(args)};
       }else{
-        if(managed&&turn===8){assert(wire.includes(target),"line lookup did not return the right row");reads++;}
+        if(managed&&turn===8){assert(wire.includes(target),"original log is missing the requested row");reads++;}
         if(managed&&turn===9){assert(wire.includes(f.pages[1].result.output[0].image_url),"picture mismatch");images++;}
         item={type:"message",id:"msg_"+step,status:"completed",role:"assistant",
           content:[{type:"output_text",text:turn===1?f.job.answer:f.job.followups[turn-2].answer,annotations:[]}]};
@@ -124,10 +120,10 @@ async function mock(managed:boolean) {
       }
     }
     assert.deepEqual(f.used,[0,1,2,3,4]);
-    assert.equal(meter.rows.length,managed?19:15);
+    assert.equal(meter.rows.length,managed?17:15);
     assert(!f.denied.length&&reads===Number(managed)&&images===Number(managed));
     if(managed)assert.deepEqual(readFileSync(join(cfg.data,"pilot-tools.jsonl"),"utf8").trim().split("\n").map(s=>JSON.parse(s).name),
-      ["cam_read_log","cam_view_image"]);
+      ["cam_view_image"]);
     console.log({managed,turn,step,reads,images,ok:true});
   } catch(e) {
     console.error(readFileSync(join(temp.path,"host.log"),"utf8").slice(0,900),app.notifications.filter(n=>n.method==="error").at(0)?.params?.error?.message);

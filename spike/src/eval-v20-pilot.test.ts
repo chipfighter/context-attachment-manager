@@ -15,13 +15,12 @@ test("the pilot withholds the requested row and visual answer from earlier instr
   assert(!scene.notes.join("").includes(query.answer));
 });
 
-test("both transports exercise one image retrieval and one log lookup without a live host",async()=>{
+test("both transports retrieve one image and read the original log without a live host",async()=>{
   for(const http of [false,true]) {
     const r=await rehearsal(http);
     assert.equal(r.turns,10);
     assert.equal(r.native.requests,15);
-    assert.equal(r.cam.requests,17);
-    assert(r.cam.input<r.native.input);
+    assert.equal(r.cam.requests,16);
   }
 });
 

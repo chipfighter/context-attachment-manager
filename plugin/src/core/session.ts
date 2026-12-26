@@ -47,11 +47,44 @@ export function missedLine(index: SessionIndex<IndexedImage>, image: IndexedImag
 // v0.12: at most this many images go out once more for their lines, the newest: a turn of screenshots may hold dozens.
 export const AWAITING_MAX = 5;
 
-// Batch eligible tool results to avoid changing the prefix at every step. KEEP_IN_TURN is the usual minimum
+// Retire eligible tool results in complete batches. KEEP_IN_TURN is the usual minimum
 // to keep, not a cap. Whole tool groups can leave more originals in the request. A completed compaction
 // can retire an entire group after use. Uploads, viewed files and generated images are outside this rule.
 export const KEEP_IN_TURN = 5;
 export const BATCH_IN_TURN = 10;
+
+// When the ordinary window does not fit, rank whole actions by what would
+// remain visible. The adapter verifies availability and measures each actual
+// request. A note only affects priority and cannot authorize a removal.
+const warning = /警告|报错|错误|异常|失败|冲突|超时|拒绝|\b(?:warn(?:ing)?|error|exception|fail(?:ure|ed)?|conflict|timeout|denied)\b/i;
+export function recentImageCuts<T extends { images: readonly IndexedImage[] }>(
+  window: readonly T[], eligible: readonly T[], notes: ReadonlyMap<string, Notes>, omitted: ReadonlySet<string>,
+): T[][] {
+  const recent = window.slice(-KEEP_IN_TURN);
+  const candidates = recent.slice(0, -1).filter(g => eligible.includes(g));
+  const important = new Set<T>(), preceding = new Set<T>();
+  for (const [i, group] of recent.entries()) {
+    if (group.images.some(image => {
+      const note = notes.get(image.id);
+      return note?.ratings.length || (note?.line && !note.run && warning.test(note.line));
+    })) {
+      important.add(group);
+      if (i) preceding.add(recent[i - 1]);
+    }
+  }
+  // At most four candidates. Equal scores favor keeping newer actions.
+  const plans = [];
+  for (let mask = 1; mask < 2 ** candidates.length; mask++) {
+    const drop = candidates.filter((_, i) => mask & (1 << i));
+    const kept = recent.filter(g => !drop.includes(g));
+    const distinct = new Set(kept.flatMap(g => g.images.filter(im => !omitted.has(im.key))
+      .map(im => im.mime + ":" + im.contentId)));
+    plans.push({ drop, mask, important: drop.filter(g => important.has(g)).length,
+      preceding: drop.filter(g => preceding.has(g)).length, visible: distinct.size });
+  }
+  return plans.sort((a, b) => a.important - b.important || a.preceding - b.preceding ||
+    b.visible - a.visible || a.drop.length - b.drop.length || a.mask - b.mask).map(plan => plan.drop);
+}
 
 // Each true marks a model action. Positions are local to the request or the pre-compaction
 // record, never compared between them. Only build the groups in long turns.

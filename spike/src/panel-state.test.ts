@@ -8,8 +8,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { decodePng } from "../../plugin/src/core/png.ts";
-import { applySelection, imageFor, loadPanelState, requestedIds } from "../../plugin/src/adapters/codex/panel.ts";
-import { panelStateOf, sendInfo } from "../../plugin/src/panel/panel-state.ts";
+import { applySelection, imageFor, loadPanelState, panelState, requestedIds } from "../../plugin/src/adapters/codex/panel.ts";
+import { buildIndex } from "../../plugin/src/adapters/codex/thread-index.ts";
+import { offKeys, panelStateOf, sendInfo, type PanelState } from "../../plugin/src/panel/panel-state.ts";
 import { childrenDirOf, requestStatsDirOf } from "../../plugin/src/core/paths.ts";
 import { recordChild } from "../../plugin/src/adapters/codex/children.ts";
 import { recordRequest } from "../../plugin/src/core/request-stats.ts";
@@ -19,6 +20,71 @@ import { shrink } from "../../plugin/src/core/thumbnail.ts";
 import { png } from "./testkit.ts";
 
 const records = (text: string) => text.trim().split("\n").map((raw) => JSON.parse(raw));
+
+function estimate(state: PanelState) {
+  const page = readFileSync(new URL("../../plugin/src/panel/panel.html", import.meta.url), "utf8");
+  const forecast = new Function("S", "images", "isOn", "byId",
+    page.slice(page.indexOf("const sentCopyOf"), page.indexOf("const changeable")) +
+    page.slice(page.indexOf("const PLACEHOLDER_CHARS"), page.indexOf("function clockOf")) + "return forecast(S.data.auto);");
+  return forecast({ data: state }, () => state.images,
+    (im: { checked: boolean }) => im.checked, (id: string) => state.images.find(im => im.id === id));
+}
+
+test("only automatic forecasts reuse net native audio savings, independently of current image marks", () => {
+  const history = records(turn("t1") + upload("msg", "t1", [["still.png", red]]));
+  const index = buildIndex(THREAD, history);
+  const size = index.images[0].base64Chars;
+  const nativeAudio = { omitted: 112, listed: 2, savedBytes: 65_590_000 };
+  const rewrite = { nativeAudio: { ...nativeAudio, content: "private", id: "secret" }, decodedAfter: 4_870_876, replaced: [{}] };
+  const http = { transport: "http", at: "now", decodedBytes: 71_009_227, imageSizes: { "msg#0": size }, rewrite };
+  const state = (auto: boolean, drop: boolean) => panelState(THREAD, history, index,
+    new Set(drop ? ["msg#0"] : []), { latest: http, lastHttp: http }, null, auto);
+  assert.deepEqual(state(true, true).send.last?.nativeAudio, nativeAudio);
+  for (const auto of [false, true]) for (const drop of [false, true]) {
+    assert.equal(estimate(state(auto, drop)).after, http.decodedBytes - (drop ? size - 700 : 0) - (auto ? nativeAudio.savedBytes : 0));
+  }
+  const noBaseline = state(true, true);
+  noBaseline.send.baseline = null;
+  assert.equal(estimate(noBaseline).after, 700);
+  for (const exception of [{ skipped: "no input array" }, { fallback: true }, { blocked: true },
+    { nativeAudio: { ...nativeAudio, savedBytes: "secret" } }]) {
+    assert.equal(sendInfo({ latest: http, lastHttp: { ...http, rewrite: { ...rewrite, ...exception } } }).last?.nativeAudio, undefined);
+  }
+});
+
+test("the panel budgets mixed media as a group and can still exclude the same pixels separately", () => {
+  const frame = { type: "input_image", image_url: "data:image/png;base64," + red.toString("base64") };
+  const audio = { type: "input_audio", audio_url: "data:audio/wav;base64,AQID" };
+  const result = (id: string, ...output: object[]) => ({ type: "custom_tool_call_output", id, call_id: id, output });
+  const source = turn("t1") + line("response_item", result("clip", frame, audio)) + line("response_item", result("still", frame));
+  const size = red.toString("base64").length;
+  const full = 100000;
+  const last = { transport: "http", at: "now", turnId: "t1", decodedBytes: full, imageSizes: { "clip#0": size, "still#0": size } };
+  // The host kept the frames but discarded the audio in its replacement history.
+  const state = (auto: boolean, kept: boolean, baseline = true) => {
+    const replacement_history = [...(kept ? [result("clip", frame)] : []), result("still", frame)];
+    const history = records(source + line("compacted", { replacement_history }) + turn("t2"));
+    const index = buildIndex(THREAD, history);
+    const unchecked = offKeys(index, { threadId: THREAD, auto, unchecked: { "clip#0": { id: "IMG-001", at: "now" } } });
+    return panelState(THREAD, history, index, unchecked, baseline ? { latest: last, lastHttp: last } : null, null, auto);
+  };
+  const automatic = state(true, true);
+  assert.deepEqual(automatic.images.map(i => [i.id, i.checked, i.replaceable]), [["IMG-001", true, false], ["IMG-002", false, true]]);
+  assert.equal(automatic.totals.unchecked, 1);
+  const { after, sent, dropped, duplicates } = estimate(automatic);
+  assert.deepEqual([after, sent, dropped, duplicates], [full - size + 700, 1, 1, 0]);
+  assert.equal(automatic.images[0].grouped, true);
+  assert.equal(estimate(state(true, true, false)).after, size + 700);
+  const manual = state(false, true);
+  assert.deepEqual(manual.images.map(i => [i.checked, i.replaceable]), [[false, true], [true, true]]);
+  assert.equal(estimate(manual).after, full - size + 700);
+  for (const auto of [false, true]) {
+    const gone = state(auto, false);
+    assert.equal(gone.images[0].inNextRequest, false);
+    assert.equal(estimate(gone).full, full - size, "the last baseline still contained the removed frame");
+    assert.equal(estimate(state(auto, false, false)).full, size);
+  }
+});
 
 test("the ids the model asked for come from its latest reply only", () => {
   assert.deepEqual(requestedIds(records(turn("t1") + assistant("需要 IMG-001", "t1") + turn("t2") + assistant("好的，需要 “IMG-004” 和 IMG-002。", "t2"))), ["IMG-004", "IMG-002"]);
@@ -314,6 +380,7 @@ test("the image preview supports Ctrl+wheel zoom and preserves keyboard and back
   let activeElement: any = null;
   class El {
     tagName: string; id: string; className: string;
+    lang = "";
     type = ""; textContent = ""; title = ""; value = ""; placeholder = ""; src = ""; alt = "";
     hidden = false; disabled = false; checked = false; indeterminate = false; isConnected = true;
     clientWidth = 360; offsetWidth = 360; offsetHeight = 26; scrollHeight = 400; clientHeight = 400; scrollTop = 0;
@@ -530,4 +597,27 @@ test("the image preview supports Ctrl+wheel zoom and preserves keyboard and back
   byId.get("usageClose")!.click();
   assert.equal(dialog.open, false);
   assert.equal(byId.get("title")!.textContent, "Focus test");
+
+  // The request card also opens without any thumbnails. A manifest can cost more than it saves.
+  const audioState = (auto: boolean, savedBytes: number) => {
+    const http = { transport: "http", at: "now", decodedBytes: 800, imageSizes: {},
+      rewrite: { decodedAfter: 800 - savedBytes, nativeAudio: { omitted: 2, listed: 1, savedBytes } } };
+    const state = { ...panelState, auto, images: [], send: sendInfo({ latest: http, lastHttp: http }) };
+    for (const fn of winListeners.get("message") ?? []) fn({ data: { method: "ui/notifications/tool-result", params: { structuredContent: state } } });
+  };
+  audioState(true, -100);
+  assert.equal(byId.get("cardHead")!.disabled, false);
+  byId.get("cardHead")!.click();
+  assert.equal(byId.get("cardBody")!.hidden, false);
+  assert.equal(byId.get("nextLine")!.hidden, true);
+  assert.equal(byId.get("meterValue")!.textContent, "900 B 起");
+  assert.match(byId.get("lastValue")!.textContent, /0 张图、2 段音频\n发出 900 B · 多发 100 B/);
+  audioState(false, -100);
+  assert.equal(byId.get("meterValue")!.textContent, "800 B");
+  assert.equal(auto.hidden, false);
+  audioState(true, 300);
+  hostLocale("en-US");
+  assert.match(byId.get("lastValue")!.textContent, /Omitted 0 images and 2 audio clips\n500 B sent · 300 B less/);
+  hostLocale("ja-JP");
+  assert.match(byId.get("lastValue")!.textContent, /音声 2 件を省略\n500 B 送信 · 300 B 削減/);
 });

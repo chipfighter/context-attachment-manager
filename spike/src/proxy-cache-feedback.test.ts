@@ -126,8 +126,7 @@ async function fixture(t: TestContext) {
         result("inspect_layout", "t" + (i + 1), logs[i]);
       }
       const reply = { type: "message", role: "assistant", content: [{ type: "output_text", text: "All five panels fit." }] };
-      // In negative controls, vary just the decisive receipt, after one
-      // comparable miss. Retry a failed delivery with no new information.
+      // Vary usage independently of the request and retry incomplete deliveries.
       const receipt = sample === "zero" || sample === "missing" || step === 2 ? sample : step < 2 ? "zero" : "missing";
       let sent = await post(thread, id, input, reply, stream, receipt, step);
       if (receipt === "failed" || receipt === "interrupted") {
@@ -135,7 +134,7 @@ async function fixture(t: TestContext) {
         assert.deepEqual(retry, sent, "the failed attempt changed the retry");
         sent = retry;
       }
-      if (step && step <= 2) {
+      if (step > 1) {
         assert(sent.length > previous.length);
         assert.deepEqual(sent.slice(0, previous.length), previous);
       }
@@ -156,12 +155,12 @@ async function fixture(t: TestContext) {
   };
 }
 
-test("HTTP retires old screenshots only after two comparable, delivered cache misses", { timeout: 30000 }, async t => {
+test("HTTP image decisions are independent of reported cache usage", { timeout: 30000 }, async t => {
   const run = await fixture(t);
   const baseline = await run("missing");
   const cold = await run("zero");
-  assert.deepEqual(baseline, [5, 5, 5, 5, 5]);
-  assert.deepEqual(cold, [5, 5, 5, 0, 0]);
+  assert.deepEqual(baseline, [5, 0, 0, 0, 0]);
+  assert.deepEqual(cold, baseline);
   assert.deepEqual(await run("zero", false), cold);
   for (const mode of ["no-read", "hit", "failed", "interrupted", "duplicate"] as const) {
     assert.deepEqual(await run(mode), baseline, mode);

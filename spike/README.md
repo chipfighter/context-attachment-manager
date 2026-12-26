@@ -4,6 +4,61 @@
 
 ## 离线回归
 
+Node.js 24+。在仓库根目录选择单项，或进入 `spike/` 递归执行全部测试。Windows 按 [CI](../.github/workflows/ci.yml) 串行运行，避免多个引擎同时启动超时。Node 直接运行 TypeScript，不检查静态类型。另做类型检查时，记录工具版本和命令，对同一范围比较改动前后的诊断。
+
+```sh
+node --test spike/src/layers.test.ts spike/src/contract.test.ts
+cd spike
+node --test --test-concurrency=1
+```
+
+从仓库根目录运行以下命令可单独检查导航和严格类型。第二条使用 [SDK 开发依赖](../sdk/package.json)中的 TypeScript 与 Node 声明，运行前先确认已安装。
+
+```sh
+node --test spike/src/docs.test.ts
+node sdk/node_modules/typescript/bin/tsc --project spike/tsconfig.json --typeRoots ./sdk/node_modules/@types
+```
+
+| 位置 | 用途 |
+| --- | --- |
+| [src/](src/) | `*.test.ts` 是回归用例。共用合成数据、宿主探针、提示词自测与 `eval-*.ts` 也在这里。只运行所需入口，不能把所有 `.ts` 当成离线测试。 |
+| [transport/](transport/) | Codex 传输回放、实验和测试。保留 `issue33-` 前缀以便追溯。用[前缀回放](transport/issue33-prefix-replay.ts)查首个差异，用[传输回放](transport/issue33-ws-replay.ts)的 `--production` 和 `--production --drop-late` 查常规与断线场景。实验参数不代表默认配置。[真机入口](transport/issue33-live.ts)会使用账户额度。 |
+| [scripts/](scripts/) | [面板预览](scripts/panel-dev.ts)和[自测任务归档](scripts/archive-test-threads.ts)。 |
+
+`src/*.test.ts` 会漏掉 `transport/` 下的测试。完整回归用上面的递归命令。改 SDK 分发时另在 [sdk](../sdk/) 安装开发依赖并运行 `npm run test:pack`。安装和升级另有[插件冒烟测试](src/plugin-smoke.ts)与[安装脚本冒烟测试](src/scripts-smoke.ts)，依赖外部 CLI 和环境，不能用单元测试代替。
+
+排查 Codex 重试时，先用[请求索引测试](src/codex-request-index.test.ts)核对发出的历史范围。若完整请求正确，差异只出现在增量传输或断线后，再查 [WebSocket 测试](src/codex-ws.test.ts)和传输回放。
+
+### 对话音频与项目媒体
+
+[对话音频](../eval/validation/retrieval/native-audio_CN.md)用 `node --test --test-concurrency=1 "spike/src/native*.test.ts"` 覆盖来源、按毫秒回读、重试、压缩、工具授权、HTTP 和 WS 清单。Windows 上的 `node spike/transport/native-audio-live.ts --offline --compact` 使用隔离的客户端、本地 MCP 和模拟响应。在线入口另行使用订阅额度。
+
+[Codex C0/C1](../eval/validation/retrieval/codex-c1_CN.md)冻结现版行为，并在 Windows 隔离安装内验证插件身份、权限和两种传输。`node spike/transport/c0-baseline.ts` 无需安装。用 `node spike/transport/c1-host.ts --offline grant` 测 HTTP，`node spike/transport/c1-edges.ts` 测引擎重启、并发与等待，`node spike/transport/c1-ws-plugin.ts` 测 WS 回退与增量。三者均使用本地模拟上游。在线模式会消耗额度。
+
+[Codex C2](../eval/validation/retrieval/codex-c2_CN.md)用 `node spike/transport/c2-overwrite.ts` 在独立测试目录生成 65 份 WAV。加 `--installed` 从构建一致的本机安装副本运行。两种方式都不触碰真实授权和素材。`spike/src/media-*.test.ts` 覆盖身份、崩溃恢复、配额、撤权、片段和只读图片映射。
+
+[Codex C3](../eval/validation/retrieval/codex-c3_CN.md)用 `node --test spike/src/media-relay.test.ts spike/src/media-rpc.test.ts spike/src/media-http.test.ts spike/src/media-wire.test.ts` 验证授权、工具结果和 HTTP 回放。用 `node spike/transport/c1-ws-host.ts --audio-http` 在本地模拟上游核对 WS 发送前的线程级回退。`c3-live.ts` 另需合成项目身份和真实模型额度，`c3-report.ts` 只复核指定的本机结果。
+
+[Codex C4](../eval/validation/retrieval/codex-c4_CN.md)用 `node spike/transport/c4-window.ts` 比较 8 版和 60 版的离线负载。Windows 上设置 `CAM_TEST_ASTRA_VOICE=1` 后可用 `node --test spike/src/media-cycle.test.ts` 离线重放 24 版和乱序回读。用 `node spike/transport/c4-report.ts run-AAAAAA run-BBBBBB` 复核本地对照结果。另行运行 `c4-live.ts` 会消耗额度。
+
+[Codex C5](../eval/validation/retrieval/codex-c5_CN.md)用 `node spike/transport/c5-replay.ts` 在 Windows 上重放相同的 24 版混音，比较 HTTP、连续 WS 与切换连接。需要系统语音和 FFmpeg。用 `node spike/transport/c5-host.ts` 运行桌面 CLI 的隔离回环，模拟身份与服务端。用 `node --test spike/src/media-ws-audio.test.ts spike/src/media-ws.test.ts` 验证容量、授权、断线及确认。实验开关由测试进程设置，无需修改客户端配置。
+
+[Codex C6](../eval/validation/retrieval/codex-c6_CN.md)用 `node spike/transport/c6-replay.ts` 和 `node spike/transport/c6-replay.ts --default-http` 复现 24 版视频的上行与完整性对照。用 `node spike/transport/c5-host.ts --video` 验证实际 CLI 与隔离插件。FFmpeg 与 FFprobe 测试使用 `CAM_TEST_VIDEO=1`，另设 `CAM_TEST_VIDEO_PANEL=1` 可在本机无头浏览器检查面板。
+
+[Antigravity App A1](../eval/validation/retrieval/antigravity-a1_CN.md)用 `node spike/transport/a1-replay.ts` 对照 24 版覆盖与另存，验证旧件来自请求历史、原生重读还是图片索引。用 `node --test --test-concurrency=1 "spike/src/*antigravity*.test.ts" spike/src/platforms.test.ts spike/transport/a1-replay.test.ts` 复查图片、原生 MP3 和 MP4、流式传输及交接身份。`CAM_TEST_VIDEO=1` 启用 FFmpeg 渲染。
+
+### 合成音频实验
+
+[Astra 音频实验](../eval/validation/retrieval/astra-audio_CN.md)包括工具钩子、真实 MCP 的文字引用与原生音频对照、压缩重启后回听和 26 分钟合成负载。默认使用本机模拟上游。在线听辨另有显式入口。
+
+[FFmpeg 创作实验](../eval/validation/retrieval/astra-edit_CN.md)用合成对白、敲门声和雨声验证多轮回听、同名覆盖、片段比较与实际请求体积。用 `node spike/transport/astra-edit.ts --offline` 排练本机回环。
+
+[单轮音频实验](../eval/validation/retrieval/astra-cycle_CN.md)比较 24 版盲听、单轮自主制作和 60 批容量压力。用 `node spike/transport/astra-edit.ts --cycle-offline check batch` 排练单轮盲听，用 `node spike/transport/astra-window-load.ts` 离线测量请求体积。在线入口消耗额度。
+
+### 截图与日志回放
+
+[历史评测索引](../eval/archive/README_CN.md)保留 v0.20 的试验背景和版本。下列脚本读取当前工作树。重现旧数据时使用相应标签，避免把旧版缓存策略的结果用作当前版本的预期。
+
 用 `node spike/src/eval-v20-pilot.ts` 排练[冻结后的配对计划](../docs/history/v0.20/acceptance.md#pilot)。它只用合成数据和脚本回答，核验图片和日志的省略、回读与预算公式，不启动模型或接受在线参数。
 
 用 `node spike/transport/v20-pilot-host.ts` 启动隔离的 Codex CLI，使用虚拟凭据和本地模拟上游核验采集工具、真实 MCP 和第 117 行回读。根据[真机发现的差异](../eval/validation/retrieval/v20-pilot_CN.md)，该回环现已包含两次工具发现，预期 CAM 19 次响应、原生 15 次。
@@ -18,32 +73,15 @@
 
 用 `node spike/src/eval-v20-session-forks.ts --no-reader` 复跑原两条任务的中途停止及立即回看，默认持续命中。可加 `--http`、换 `--profile` 或去掉 `--no-reader`。每个结局从头独立运行，核对分支前的逐请求历史、目标原图、指定日志行和全程计价。各结局含重复前缀，不能相加。
 
-[回执校准实验](../eval/benchmarks/v20-feedback-wire_CN.md)用 `node spike/src/eval-v20-feedback-wire.ts --full` 比较原生与 CAM。分别追加 `--http`、`--cadence` 或 `--validation` 复核 HTTP、变速追问或旧任务。另用 `node spike/transport/v20-feedback-host.ts` 连接真实 Codex CLI 和本地模拟上游。
+复现 v0.20 的[回执校准实验](../eval/benchmarks/v20-feedback-wire_CN.md)请使用 `v0.20.0` 标签下的代码和脚本。当前版本用 `node spike/src/eval-v20-feedback-wire.ts --full` 比较原生与 CAM 的发送内容和估算费用。分别追加 `--http`、`--cadence` 或 `--validation` 复核 HTTP、变速追问或旧任务。
+
+用 `node spike/transport/v20-feedback-host.ts` 连接隔离的 Codex CLI 和本地模拟上游。脚本核对用量缺报、持续命中、持续零命中三组请求，确保四轮文字追问均省略上轮截图。
 
 [空闲窗口实验](../eval/benchmarks/v20-idle-wire_CN.md)用模拟时间复现暂停与恢复。主命令为 `node spike/src/eval-v20-idle-wire.ts --full`，另加 `--holdout` 验证独立任务或 `--sweep` 改变单次停顿时长。不同的缓存窗口只参与事后计价。
 
 短对话可分别复现[模型请求与估算](../eval/benchmarks/v20-switch-wire_CN.md)和[真实客户端工具声明](../eval/benchmarks/v20-declarations-host_CN.md)。前者的 `--extended` 追加连续 16 轮修订和最后一次明确撤图，后者的 `--transitions` 检查纯文字跨轮后再调用工具和首次上传图片。
 
 Codex 重放可单跑[日志与工具回读](../eval/benchmarks/v20-log-wire_CN.md)、[同轮取图副本](../eval/benchmarks/v20-copy-policy_CN.md)和[隔离 CLI 回环](../eval/benchmarks/v20-log-host_CN.md)。前两项只用合成数据。最后一项还需要本机 Codex CLI，配合本机模拟上游，按 `--mcp` 和 `--unknown` 分别验证真实 stdio 工具和未知容量。
-
-Node.js 24+。在仓库根目录选择单项，或进入 `spike/` 递归执行全部测试。Windows 按 [CI](../.github/workflows/ci.yml) 串行运行，避免多个引擎同时启动超时。Node 直接运行 TypeScript，不检查静态类型。另做类型检查时，记录工具版本和命令，对同一范围比较改动前后的诊断。
-
-```sh
-node --test spike/src/layers.test.ts spike/src/contract.test.ts
-cd spike
-node --test --test-concurrency=1
-```
-
-| 位置 | 用途 |
-| --- | --- |
-| [src/](src/) | `*.test.ts` 是回归用例。共用合成数据、宿主探针、提示词自测与 `eval-*.ts` 也在这里。只运行所需入口，不能把所有 `.ts` 当成离线测试。 |
-| [transport/](transport/) | Codex 传输回放、实验和测试。保留 `issue33-` 前缀以便追溯。用[前缀回放](transport/issue33-prefix-replay.ts)查首个差异，用[传输回放](transport/issue33-ws-replay.ts)的 `--production` 和 `--production --drop-late` 查常规与断线场景。实验参数不代表默认配置。[真机入口](transport/issue33-live.ts)会使用账户额度。 |
-| [prototypes/](prototypes/) | 早期交接原型及其测试。现行交接看 [plugin/src/handoff.ts](../plugin/src/handoff.ts) 和 [visual-handoff.test.ts](src/visual-handoff.test.ts)。 |
-| [scripts/](scripts/) | [面板预览](scripts/panel-dev.ts)和[自测任务归档](scripts/archive-test-threads.ts)。 |
-
-`src/*.test.ts` 会漏掉另外两个目录。完整回归用上面的递归命令。改 SDK 分发时另在 [sdk](../sdk/) 安装开发依赖并运行 `npm run test:pack`。安装和升级另有[插件冒烟测试](src/plugin-smoke.ts)与[安装脚本冒烟测试](src/scripts-smoke.ts)，依赖外部 CLI 和环境，不能用单元测试代替。
-
-排查 Codex 重试时，先用[请求索引测试](src/codex-request-index.test.ts)核对发出的历史范围。若完整请求正确，差异只出现在增量传输或断线后，再查 [WebSocket 测试](src/codex-ws.test.ts)和传输回放。
 
 ## 文字变更
 

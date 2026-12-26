@@ -36,13 +36,18 @@ test("the thread comes from the arguments, the panel's meta, or the model's turn
 });
 
 test("the panel is a thread entrypoint with a fixed page; only the entry tool renders it", () => {
-  const panel = TOOLS.find((tool) => tool.name === "cam_panel")!;
+  const panel = TOOLS.find((tool) => tool.name === "cam_panel");
+  assert(panel && "_meta" in panel);
   assert.deepEqual(panel._meta, { ui: { resourceUri: PANEL_URI, visibility: ["app"] }, "openai/ui": { entrypoints: [{ type: "thread" }] } });
-  const readers = ["cam_view_image", "cam_read_log"];
-  for (const tool of TOOLS.filter(t => !readers.includes(t.name))) assert.deepEqual(tool._meta?.ui.visibility, ["app"], `${tool.name} is for the panel, not the model`);
+  const readers = ["cam_view_image", "cam_read_log", "cam_read_audio"];
+  for (const tool of TOOLS.filter(t => !readers.includes(t.name))) {
+    assert("_meta" in tool);
+    assert.deepEqual(tool._meta?.ui.visibility, ["app"], `${tool.name} is for the panel, not the model`);
+  }
   for (const name of readers) {
-    const fetch = TOOLS.find(t => t.name === name)!;
-    assert.equal(fetch._meta, undefined);
+    const fetch = TOOLS.find(t => t.name === name);
+    assert(fetch && "annotations" in fetch);
+    assert(!("_meta" in fetch));
     assert.deepEqual(fetch.annotations, { readOnlyHint: true });
   }
   const [page] = readResource(PANEL_URI).contents;
@@ -176,7 +181,7 @@ test("a stdio session lists the tools and answers calls", async () => {
   const manifest = JSON.parse(readFileSync(join(here, "../../plugin/.codex-plugin/plugin.json"), "utf8"));
   assert.equal(replies[1].result.serverInfo.version, manifest.version);
   assert.deepEqual(replies[1].result.serverInfo.icons.map((icon: any) => [icon.theme, icon.src.slice(0, 26)]), [["light", "data:image/svg+xml;base64,"], ["dark", "data:image/svg+xml;base64,"]]);
-  assert.deepEqual(replies[2].result.tools.map((tool: any) => tool.name), ["cam_panel", "cam_set_selection", "cam_image", "cam_setup", "cam_bind", "cam_update", "cam_stats", "cam_view_image", "cam_read_log"]);
+  assert.deepEqual(replies[2].result.tools.map((tool: any) => tool.name), ["cam_panel", "cam_set_selection", "cam_image", "cam_setup", "cam_bind", "cam_update", "cam_stats", "cam_view_image", "cam_read_log", "cam_read_audio"]);
   assert.equal(replies[3].result.structuredContent.images.length, 3);
   assert.equal(replies[3].result.structuredContent.engineRunning, null, "engine supervision is off in this test");
   assert.equal(replies[4].result.isError, true);

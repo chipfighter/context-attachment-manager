@@ -2,6 +2,32 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.21.0] - 2026-12-26
+
+Codex can replay a clip from the conversation without sending every earlier recording with each request.
+
+### New
+
+- **Conversation audio.** With Auto-select and the audio reader available, Codex can replay earlier WAV and MP3 clips by ID in the same turn and after compaction. Ask for a WAV excerpt to hear just a section. The original must still be available in that thread’s local history.
+- **Project files.** Supported Codex sessions can listen to authorized WAV files. The panel can save and compare local MP4 versions. Each feature requires a separate project grant. Project file access is available on Windows and experimental on Linux. Model access to project video and incremental project audio over WebSocket remain off by default.
+
+### Fixes and changes
+
+- The panel accounts for replayable audio when estimating request size. An estimate can still differ from the final transmitted request.
+- Auto-select uses complete screenshot groups and available space. A follow-up no longer keeps an old screenshot in the request based on its wording or a provider’s cache statistics. Pin an image to keep it visible or ask to retrieve it by ID.
+- Antigravity App and the SDK preserve earlier media when a later read is ambiguous or fails. Hermes keeps images when the allowed tools exclude image retrieval.
+
+### After updating
+
+Fully restart Codex so it discovers `cam_read_audio`. Replaying audio already in the conversation does not require access to a project folder. See the [audio and video guide](https://github.com/chipfighter/context-attachment-manager/blob/v0.21.0/INSTALL.md#conversation-audio).
+
+<details>
+<summary>Checks and limits</summary>
+
+The [audio replay checks](https://github.com/chipfighter/context-attachment-manager/blob/v0.21.0/eval/validation/retrieval/native-audio_CN.md) cover same-turn playback, retries and compaction. Each playback is limited to 4 MiB. MP3 requires a complete clip. The [evaluation index](https://github.com/chipfighter/context-attachment-manager/blob/v0.21.0/eval/README.md) distinguishes offline simulations from live model checks.
+
+</details>
+
 ## [0.20.1] - 2026-12-23
 
 Fixes Codex automatic image omission stopping after context compaction on custom Responses endpoints.

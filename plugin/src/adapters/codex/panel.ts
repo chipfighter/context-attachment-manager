@@ -57,7 +57,8 @@ export function codexTurnTexts(history: Record_[]): Record<string, string> {
 // `unchecked`: the keys whose box is not ticked (v0.3: with automatic selection on, every image not pinned).
 export function panelState(threadId: string, history: Record_[], index: ThreadIndex, unchecked: Set<string>, stats: RequestStats | null, title: string | null = null, auto = false): PanelState {
   const requested = new Set(requestedIds(history).map(id => index.aliases?.get(id)?.id ?? id));
-  return panelStateOf(threadId, index, unchecked, stats, title, auto, [...requested], history.length > 0, codexTurnTexts(history));
+  return panelStateOf(threadId, index, unchecked, stats, title, auto, [...requested], history.length > 0,
+    codexTurnTexts(history), index.nativeVideoKeys);
 }
 
 // v0.7: oldest first, as the engine first saw each one.

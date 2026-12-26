@@ -140,8 +140,8 @@ async function arm(parent:string,seed:string,managed:boolean,online:boolean) {
         reason??="unverified delivery";
       if(n===1&&(f.used.length!==3||managed&&(!sent.some(s=>s.hasRow)||!sent.some(s=>s.images.includes(2)))))
         reason??="acquisition incomplete";
-      if(n===2&&managed&&(!sent.some(s=>s.excerpt)||sent.some(s=>s.images.length||s.hasRow)))
-        reason??="omission not observed";
+      if(n===2&&managed&&(!sent.some(s=>s.hasRow)||sent.some(s=>s.images.length||s.excerpt)))
+        reason??="expected original log without screenshots";
       if(n===4&&f.used.length!==5)reason??="second batch incomplete";
       if(f.denied.length)reason??="unexpected acquisition";
       if(meter.stop(limit))reason??="budget";

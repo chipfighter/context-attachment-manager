@@ -1,6 +1,6 @@
 // Offline assessment of an immutable prefix. An admission is made only on
 // first eligibility, never because we let the rewrite cost grow ourselves.
-import type { RetentionFrame } from "../../plugin/src/core/retention.ts";
+import type { RetentionFrame } from "./eval-v20-retention.ts";
 
 export type BoundaryMode="reserve"|"anchor"|"boundary"|"window";
 export type Admissions={anchor?:number;through:number};

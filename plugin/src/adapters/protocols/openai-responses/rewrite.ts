@@ -10,6 +10,7 @@
 // v0.11: split from rewrite.ts; the decisions are the core's, the words core/words.ts (docs/history/v0.11/plan.md).
 // Input: request items, a lookup into the thread index, the keys to leave out. Output: new items plus a metadata report.
 
+import { lastCompaction } from "./compaction.ts";
 import { planRewrite, type PlanOptions, type RewriteReport } from "../../../core/plan.ts";
 import type { Lang } from "../../../core/lang.ts";
 import { autoFeatureNote, autoNote, codexCompactedNote, COMPACT_RATINGS, compactRows, earlierRatings, featureNote, includedLabel, omissionNote, uploadBatchNote, type Described } from "../../../core/words.ts";
@@ -69,7 +70,7 @@ export function addCodexCompacted(items: Json[], listed: Described[], resend: Ar
   options: { lang?: Lang; auto?: boolean; groups?: string[][]; after?: Json } = {}): { items: Json[]; at: number | null } {
   const { lang = "zh", auto = false, after } = options;
   let at = after ? items.indexOf(after) : -1;
-  if (at < 0) items.forEach((item, position) => { if (item?.type === "compaction" || item?.type === "context_compaction") at = position; });
+  if (at < 0) at = lastCompaction(items);
   if (at < 0 || !listed.length) return { items, at: null };
   const sent = new Set(resend.map(({ image }) => image.id));
   const missing = listed.filter((image) => !sent.has(image.id));
@@ -121,7 +122,7 @@ export function rewriteItems(
   const plan = planRewrite(refs, describe, unchecked, pixelHash, { lang, copies,
     auto: auto && { ...auto, sharedInstructions: shared }, features, fetched: (ref) => !!ref.fetchedId });
   const marker = restoredBatch && features
-    ? (compactionMarker ? items.indexOf(compactionMarker) : items.findLastIndex(i => i?.type === "compaction" || i?.type === "context_compaction"))
+    ? lastCompaction(items, compactionMarker)
     : -1;
   if (!plan.changed && marker < 0) return { items, report: plan.report };
   if (shared && auto?.numberedScreens) compactScreenshotRuns(items, refs, plan, lang);

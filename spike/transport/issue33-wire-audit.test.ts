@@ -177,7 +177,10 @@ test("flushed SSE events survive missing compression footers and unspecified MIM
     client.write("POST /responses HTTP/1.1\r\nHost: localhost\r\nContent-Length: " + buf(create).length + "\r\n\r\n");
     client.write(buf(create));
     const data: Buffer[] = [];
-    client.on("data", chunk => data.push(chunk));
+    client.on("data", chunk => {
+      assert(Buffer.isBuffer(chunk));
+      data.push(chunk);
+    });
     await once(client, "end");
     assert(Buffer.concat(data).includes(body));
     if (i < 4) check(rows[i]);

@@ -165,6 +165,7 @@ test("append mode survives a text-only prediction and replays parallel groups at
     if (i===1 || i===2) {
       assert.equal(added.at(-1).role,"developer");
       assert.equal(added.at(-1).content[0].text==="",i===2);
+      assert("output" in outputs[0] && Array.isArray(outputs[0].output));
       assert.deepEqual(added[0].output.at(-1),outputs[0].output[0]);
     }
     sent.push(...calls,...added);

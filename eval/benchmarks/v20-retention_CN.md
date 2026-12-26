@@ -11,7 +11,7 @@
 3. 在统一费率下，假定普通输入、缓存读取、输出的相对价格分别为 20、1、100。设一次改动减少输入 D，额外打断可复用前缀 K，预期还能使用 H 次（含当前请求），重取代价为 F。估算净收益为 **20D − 19K + (H − 1)D − F**。只算相对保留方案额外损失的命中。遇到整次换档，逐个方案按对应档位重算。F 包含回看概率、额外请求的前缀、读图、工具文字与输出。多组可能合并取回，事前按组独立估算，事后按实际合并调用记账。
 4. 硬上限与价格分开处理。若之前已有省略，尝试给一次回看留下可容纳一个旧批次的空间。这里用最大已省略批次，加 512 字节或 128 个估算 token 作实验余量。它不保证多组回看一定能放下。无法预留时仍检查当前请求。失败任务不参与整段费用比较。
 
-[计算器](../../plugin/src/core/retention.ts)不读取对话或模型名。相对价格参考 [Codex Standard 的 Sol 费率比例](https://learn.chatgpt.com/docs/pricing#token-rates)。服务端可能只命中相同前缀的一部分，见 [OpenAI 提示缓存说明](https://developers.openai.com/api/docs/guides/prompt-caching)。本回放假定上次成功输入中保持相同的完整消息都能命中，不能据此确定一次真实改写的 K。
+[计算器](../../spike/src/eval-v20-retention.ts)不读取对话或模型名。相对价格参考 [Codex Standard 的 Sol 费率比例](https://learn.chatgpt.com/docs/pricing#token-rates)。服务端可能只命中相同前缀的一部分，见 [OpenAI 提示缓存说明](https://developers.openai.com/api/docs/guides/prompt-caching)。本回放假定上次成功输入中保持相同的完整消息都能命中，不能据此确定一次真实改写的 K。
 
 ### 一起省略和逐张判断会给出不同答案
 

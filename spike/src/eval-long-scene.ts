@@ -214,7 +214,7 @@ function drawSheet(image: Extract<Image, { kind: "sheet" }>, scale = 1): Buffer 
         if (y < cy - r * (look.long ? 0.35 : 0.45)) return look.hair;
         if (view === "front" && (inCircle(x, y, cx - 14, cy + 2, 3.5) || inCircle(x, y, cx + 14, cy + 2, 3.5))) return EYE;
         if (view === "side" && inCircle(x, y, cx + 16, cy + 2, 3.5)) return EYE;
-        if (look.glasses && view !== "back" && Math.abs(y - (cy + 2)) < 1.5 && Math.abs(x - cx) < 26) return [35, 35, 35];
+        if (look.glasses && Math.abs(y - (cy + 2)) < 1.5 && Math.abs(x - cx) < 26) return [35, 35, 35];
         return SKIN;
       }
       if (view === "side" && inCircle(x, y, cx + r - 2, cy + 8, 7)) return SKIN;

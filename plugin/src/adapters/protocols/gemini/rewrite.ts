@@ -51,7 +51,7 @@ export function withContents(body: Json, contents: Json[]): Json {
   return Array.isArray(body?.contents) ? { ...body, contents } : { ...body, request: { ...body.request, contents } };
 }
 
-export function geminiImages(contents: Json[], allowRef = false): { images: GeminiImage[]; turns: number; first: string } {
+export function geminiImages(contents: Json[], allowRef = false, select?: (content: Json) => (part: Json) => boolean): { images: GeminiImage[]; turns: number; first: string } {
   const images: GeminiImage[] = [];
   let turns = 0;
   let first = "";
@@ -67,7 +67,9 @@ export function geminiImages(contents: Json[], allowRef = false): { images: Gemi
       const key = `c${msg}:p${at}${responsePart === null ? "" : `:r${responsePart}`}`;
       images.push({ ...imageDigest(imagePart, inline.data, inline.mimeType), key, kind: prompt ? "upload" : "tool", name: null, label: null, replaceable: true, msg, part: at, responsePart, turn: Math.max(turns, 1), fetchedOf, data: inline.data });
     };
+    const accepted = select?.(content);
     content.parts.forEach((part: Json, at: number) => {
+      if (accepted && !accepted(part)) return;
       const inline = user ? inlineImageOf(part) : null;
       if (inline) {
         const prev = content.parts[at - 1];

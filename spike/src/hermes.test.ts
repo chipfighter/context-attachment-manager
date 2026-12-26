@@ -235,6 +235,25 @@ for bad_req in [
     {**t2, "tool_choice": {"type": "function", "function": {"name": "other"}}},
 ]:
     assert rewrite_llm_request(bad_req, session_id="s-guard", api_mode="chat_completions", cache_root=guard_root) is None
+
+# Chat nests the list and each function name. Responses uses flat fields.
+for api, req in [("chat_completions", t2), ("codex_responses", resp_t2)]:
+    def function(name):
+        return {"type": "function", **({"function": {"name": name}} if api == "chat_completions" else {"name": name})}
+
+    def restricted(tools, mode="auto"):
+        allowed = {"mode": mode, "tools": tools}
+        choice = {"type": "allowed_tools", **({"allowed_tools": allowed} if api == "chat_completions" else allowed)}
+        return {**req, "tools": [*req["tools"], other], "tool_choice": choice}
+
+    cam, other = function("cam_view_image"), function("other")
+    wrong_shape = resp_tools if api == "chat_completions" else CHAT_TOOL
+    for blocked in [restricted([other]), restricted([]), restricted([cam], "none"), restricted(None),
+                    restricted(wrong_shape), restricted([{"type": "custom", "name": "cam_view_image"}])]:
+        assert rewrite_llm_request(blocked, session_id="s-guard", api_mode=api, cache_root=guard_root) is None, api
+    for mode in ["auto", "required"]:
+        allowed_req = restricted([other, cam], mode)
+        assert rewrite_llm_request(allowed_req, session_id=api, api_mode=api, cache_root=cache_root) is not None, api
 assert not guard_root.exists()
 
 # 6. Damaged index.json fails open

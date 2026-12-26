@@ -76,7 +76,9 @@ async function fetchImages(f: ReturnType<typeof fixture>, ids: number[], turn = 
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   async function rpc(id: number, method: string, params: Json) {
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-    const reply = JSON.parse((await lines.next()).value);
+    const line = await lines.next();
+    assert(!line.done, "MCP server closed before replying to " + method);
+    const reply = JSON.parse(line.value);
     assert.equal(reply.id, id);
     assert(!reply.error);
     return reply.result;
@@ -149,6 +151,7 @@ async function copyIdentity() {
       : { type: "input_text", text: p.text });
     f.add(...items(pair("fetch", code, output)));
     const index = loadThreadIndex(f.sessions, f.id);
+    assert(index.items, "copy comparison requires the indexed history");
     const refs = findImages(index.items);
     assert.equal(refs.at(-1)?.contentId, refs[1].contentId);
     rows.push({ imageOnly, returned: fetched.sources, indexed: index.images.map(im => im.id),

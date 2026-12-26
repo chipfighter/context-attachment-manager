@@ -9,7 +9,7 @@ import { rewriteIndexedInput } from "../../plugin/src/adapters/codex/engine.ts";
 import { loadRequestIndex } from "../../plugin/src/adapters/codex/request-index.ts";
 import { verifiedImages } from "../../plugin/src/adapters/codex/thread-index.ts";
 import { findImages } from "../../plugin/src/adapters/protocols/openai-responses/images.ts";
-import { planRetention, type RetentionGroup } from "../../plugin/src/core/retention.ts";
+import { planRetention, type RetentionGroup } from "./eval-v20-retention.ts";
 import { selectionDirOf } from "../../plugin/src/core/paths.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { callTool } from "../../plugin/src/mcp-codex.ts";

@@ -33,7 +33,10 @@ import { ClaudeFetchBindings } from "./adapters/claude/fetch-binding.ts";
 import { CLAUDE_HOST, claudeConversationRequest, claudeIdentity, prepareClaudeImageSizes, claudeNeedsRewrite, LATE_STEP_MS, LATE_WAIT_MS, rewriteClaudeBody, thinkingRejected, type ClaudeAttempt } from "./adapters/claude/engine.ts";
 import { claudePanelApi, claudePanelPage, PANEL_PAGE_CSP } from "./adapters/claude/panel-web.ts";
 import { codexHome } from "./adapters/codex/codexconfig.ts";
-import { CODEX_BASE, imageSizesOf, needsRewrite, OPENAI_API_HOST, requestIdentity, rewriteBody, rewriteCodexInput, UPSTREAM_HOST, type RequestIdentity } from "./adapters/codex/engine.ts";
+import { AudioRelay, type AudioEdit } from "./adapters/codex/audio-relay.ts";
+import { audioCompletion } from "./core/engine/audio-completion.ts";
+import { handleAudioRpc, handleVideoRpc } from "./audio-rpc.ts";
+import { CODEX_BASE, imageSizesOf, nativeRequest, needsRewrite, OPENAI_API_HOST, requestIdentity, rewriteBody, rewriteCodexInput, UPSTREAM_HOST, type RequestIdentity } from "./adapters/codex/engine.ts";
 import { codexHistoryLimit, codexRequestReader } from "./adapters/codex/request-reader.ts";
 import { manageSocket, type WsPreview } from "./adapters/codex/ws.ts";
 import { managedThread } from "./adapters/codex/ws-input.ts";
@@ -326,6 +329,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
   let upgrading = 0;
   const hasWork = () => inFlight > 0 || upgrading > 0 || sockets.size > 0;
   let retiredAt: number | null = null;
+  const audio = new AudioRelay(root, codexHome(), () => retiredAt === null && !previousWriterAlive());
   const retire = (by: string) => {
     if (retiredAt !== null) return;
     retiredAt = Date.now();
@@ -382,6 +386,17 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       res.writeHead(200, { "content-type": "application/json" });
       const now = viaSnapshot(UPSTREAM_HOST);
       res.end(JSON.stringify({ ok: true, service: ENGINE_SERVICE, pid: process.pid, startedAt, port, build, version, dataDirId: rootId, codexMaintenance: supervised ? !!checkCodexAtExit : undefined, routingVersion: 1, routingPort: providerPort, upstream: UPSTREAM_HOST, upstreams: [UPSTREAM_HOST, CLAUDE_HOST, OPENAI_API_HOST], via: now ? `${now.host}:${now.port}` : "direct" }));
+      return;
+    }
+    if (req.url === "/__cam/listen" || req.url === "/__cam/view-clip") {
+      if (req.method !== "POST" || !ownRequest(req.headers) || req.headers.origin !== undefined ||
+          retiredAt !== null || previousWriterAlive()) {
+        req.resume(); res.writeHead(403).end(); return;
+      }
+      const rpc = req.url==="/__cam/view-clip"
+        ? handleVideoRpc(req,res,root,(args,meta)=>audio.viewClip(args,meta))
+        : handleAudioRpc(req,res,root,(args,meta)=>audio.listen(args,meta));
+      void rpc.catch(()=>res.destroy());
       return;
     }
     if (req.url === "/__cam/handoff") {
@@ -493,11 +508,12 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     const identity = requestIdentity(req.headers);
     const peer = req.method === "POST" ? handoffPeer(route, req.headers) : null;
     const appProfile = req.method === "POST" && platform === "antigravity" ? handoff.google.bootstrap(route,req.headers) : null;
-    const prepareHandoff = (json: Json, available: number) => {
-      const sender = peer ?? (platform === "antigravity" && req.method === "POST" ? handoff.google.peer(route,req.headers,json) : null);
+    const prepareHandoff = (json: Json, available: number, bufferedText?: string) => {
+      const sender = peer ?? (platform === "antigravity" && req.method === "POST" ? handoff.google.peer(route,req.headers,json,bufferedText) : null);
       return sender && retiredAt === null && !previousWriterAlive() ? handoff.prepare(sender,json,false,available) : null;
     };
     const rewrite = platform === "codex" && req.method === "POST" && /\/responses(\/compact)?$/.test(path) && needsRewrite(identity.threadId, selectionDir, sessionsDir, identity.forkedFrom);
+    const native = rewrite && nativeRequest(req.headers, identity);
     const resumeGroups = rewrite && !!identity.threadId && !!identity.turnId && !identity.forkedFrom &&
       route.host === UPSTREAM_HOST && !route.platform && path === CODEX_BASE + "responses" &&
       wsRecovery.imageTurn(identity.threadId) === identity.turnId;
@@ -566,7 +582,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     // the original as Claude Code built it; the statistics say which went out (the panel shows a fallback).
     type Attempt =
       | { kind: "claude"; attempt: ClaudeAttempt; waited: number }
-      | { kind: "plain"; body: Buffer | null; raw?: Buffer; report: Json | null; edited: boolean; prefix?: SentPrefix };
+      | { kind: "plain"; body: Buffer | null; raw?: Buffer; report: Json | null; edited: boolean; prefix?: SentPrefix; audio?: AudioEdit };
     const connecting = new AbortController();
     res.once("close", () => {
       if (!res.writableFinished) { connecting.abort(); finish("client closed before the response ended"); }
@@ -580,15 +596,15 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     let validTransfer: (() => boolean) | undefined;
     let deliveredTransfer: (() => void) | undefined;
     let confirmReplay: (() => void) | undefined;
-    let confirmScreens: (() => void) | undefined;
     let pendingFeedback: Feedback | undefined;
-    // Only measured, first-party main requests can inform another decision.
-    // A registered route must never inherit the official host's calibration.
-    const direct=!route.platform && (!route.protocol||route.protocol==="https:") && (!route.port||route.port===443);
-    const stageFeedback:FeedbackStage|undefined=direct ? commit=>{pendingFeedback=commit;} : undefined;
+    // Only direct Claude conversations can calibrate the placement of cache marks.
+    const directClaude = claudeSession && upstream === CLAUDE_HOST && !route.platform &&
+      (!route.protocol || route.protocol === "https:") && (!route.port || route.port === 443);
+    const stageFeedback: FeedbackStage | undefined = directClaude ? commit => { pendingFeedback = commit; } : undefined;
     const send = async (attempts: Attempt[], fallbackBody: Buffer | null, at = 0): Promise<void> => {
       if (res.destroyed) { attempts.length = 0; return; }
       const entry = attempts[at];
+      let completeAudio: AudioEdit["complete"];
       let body: Buffer | null;
       let raw: Buffer | undefined;
       let report: Json | null;
@@ -611,12 +627,26 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           edited = entry.edited;
           prefix = entry.prefix;
         }
-        if (raw) {
+        if (entry.kind === "plain" && entry.audio) {
+          // Retain the ordinary rewrite for a revocation or encode failure.
+          try {
+            const encoded = await encodeBodyAsync(entry.audio.raw, encoding);
+            if (res.destroyed) return;
+            if (encoded.length <= limit && entry.audio.commit()) {
+              completeAudio = entry.audio.complete;
+              raw = entry.audio.raw; body = encoded; edited = true;
+              report = { ...report, audio: entry.audio.counts, decodedAfter: raw.length, encodedAfter: body.length };
+            }
+          } catch { /* the ordinary response still describes a reference only */ }
+          entry.audio=undefined;
+        }
+        if (raw && !report?.audio) {
           body = await encodeBodyAsync(raw, encoding);
           if (report) report = { ...report, encodedAfter: body.length };
         }
       } catch (error) {
         pendingFeedback=undefined;
+        if (fallbackBody === null && hasBody && entry.kind === "plain" && entry.raw) throw error;
         body = hasBody ? fallbackBody : null;
         raw = undefined;
         report = { skipped: `rewrite failed: ${String(error)}` };
@@ -666,7 +696,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         // The client can cancel while the request is on its way.
         if (res.destroyed) { attempts.length = 0; answer.cancel(); return; }
         status = answer.status;
-        if (status === 413 && report?.auto && !report.handoff && !report.unknown && !report.locked?.length)
+        if (status === 413 && report?.auto && !report.audio && !report.handoff && !report.unknown && !report.locked?.length)
           replayBudget?.pressure?.reject(outboundBytes);
         if (status >= 200 && status < 300 && edited && report?.handoff) deliveredTransfer?.();
         if (status !== 400) withoutTransfer = validTransfer = deliveredTransfer = undefined;
@@ -721,13 +751,22 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         if (usage && status >= 200 && status < 300) res.once("finish", () => recordUsage(usage, root));
         if (edited && (report?.replayOmitted || report?.omittedLogs || report?.foldedCopies) && confirmReplay && status >= 200 && status < 300)
           res.once("finish", confirmReplay);
-        if(edited && report?.auto && !report.handoff && confirmScreens && status>=200 && status<300)
-          res.once("finish",confirmScreens);
         const meter=feedback&&status===200&&!answer.retries?responseUsage(path,headers):undefined;
         if(feedback&&status===200&&!answer.retries) {
           res.once("finish",()=>feedback(meter?.finish()));
           res.once("close",()=>{
             if(!res.writableFinished){meter?.abort();feedback();}
+          });
+        }
+        if (completeAudio && status === 200) {
+          const confirm = completeAudio;
+          const observer = audioCompletion(headers["content-type"] as string, headers["content-encoding"] as string);
+          stream.on("data", (chunk: Buffer) => observer.push(chunk));
+          stream.once("error", observer.abort);
+          res.once("close", () => { if (!res.writableFinished) observer.abort(); });
+          res.once("finish", () => {
+            if (!stream.readableEnded) return observer.abort();
+            void observer.finish().then(result => { if (result.ok) confirm(); }).catch(observer.abort);
           });
         }
         // Experiments only (--dump-requests): the response too, for its usage and what Anthropic changed.
@@ -785,7 +824,6 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     const replayBudget: ReplayBudget | undefined = rewrite && identity.turnId && !identity.forkedFrom &&
       !identity.subagentKind && !identity.parentThreadId && !route.platform && path === CODEX_BASE + "responses" &&
       route.host === UPSTREAM_HOST ? { dir: selectionDir, limit: Math.min(limit, replayTarget()), pressure: replayPressure.open(),
-        stageFeedback,stageScreens: confirm => { confirmScreens=confirm; },
         stage: confirm => { confirmReplay = confirm; } } : undefined;
     const block = (error: unknown) => {
       if (res.destroyed || res.headersSent) return;
@@ -819,7 +857,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         if (res.destroyed) return;
         if (incoming.streamed) {
           if (!incoming.historyRequired) measure(incoming.decodedBytes, incoming.parsed.json);
-          let raw: Buffer, report: Json;
+          let raw: Buffer, report: Json, sound: AudioEdit | undefined;
           if (gemini) {
             const offer = await prepareHandoff(incoming.parsed.json, limit - incoming.decodedBytes);
             if (res.destroyed) return;
@@ -841,12 +879,14 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           } else {
             const originalInput = incoming.parsed.json.input;
             const check = incoming.historyRequired ? codex!.check(originalInput,incoming.historyRequired) : null;
+            const stage = !check && replayBudget ? await audio.start(peer,incoming.parsed.json) : undefined;
             const offer = check ? null : await prepareHandoff(incoming.parsed.json, limit - incoming.decodedBytes);
             ({ report } = rewriteCodexInput(incoming.parsed, identity.threadId!, sessionsDir, selectionDir,
-              identity.turnId, identity.forkedFrom, undefined, resumeGroups, offer,check?.verify,replayBudget));
+              identity.turnId, identity.forkedFrom, undefined, resumeGroups, offer,check?.verify,replayBudget,native));
             check?.assertApproved();
             if (report.skipped) throw new Error("unsafe rewrite");
             raw = Buffer.from(JSON.stringify(incoming.parsed.json));
+            if (stage) sound=stage(incoming.parsed.json,report,raw.length,limit,replayBudget!.limit);
             if (check) {
               if (raw.length>limit) throw new BodyTooLarge(limit);
               // Do not walk unverified deferred getters for metrics or
@@ -858,19 +898,17 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
               deliveredTransfer = offer.delivered;
               withoutTransfer = () => {
                 incoming.parsed.json.input = originalInput;
-                pendingFeedback=undefined;
-                confirmReplay = confirmScreens = undefined;
+                confirmReplay = undefined;
                 const fallback = rewriteCodexInput(incoming.parsed, identity.threadId!, sessionsDir, selectionDir,
-                  identity.turnId, identity.forkedFrom, undefined, resumeGroups, undefined, undefined, replayBudget);
+                  identity.turnId, identity.forkedFrom, undefined, resumeGroups, undefined, undefined, replayBudget, native);
                 if (fallback.report.skipped) throw Error("unsafe rewrite");
                 const ordinary = Buffer.from(JSON.stringify(incoming.parsed.json));
                 return [{ kind: "plain", body: ordinary, raw: ordinary, report: fallback.report, edited: true }];
               };
             }
           }
-          const body = await encodeBodyAsync(raw, encoding);
-          const sizes = { decodedBefore: incoming.decodedBytes, decodedAfter: raw.length, encodedBefore: requestBytes, encodedAfter: body.length };
-          void send([{ kind: "plain", body, report: { ...report, ...sizes }, edited: true }], null).catch(block);
+          const sizes = { decodedBefore: incoming.decodedBytes, decodedAfter: raw.length, encodedBefore: requestBytes };
+          void send([{ kind: "plain", body:raw, raw, audio:sound, report: { ...report, ...sizes }, edited: true }], null).catch(block);
           return;
         }
         ({ original, decoded, parsed } = incoming);
@@ -895,7 +933,8 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         return;
       }
       // Reuse the already-decoded body on retries (late images, below), re-parsing a fresh JSON object without re-decompressing.
-      let offer = await prepareHandoff(parsed.json, limit - parsed.decoded.length);
+      const stage = replayBudget ? await audio.start(peer,parsed.json) : undefined;
+      let offer = await prepareHandoff(parsed.json, limit - parsed.decoded.length, parsed.text);
       if (res.destroyed) return;
       let pre: ParsedBody | undefined = parsed;
       const nextParsed = (): ParsedBody => {
@@ -915,12 +954,12 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           }
           if (claudeRewrite) {
             const result = rewriteClaudeBody(original, encoding, claudeSession!, undefined, undefined, undefined, thinking, sentPrefixes.get(claudeSession!) ?? [], currentLang(), missedImages.get(claudeSession!), given, true, offer,
-              claudeSession && upstream===CLAUDE_HOST ? stageFeedback : undefined);
+              stageFeedback);
             claudeRetryThrough = result.retryThrough;
             return result;
           }
-          confirmReplay = confirmScreens = undefined;
-          return rewriteBody(original, encoding, identity.threadId!, sessionsDir, selectionDir, identity.turnId, identity.forkedFrom, given, { deferEncode: true, resumeGroups, handoff: offer, replayBudget });
+          confirmReplay = undefined;
+          return rewriteBody(original, encoding, identity.threadId!, sessionsDir, selectionDir, identity.turnId, identity.forkedFrom, given, { deferEncode: true, resumeGroups, handoff: offer, replayBudget, native });
         } catch (error) {
           return { body: original, report: { skipped: `rewrite failed: ${String(error)}` } };
         }
@@ -945,7 +984,10 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         deliveredTransfer = offer.delivered;
         withoutTransfer = () => { offer = null; return buildAttempts(rewriteNow()); };
       }
-      void send(buildAttempts(out), original).catch(block);
+      const attempts=buildAttempts(out);
+      if (stage && attempts[0].kind==="plain")
+        attempts[0].audio=stage(parsed.json,out.report,out.raw?.length ?? parsed.decoded.length,limit,replayBudget!.limit);
+      void send(attempts, original).catch(block);
     };
     void handleBody().catch(block);
   };
@@ -1026,7 +1068,9 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         const peer = handoffPeer(route, req.headers, true);
         connection.busy = manageSocket(client, socket, head, {
           key: String(req.headers["sec-websocket-key"]), offer: String(req.headers["sec-websocket-extensions"] ?? ""),
-          threadId: thread, sessionsDir, dir: selectionDir,
+          threadId: thread, sessionsDir, dir: selectionDir, native: nativeRequest(req.headers, identity),
+          audioHttp: peer ? (turn,json) => audio.requiresHttp(peer,turn,json) : undefined,
+          audioWs: peer ? audio.websocket(peer) : undefined,
           onUsage: usage => recordUsage(usage, root),
           handoff: peer ? async (turn, json, delta, available) => retiredAt === null && !previousWriterAlive()
             ? handoff.prepare({ ...peer, turn }, json, delta, available) : null : undefined,

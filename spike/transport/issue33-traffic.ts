@@ -174,7 +174,7 @@ async function loopback(root: string, schedule: Image[]) {
       const response = await fetch("http://127.0.0.1:" + port + "/backend-api/codex/responses", {
         method: "POST", headers: { "content-type": "application/json", "content-encoding": "zstd",
           "x-codex-turn-metadata": JSON.stringify({ thread_id: id, turn_id: "t1" }) },
-        body: encodeBody(body(input), "zstd"), signal: AbortSignal.timeout(30000),
+        body: Uint8Array.from(encodeBody(body(input), "zstd")), signal: AbortSignal.timeout(30000),
       });
       assert.equal(response.status, 200, await response.text());
       assert.equal(calls, before + 1);

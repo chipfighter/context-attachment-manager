@@ -12,12 +12,13 @@ test("ordinary comparisons keep native controls and exact text deltas across bot
     const http = transport === "http";
     for (const [name, requests] of [["text", 6], ["short-code", 5], ["upload", 1], ["tool-screen", 3]] as const) {
       const { native, cam, baseline, vsNative, vsBaseline } = get(name);
+      const recalls = name === "tool-screen" ? 1 : 0;
       assert.deepEqual(baseline, cam);
       assert(vsBaseline && Object.values(vsBaseline).every(n => n == null || n === 0));
       assert.equal(native.requests, requests);
-      assert.equal(cam.requests, requests);
-      assert.equal(cam.recalls, 0);
-      assert.equal(vsNative.requests, 0);
+      assert.equal(cam.requests, requests + recalls);
+      assert.equal(cam.recalls, recalls);
+      assert.equal(vsNative.requests, recalls);
       assert.equal(cam.declarationBytes, 33 * cam.rows.filter(r => r.full).length);
       assert(cam.encoded > 0 && cam.decoded > cam.encoded);
     }
@@ -37,6 +38,6 @@ test("ordinary comparisons keep native controls and exact text deltas across bot
     // Upload carries an image label and instructions. The follow-up on
     // the tool screenshot checks its original pixels inside switchWire.
     assert(get("upload").vsNative.decoded > 33);
-    assert.deepEqual(get("tool-screen").cam.rows.map(r => r.full), [true, http, true]);
+    assert.deepEqual(get("tool-screen").cam.rows.map(r => r.full), [true, http, true, http]);
   }
 });

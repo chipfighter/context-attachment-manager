@@ -1,5 +1,6 @@
 // Extra space only on a verified automatic full request. Use the same
 // image renderer for every candidate. Keep the receipt for the winner only.
+import { lastCompaction } from "../protocols/openai-responses/compaction.ts";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { Selection } from "../../core/selection.ts";
@@ -7,16 +8,17 @@ import { findImages } from "../protocols/openai-responses/images.ts";
 import { copyPlans, type CopyCandidate } from "./copy-policy.ts";
 import { verifiedImages, verifiedToolText, toolText, type ThreadIndex } from "./thread-index.ts";
 import { groupOriginals } from "./ws-images.ts";
-import type { ReplayBudget, ReplayIndex } from "./replay.ts";
-import type { LogWindow } from "./screen-continuity.ts";
+import { nativeVideoPositions } from "./video-native.ts";
+import { replayBytes, type ReplayBudget, type ReplayIndex } from "./replay.ts";
 import { replayItemBytes } from "./request-reader.ts";
-import { anchor, confirmHistory, hasCopyReader, historyFile, historyScope, logSource, logId, preview, savedHistory } from "./tool-logs.ts";
+import { hasCopyReader, historyScope } from "./history-readers.ts";
+import { anchor, confirmHistory, historyFile, logSource, logId, preview, savedHistory } from "./tool-logs.ts";
 
 type Json = Record<string,any>;
-type Log = { item:number; wire:number; id:string; replacement:Json; bytes:number; savedText:number; important:boolean; sampled?:boolean };
+type Log = { item:number; wire:number; id:string; replacement:Json; bytes:number; important:boolean };
 type Copy = CopyCandidate & { key:string; token:string; eligible:boolean };
 type Result = { changed:boolean; report:Json };
-type Render = (body:Json, budget:ReplayBudget, folded:ReadonlySet<string>,joint?:boolean)=>Result;
+type Render = (body:Json, budget:ReplayBudget, folded:ReadonlySet<string>)=>Result;
 
 const isCall=(v:Json)=>v?.type==="function_call"||v?.type==="custom_tool_call";
 const isOutput=(v:Json)=>v?.type==="function_call_output"||v?.type==="custom_tool_call_output";
@@ -26,6 +28,7 @@ const completed=(v:Json)=>!v.error&&!v.isError&&!v.is_error&&(v.status==null||v.
 // results, duplicate IDs and a client's shortened text are never candidates.
 function pairs(items:Json[],start:number) {
   const found=new Map<string,number>();
+  const video=nativeVideoPositions(items);
   const seen=new Set<string>();
   let open=0,parallel=false;
   for(let i=start;i<items.length;i++) {
@@ -37,7 +40,7 @@ function pairs(items:Json[],start:number) {
     } else if(isOutput(v)) {
       if(!open) { found.delete(v.call_id); continue; }
       const call=items[i-1];
-      if(!parallel&&call&&isCall(call)&&call.type+"_output"===v.type&&v.call_id&&call.call_id===v.call_id&&
+      if(!video.has(i)&&!parallel&&call&&isCall(call)&&call.type+"_output"===v.type&&v.call_id&&call.call_id===v.call_id&&
          completed(v)&&completed(call))found.set(v.call_id,i);
       open--;
       if(!open)parallel=false;
@@ -59,9 +62,9 @@ function standalone(call:Json,alias:string|undefined,id:string) {
   } catch {return false;}
 }
 function candidates(index:ThreadIndex,input:Json[],selection:Selection,scope:string,logsAllowed:boolean,
-  known:ReadonlySet<string>,canReadImages:boolean,prior:ReturnType<typeof savedHistory>|null,window?:LogWindow) {
+  known:ReadonlySet<string>,canReadImages:boolean) {
   const items=index.items!;
-  const source=pairs(items,index.compaction?.before??0),wire=pairs(input,input.findLastIndex(i=>i.type==="compaction")+1);
+  const source=pairs(items,index.compaction?.before??0),wire=pairs(input,lastCompaction(input,index.compaction?.marker)+1);
   const logs:Log[]=[],copies:Copy[]=[];
   const original=new Map(index.images.map(im=>[im.id,im]));
   // An earlier receipt proves which copy was folded, never that the
@@ -132,16 +135,10 @@ function candidates(index:ThreadIndex,input:Json[],selection:Selection,scope:str
     const text=logSource(call,row);
     if(!text||text!==toolText(sent)||Array.isArray(row.output)!==Array.isArray(sent.output))continue;
     const id=logId(scope,pos,call,row,text);
-    const eligible=window&&pos===at&&pos>window.first&&pos<window.end&&pos<index.requestTurn!.start;
-    const confirmed=prior?.logs.get(pos)===id;
-    if(window&&!confirmed&&!eligible)continue;
-    const sample=preview(id,text,confirmed?prior!.sampled.has(id):!!eligible);
+    const sample=preview(id,text);
     const replacement={...sent,output:Array.isArray(sent.output)?[{...sent.output[0],text:sample.text}]:sample.text};
     const bytes=replayItemBytes(sent)-replayItemBytes(replacement);
-    // Escapes matter for wire capacity. Cost credit uses the same raw
-    // UTF-8 units as the confirmed history, including real line breaks.
-    const savedText=sample.sampled?Buffer.byteLength(text)-Buffer.byteLength(sample.text):0;
-    if(bytes>0)logs.push({item:pos,wire:at,id,replacement,bytes,savedText,important:sample.important,sampled:sample.sampled});
+    if(bytes>0)logs.push({item:pos,wire:at,id,replacement,bytes,important:sample.important});
   }
   logs.sort((a,b)=>Number(a.important)-Number(b.important)||a.item-b.item);
   return {logs,copies};
@@ -154,23 +151,22 @@ function length(json:Json,budget:ReplayBudget) {
     if("input" in grouping)input=grouping.input;
     else return Infinity;
   }
-  return replayItemBytes({...json,input:[]})+input.reduce((n:number,v:Json,i:number)=>n+Number(i>0)+replayItemBytes(v),0);
+  return replayBytes(json,input,budget);
 }
 
 export function fitHistory(json:Json,index:ReplayIndex,
-  turn:string,selection:Selection,budget:ReplayBudget,render:Render,canReadLogs:()=>boolean,window?:LogWindow):Result|undefined {
+  turn:string,selection:Selection,budget:ReplayBudget,render:Render,canReadLogs:()=>boolean):Result|undefined {
   const through=index.items.length;
   const largeText=json.input.some((item:Json)=>(toolText(item)?.length??0)>=1024);
   if(!through||(!largeText&&!index.copies.size))return;
   const scope=historyScope(selection), file=historyFile(budget.dir,scope);
   const prior=existsSync(file)?savedHistory(index,file):null;
   const pressure=budget.pressure?.bind(index,turn,selection);
-  if(!prior&&!pressure&&budget.confirmedOnly&&!window)return;
+  if(!prior&&!pressure&&budget.confirmedOnly)return;
   const logsAllowed=largeText&&canReadLogs();
   const canReadImages=!!index.copies.size&&hasCopyReader(json,index,turn,budget.dir);
   if(!logsAllowed&&!canReadImages)return;
-  const {logs,copies}=candidates(index,json.input,selection,scope,logsAllowed,prior?.copies??new Set(),
-    canReadImages,prior,window);
+  const {logs,copies}=candidates(index,json.input,selection,scope,logsAllowed,prior?.copies??new Set(),canReadImages);
   if(!logs.length&&!copies.length)return;
   // A synchronous plan can verify many rows against the same archive.
   // Never carry the decompressed page over to the next request.
@@ -180,71 +176,43 @@ export function fitHistory(json:Json,index:ReplayIndex,
   const folded=copies.filter(c=>prior?.copies.has(c.token));
   const target=Math.min(budget.limit,pressure?.limit??Infinity);
   const source=json.input as Json[];
-  function price(extra:Log[],expired:Copy[]) {
+  function measure(extra:Log[],expired:Copy[]) {
     const input=source.slice();
     for(const log of [...active,...extra])input[log.wire]=log.replacement;
     const hidden=new Set([...folded,...expired].map(c=>c.key));
     let commit:(()=>void)|undefined;
     const body={...json,input};
-    const result=render(body,{...budget,stage:fn=>{commit=fn;}},hidden,!!window&&extra.length>0);
+    const result=render(body,{...budget,stage:fn=>{commit=fn;}},hidden);
     const valid=!result.report.unknown&&!result.report.skipped&&!result.report.locked?.length;
     const bytes=valid&&(!budget.confirmedOnly||pressure)?length(body,budget):Infinity;
     return {result,bytes,body,commit,extra,expired};
   }
-  function accept(p:ReturnType<typeof price>):Result {
+  function accept(p:ReturnType<typeof measure>):Result {
     const {body,result,commit,extra,expired}=p;
     const save=extra.length||expired.length?confirmHistory(file,{through,anchor:anchor(index,through)!,
-      ...(window?{sampled:true}:{}),
       logs:extra.map(l=>[l.item,l.id]),copies:expired.map(c=>c.token)}):undefined;
     if((extra.length||expired.length)&&!save)return accept(base);
     if(save||commit)budget.stage(()=>{commit?.();save?.();});
     if(active.length+extra.length)result.report.omittedLogs=active.length+extra.length;
-    if(window&&extra.length)result.report.sampledLogs=extra.length;
-    const kept=window?.keepFrom;
-    if(kept!==undefined&&extra.length)
-      result.report.sampledBehind=extra.reduce((sum,l)=>sum+(l.wire>kept?l.savedText:0),0);
-    if(active.some(l=>l.item>=index.requestTurn!.start)||extra.some(l=>l.item>=index.requestTurn!.start))
-      result.report.currentLogs=true;
     if(folded.length+expired.length)result.report.foldedCopies=folded.length+expired.length;
     if(result.report.omittedLogs||result.report.foldedCopies)result.changed=true;
     if(result.changed)json.input=body.input;
     return result;
   }
-  const base=price([],[]);
-  if(window&&budget.confirmedOnly&&!pressure) {
-    const rows=logs.filter(l=>l.sampled&&!l.important&&prior?.logs.get(l.item)!==l.id&&l.savedText>=4096);
-    const saved=rows.reduce((n,l)=>n+l.savedText,0);
-    // No second cache break. The same render must actually retire the
-    // first confirmed screenshot. Grouping, pins and receipt failure can
-    // all veto the optimisation. The normal capacity path stays separate.
-    if(rows.length&&saved>=8192&&window.worth(saved)&&rows.every(readable)) {
-      const trial=price(rows,[]),report=trial.result.report;
-      if(report.auto&&!report.unknown&&!report.skipped&&!report.locked?.length&&
-          report.replaced?.some((r:Json)=>r.id===window.id))return accept(trial);
-    }
-    return accept(base);
-  }
-  if(base.bytes<=target||!Number.isFinite(base.bytes)||(!pressure&&budget.confirmedOnly))return accept(base);
+  const base=measure([],[]);
+  if(base.bytes<=target||!Number.isFinite(base.bytes))return accept(base);
   const extra:Log[]=[];
   // Keep first deliveries and useful diagnostics. On a second upstream
   // refusal aim below the first failed size rather than trusting it as a cap.
   const goal=pressure&&pressure.strikes>=2?Math.floor(target/2):target;
-  let reserve=Math.min(8192,Math.floor(goal/16));
-  // Once a stream has already forced one confirmed rewrite, reserve a
-  // few more results together. Do not guess on the first cut or a 413.
-  if(active.length && !pressure && logs.length>=6) {
-    const sizes=logs.slice().sort((a,b)=>b.item-a.item).slice(0,5).map(l=>l.bytes).sort((a,b)=>a-b);
-    reserve=Math.max(reserve,Math.min(Math.floor(goal/3),3*sizes[2]));
-  }
-  let remaining=base.bytes-goal+reserve;
+  let remaining=base.bytes-goal;
   let last=base;
   for(const log of logs){
     if(prior?.logs.get(log.item)===log.id||!readable(log))continue;
-    if(log.important&&remaining<=reserve)break;
     // A smaller log can unlock an entire screenshot batch. Check that
     // render once at the priority boundary before cutting diagnostics.
     if(log.important&&extra.length&&!extra.at(-1)!.important&&index.images.length>=2) {
-      const ordinary=price(extra,[]);
+      const ordinary=measure(extra,[]);
       if(ordinary.bytes<=goal)return accept(ordinary);
     }
     extra.push(log);
@@ -252,21 +220,20 @@ export function fitHistory(json:Json,index:ReplayIndex,
     if(remaining<=0)break;
   }
   if(extra.length) {
-    last=price(extra,[]);
+    last=measure(extra,[]);
     if(last.bytes<=target)return accept(last);
   }
   if(copies.length&&Number.isFinite(last.bytes)) {
     const available=copies.filter(c=>c.eligible&&!folded.includes(c));
-    const changed=extra.length?Math.min(...extra.map(l=>l.item)):undefined;
     let failed=0;
-    for(const plan of copyPlans(available,1,changed)) {
-      let trial=price(extra,plan);
+    for(const plan of copyPlans(available,last.bytes-target)) {
+      let trial=measure(extra,plan);
       if(trial.bytes<=target) {
         // The generator probes exponentially. Narrow the winning prefix
         // so the final probe does not unnecessarily lose adjacent fetches.
         while(trial.expired.length>failed+1) {
           const n=Math.floor((failed+trial.expired.length)/2);
-          const candidate=price(extra,plan.slice(0,n));
+          const candidate=measure(extra,plan.slice(0,n));
           if(candidate.bytes<=target)trial=candidate;
           else failed=n;
         }

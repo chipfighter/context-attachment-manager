@@ -1,5 +1,7 @@
 # 在一个长会话中反复切换截图、工具和写作
 
+> [v0.20 历史实验](../archive/README_CN.md#v020)。v0.21 已移除按缓存预测跨轮暂留截图的策略。当时的[完整命令](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/eval/benchmarks/v20-session-wire_CN.md)包括已移除的缓存测试。可在 `v0.20.0` 的 `spike/src` 目录执行 `node --test codex-screen-cache.test.ts`，其余命令从该版本根目录运行。
+
 2026-12-20 · Windows · Node.js 24.14.0 · [连续会话](../../spike/src/eval-v20-session-wire.ts) · [请求回放](../../spike/src/eval-v20-switch-wire.ts) · [计价](../../spike/src/eval-v20-feedback-wire.ts)
 
 **只选两个工作流，每个从头跑到尾。** 票务复测 17 轮，先查库存差异、写客服回复、回看选票页和导出行，再检查两种布局、撤图、查补丁、回看补丁前后的原图。音频交接 16 轮，从导出清单开始，核对源文件和替换件，交错写作、暂停、回看、引用指定行，最后要求撤图。两条均有三批截图。每条任务的所有阶段共享同一份历史、任务标识、图片编号和代理状态。测试没有把多个独立任务的费用相加当成一个长会话。
@@ -40,7 +42,7 @@
 
 这两个任务在首次提前释放前都还没有可用的净节省。上表的改善来自收紧基础额度、预留一次取图费用和重新计算最近看图后的轮数。不能从这两个任务推断净节省放宽额度的实际频率。[计量测试](../../spike/src/cache-feedback.test.ts)单独固定了相同的用量，只有确实多轮减少输入的一组获得额外额度，确认释放后也不能重用同一份预算。
 
-另将[额度计算](../../plugin/src/adapters/codex/screen-cache.ts)中的基础项 `base/5` 置零，只用已实现的正净节省，复跑原任务和无回读、持续命中的分支。票务结果与本轮一致。音频 WS 最后撤图需要 347,466，本轮为 218,152。HTTP 最贵用户轮需要 506,650，本轮为 404,721。反例是音频追问 11 后立刻结束，本轮 WS 累计 1,393,155，比零基础额度的 1,270,321 多 9.67%。若立即再看 A274 替换件，本轮会多取一次图，累计 1,472,645，比零基础额度多 12.92%。基础额度保住部分后期降峰收益，也留下了这段提前结束的风险。
+另将[当时额度计算](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/plugin/src/adapters/codex/screen-cache.ts)中的基础项 `base/5` 置零，只用已实现的正净节省，复跑原任务和无回读、持续命中的分支。票务结果与本轮一致。音频 WS 最后撤图需要 347,466，本轮为 218,152。HTTP 最贵用户轮需要 506,650，本轮为 404,721。反例是音频追问 11 后立刻结束，本轮 WS 累计 1,393,155，比零基础额度的 1,270,321 多 9.67%。若立即再看 A274 替换件，本轮会多取一次图，累计 1,472,645，比零基础额度多 12.92%。基础额度保住部分后期降峰收益，也留下了这段提前结束的风险。
 
 ## 第十六轮，同时核算全程、用户轮和明确撤图的费用
 
@@ -129,7 +131,7 @@ node spike/src/eval-v20-session-wire.ts --full
 node spike/src/eval-v20-session-wire.ts --no-reader --full
 node spike/src/eval-v20-session-context.ts --full
 node spike/src/eval-v20-session-context.ts --no-reader --full
-node --test spike/src/codex-screen-cache.test.ts spike/src/codex-idle-screen.test.ts spike/src/eval-v20-session-context.test.ts
+node --test spike/src/codex-idle-screen.test.ts spike/src/eval-v20-session-context.test.ts
 ```
 
 ## 第十四轮，和原生及上一版比较
