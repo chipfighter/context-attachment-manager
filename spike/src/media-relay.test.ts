@@ -67,6 +67,65 @@ test("authorized large prompts and later same-turn steps retain listening", { sk
   assert.equal(await f.relay.requiresHttp(peer, peer.turn, q), true);
 });
 
+test("a native upload blocks the initial listening hint and lease even if removed during rewriting", { skip }, async () => {
+  using temp = mkdtempDisposableSync(join(realpathSync.native(tmpdir()), "cam-relay-"));
+  using f = fixture(temp.path);
+  f.save(Buffer.from(sample().data, "base64"));
+  const { peer, call } = f.begin("Listen to mix.wav.");
+  const original = f.request(), sent = f.request();
+  original.input.at(-1)!.content.push({ type: "input_audio", audio_url: "native" });
+  const stage = await f.relay.start(peer, original);
+  assert.equal(stage?.(sent, {}, Buffer.byteLength(JSON.stringify(sent)), budget), undefined);
+  assert.deepEqual(sent, f.request());
+  assert.equal(await call([{ file }]).listen(), null);
+  assert.equal(f.status().versions, 0);
+});
+
+test("a conflicting file leaves an explanation at the receipt without renewing listening access", { skip }, async () => {
+  using temp = mkdtempDisposableSync(join(realpathSync.native(tmpdir()), "cam-relay-"));
+  using f = fixture(temp.path);
+  const wav = Buffer.from(sample().data, "base64");
+  f.save(wav);
+  const { peer, call, edit } = f.begin("Listen to mix.wav.");
+  send(await edit(), 0);
+  await call([{ file }]).finish();
+  const stage = await f.relay.start(peer, f.request());
+  assert(stage);
+  const sent = f.request();
+  sent.input.find(item => item.role === "user")!.content.push({ type: "input_file", file_id: "native" });
+  const blocked = stage(sent, {}, Buffer.byteLength(JSON.stringify(sent)), budget);
+  assert(blocked && blocked.commit());
+  assert.equal(blocked.complete, undefined);
+  assert.deepEqual([blocked.counts.groups, blocked.counts.missing], [0, 1]);
+  const input: Json[] = JSON.parse(blocked.raw.toString()).input;
+  assert.deepEqual(input.slice(0, -1), sent.input.slice(0, -1));
+  assert.match(input.at(-1)!.output.at(-1).text, /Audio unavailable.*existing media/i);
+  assert.doesNotMatch(blocked.raw.toString(), /CAM-AUDIO-|input_audio|data:audio/);
+  assert.equal(await call([{ file }]).listen(), null);
+  send(await edit(), 1, wav);
+});
+
+test("the WS relay refuses a conflicting rewritten frame before publishing a listening lease", { skip }, async () => {
+  using temp = mkdtempDisposableSync(join(realpathSync.native(tmpdir()), "cam-relay-"));
+  using f = fixture(temp.path);
+  f.save(Buffer.from(sample().data, "base64"));
+  const { peer, call } = f.begin("Listen to mix.wav.");
+  const saved = process.env.CAM_AUDIO_WS;
+  process.env.CAM_AUDIO_WS = "1";
+  const ws = f.relay.websocket(peer);
+  if (saved === undefined) delete process.env.CAM_AUDIO_WS;
+  else process.env.CAM_AUDIO_WS = saved;
+  assert(ws);
+  const q = { ...f.request(), client_metadata: { thread_id: peer.session, turn_id: peer.turn } };
+  const first = await ws(peer.turn, q, q, budget, false);
+  assert(first && first.commit() && first.complete());
+  const sent = structuredClone(q);
+  sent.input.at(-1)!.content.push({ type: "input_file", file_id: "native" });
+  assert.equal(await ws(peer.turn, q, sent, budget, false), false);
+  assert.equal(await call([{ file }]).listen(), null);
+  assert.equal(f.status().versions, 0);
+});
+
 test("real relay replays the complete turn and recalls selected revisions after an overwrite", { skip }, async () => {
   using temp = mkdtempDisposableSync(join(realpathSync.native(tmpdir()), "cam-relay-"));
   using f = fixture(temp.path);
@@ -142,7 +201,9 @@ test("failed, superseded, duplicate and revoked attempts cannot advance the audi
   const { edit, call } = f.begin("Listen to mix.wav.");
   send(await edit(), 0);
   for (let n = 1; n <= 11; n++) {
-    await call([{ file }]).finish();
+    // Distinct windows are new observations. Only the transport attempt
+    // below is repeated, with exactly the same tool result.
+    await call([{ file, start: n / 100 }]).finish();
     const attempt = await edit();
     assert.equal(attempt.complete?.(), false);
     assert(attempt.commit());
@@ -162,4 +223,32 @@ test("failed, superseded, duplicate and revoked attempts cannot advance the audi
   assert(pair.commit());
   f.revoke();
   assert.equal(pair.complete?.(), false);
+});
+
+test("confirmed read loops stop without a receipt, then accept a new export at the same path", {skip}, async () => {
+  using temp = mkdtempDisposableSync(join(realpathSync.native(tmpdir()), "cam-loop-"));
+  using f = fixture(temp.path);
+  const wav = Buffer.from(sample().data, "base64");
+  f.save(wav);
+  const { edit, call } = f.begin("Listen to mix.wav.");
+  send(await edit(), 0);
+  for (let i = 0; i < 3; i++) {
+    await call([{ file }]).finish();
+    const next = await edit();
+    assert.ok(next.commit());
+    assert.ok(next.complete?.());
+  }
+  await call([{ file, revision: 1 }]).duplicate();
+  assert.ok((await edit()).commit());
+  await call([{ file }]).duplicate("New observation from a different command");
+  assert.ok((await edit()).commit());
+  await call([{file}]).finish();
+  assert.ok((await edit()).commit());
+  wav[50] ^= 1;
+  f.save(wav);
+  await call([{ file }]).finish();
+  assert.equal(f.status().versions, 2);
+  const updated = await edit();
+  assert.ok(updated.commit());
+  assert.ok(updated.raw.includes(wav.toString("base64")));
 });

@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { findImages, type ImageRef } from "../../plugin/src/adapters/protocols/openai-responses/images.ts";
-import { autoNote, autoPlaceholder, fetchedLabel, OMISSION_NOTE, omissionNote, type Described } from "../../plugin/src/core/words.ts";
+import { autoFeatureNote, autoNote, autoPlaceholder, fetchedLabel, OMISSION_NOTE, omissionNote, uploadBatchNote, type Described } from "../../plugin/src/core/words.ts";
 import { rewriteItems } from "../../plugin/src/adapters/protocols/openai-responses/rewrite.ts";
 import { png } from "./testkit.ts";
 
@@ -267,4 +267,13 @@ test("the note for automatic selection keeps what stops retractions and guesses,
     en: [/automatic image selection on/, /really existed in the turn where they appeared/, /Do not treat your earlier answers as guesses or mistakes/, /call the cam_view_image tool with its id/, /When what you said before is enough, do not call it/, /included only in this turn/, /do not say you cannot see it/],
   };
   for (const lang of ["zh", "en"] as const) for (const rule of rules[lang]) assert.match(autoNote(lang), rule, `${lang}: ${rule}`);
+});
+
+test("a historical fetch label alone does not show a visible image", () => {
+  assert.match(autoNote("zh"), /“取回的原图”标签而没有附图.*副本已省略/);
+  assert.match(autoNote("en"), /"fetched original" label without an attached image.*now omitted/);
+  for (const note of [autoFeatureNote, uploadBatchNote]) {
+    assert.match(note("zh"), /仅有标签时，图片不可见/);
+    assert.match(note("en"), /A label alone doesn't make the image visible/);
+  }
 });

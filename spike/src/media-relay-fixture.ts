@@ -10,6 +10,7 @@ import { rewriteBody } from "../../plugin/src/adapters/codex/engine.ts";
 import { PLUGIN_ID, SERVER_NAME } from "../../plugin/src/adapters/codex/install.ts";
 import { codexProject } from "../../plugin/src/adapters/codex/media-scope.ts";
 import { MediaStore } from "../../plugin/src/core/media/store.ts";
+import { duplicateMedia, type MediaResult } from "../../plugin/src/core/media/feedback.ts";
 import type { AudioChoice } from "../../plugin/src/core/media/types.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { line, startThread } from "./testfixtures.ts";
@@ -35,7 +36,7 @@ type Fixture<Choice> = {
   file: string; tool: string; marker: RegExp; budget: number; target?: number;
   Store: new (root: string) => Pick<MediaStore, "grant" | "status" | "revoke" | "close">;
   publish(root: string): Publisher;
-  invoke(relay: AudioRelay, publisher: Publisher, args: { clips: Choice[] }, meta: Json): Promise<string | null>;
+  invoke(relay: AudioRelay, publisher: Publisher, args: { clips: Choice[] }, meta: Json): Promise<MediaResult>;
 };
 
 export function mediaFixture<Choice>(dir: string, options: Fixture<Choice>) {
@@ -99,9 +100,14 @@ export function mediaFixture<Choice>(dir: string, options: Fixture<Choice>) {
       const listen = () => options.invoke(relay, publisher, args, meta);
       return {
         listen,
+        async duplicate(status = duplicateMedia[1]) {
+          assert.deepEqual(await listen(), { feedback: "duplicate" });
+          item({type:"custom_tool_call_output", id:"cto_"+id, call_id, [info]:{turn_id:turn},
+            output:[part("Script completed"),part(status)]});
+        },
         async finish() {
           const marker = await listen();
-          assert.ok(marker, "worker issued a reference");
+          assert.ok(typeof marker === "string", "worker issued a reference");
           assert.match(marker, options.marker);
           assert.doesNotMatch(marker, /data:(audio|image|video)/);
           item({ type: "custom_tool_call_output", id: "cto_" + id, call_id, [info]: { turn_id: turn },

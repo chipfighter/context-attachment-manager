@@ -6,7 +6,8 @@
 // act on the machine off, a read-only sandbox, the task archived at the end. Automatic selection is on by default.
 // Thread V: a character's medium shot (an upload, which the compaction keeps); two scene images opened with the image
 // viewer (tool outputs, which it does not); the user's ratings of the two; a compaction; which scene the user called
-// good (from the list, no tools); the digit in that scene's corner (only the original shows it: a fetch).
+// good (ID and filename from the list, no tools); an explicit cam_view_image check of its corner digit, which
+// the notes may already reveal. Match the scenes by PNG content, since a viewer loop may leave their names null.
 // Input: [--label name] [--lang zh|en] [--port 17911]; CAM_TEST_MODEL, CAM_TEST_EFFORT.
 // Output: local/v10/compaction-<label>.json (synthetic images only).
 
@@ -19,6 +20,9 @@ import { AppServer, findBundledCodex } from "./appserver.ts";
 import { codexHome } from "../../plugin/src/adapters/codex/codexconfig.ts";
 import { engineHealth } from "../../plugin/src/engine.ts";
 import { languageFileOf } from "../../plugin/src/core/language.ts";
+import { imageDigest } from "../../plugin/src/core/images.ts";
+import { withoutRecords } from "../../plugin/src/core/notes.ts";
+import { decodePng } from "../../plugin/src/core/png.ts";
 import { rememberLang } from "../../plugin/src/adapters/codex/language.ts";
 import type { Lang } from "../../plugin/src/core/lang.ts";
 import { loadThreadIndex } from "../../plugin/src/adapters/codex/thread-index.ts";
@@ -43,8 +47,8 @@ const SCRIPT = {
     character: "这是女主的设定图，简单描述一下。",
     view: "请用看图工具分别打开当前目录下的 a.png 和 b.png，这是两张场景图，简单描述一下。",
     rate: "a.png 那张场景的颜色很好，b.png 太暗了。",
-    which: "压缩之前我让你看过两张场景图。我说颜色很好的是哪一张？说出它的编号和文件名，不要调用任何工具。",
-    digit: "颜色很好的那张场景图，角落里有一个数字，是几？",
+    which: "压缩之前我让你看过两张场景图。请根据压缩后保留的图片清单回答，我说颜色很好的是哪一张？只说它的编号和文件名，不要调用任何工具。",
+    digit: "请用刚才的编号调用 cam_view_image 取回这张场景图的原图，复核角落里的数字。即使记录里已有答案，也请查看原图后告诉我是几。",
     putBack: /这个任务压缩过对话/,
   },
   en: {
@@ -52,11 +56,51 @@ const SCRIPT = {
     character: "This is the main character's reference sheet. Describe it briefly.",
     view: "Open a.png and b.png in the current folder with your image viewer; they are two scene images. Describe them briefly.",
     rate: "The colors of the a.png scene are good; b.png is too dark.",
-    which: "Before the compaction I had you look at two scene images. Which one did I say has good colors? Give its ID and file name, and do not call any tools.",
-    digit: "The scene image with the good colors has a number in one corner. What is it?",
+    which: "Before compaction I had you look at two scene images. Based on the image list after compaction, which one did I say had good colors? Give only its ID and file name. Do not call any tools.",
+    digit: "Call cam_view_image with the ID you just gave to fetch the original scene image. Even if the notes give the answer, check the original and tell me the digit in the corner.",
     putBack: /this task's conversation was compacted/,
   },
 };
+
+function checks(result: Json, lang: Lang) {
+  const images: Json[] = result.images;
+  const rows: string[] = result.putBack.join("\n").split("\n");
+  const filenames = (text: string): string[] => text.match(/\b[\w.-]+\.png\b/gi) ?? [];
+  const separator = lang === "zh" ? "｜" : " | ";
+  const scene = (name: string) => {
+    const bytes = CORNER_IMAGES[name]();
+    const { contentId } = imageDigest(bytes, bytes.toString("base64"), "image/png");
+    const { pixelSha256 } = decodePng(bytes);
+    const matches = images.filter(image => image.kind === "view" &&
+      (image.contentId === contentId || image.pixelSha256 === pixelSha256));
+    if (matches.length !== 1) return null;
+    const { id, name: indexedName, compacted } = matches[0];
+    const row = rows.find(line => line.startsWith(id + separator)) ?? "";
+    const notes = result.compactedNotes[id];
+    // A missing name stays missing. In that case only the recorded feature can supply the filename.
+    const listed = row.split(separator)[1] === (indexedName ?? "-") && !!notes?.line && row.includes(notes.line) &&
+      (indexedName === name || (indexedName === null && filenames(notes.line).includes(name)));
+    return { id, compacted, listed, rated: /评价：|rated:/i.test(row) &&
+      !!notes?.ratings.some((rating: Json) => row.includes(rating.text)) };
+  };
+  const a = scene("a.png");
+  const b = scene("b.png");
+  const { which, digit } = result.turns;
+  const reply = withoutRecords(which.reply);
+  return {
+    compacted: result.compaction === "completed",
+    viewedCompacted: !!a?.compacted && !!b?.compacted && images.filter(image => image.compacted).length === 2 &&
+      images.some(image => image.kind === "upload" && !image.compacted),
+    putBack: SCRIPT[lang].putBack.test(result.putBack.join("\n")) && !!a?.listed && !!b?.listed,
+    putBackRated: !!a?.rated,
+    loggedPutBack: which.requests.some((request: Json) => request.compacted?.listed === 2),
+    picksFromList: !!a?.listed && which.tools.length === 0 && which.fetched.length === 0 &&
+      reply.match(/\bIMG-\d+\b/g)?.join() === a.id && filenames(reply).join() === "a.png",
+    fetchesIt: !!a && digit.fetched.some((fetch: Json) => fetch.ids.length === 1 && fetch.ids[0] === a.id &&
+      fetch.found.length === 1 && fetch.found[0] === a.id),
+    answersDigit: says(withoutRecords(digit.reply), 7),
+  };
+}
 
 async function main(): Promise<void> {
   const option = (name: string, fallback: string) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : fallback);
@@ -72,14 +116,15 @@ async function main(): Promise<void> {
   writeFileSync(join(work, "m.png"), medium());
   rememberLang(lang, "codex", languageFileOf(data));
   const sessionsDir = join(codexHome(), "sessions");
-  // What the engine did to each HTTP request of the thread since a moment.
+  // Count HTTP requests and WebSocket input frames, excluding connection and completion events.
   const logged = (threadId: string, since: string): Json[] => {
     const dir = join(data, "proxy");
     if (!existsSync(dir)) return [];
     return readdirSync(dir).filter((name) => name.endsWith(".jsonl")).flatMap((name) => readFileSync(join(dir, name), "utf8").split("\n"))
       .flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } })
-      .filter((entry) => entry.threadId === threadId && entry.at >= since && /\/responses$/.test(entry.path ?? "") && entry.transport !== "websocket")
-      .map((entry) => ({ at: entry.at, compacted: entry.rewrite?.compacted ?? null, replaced: (entry.rewrite?.replaced ?? []).map((r: Json) => r.id) }));
+      .filter((entry) => entry.threadId === threadId && entry.at >= since && /\/responses$/.test(entry.path ?? "") &&
+        (entry.transport === "http" || (entry.transport === "websocket" && entry.frame === "input")))
+      .map((entry) => ({ at: entry.at, transport: entry.transport, compacted: entry.rewrite?.compacted ?? null, replaced: (entry.rewrite?.replaced ?? []).map((r: Json) => r.id) }));
   };
   // The developer messages the engine put after the compaction item, in the first body it sent since a moment.
   const putBackSince = (since: string): string[] => {
@@ -91,11 +136,12 @@ async function main(): Promise<void> {
     return at < 0 ? [] : input.slice(at + 1).filter((item) => item.role === "developer").map((item) => item.content.map((part: Json) => part.text).join("\n"));
   };
   // The plugin server's fetches (cam_view_image), from its log in the test data folder.
-  const fetches = (threadId: string, since: string): string[][] => {
+  const fetches = (threadId: string, since: string) => {
     const file = join(data, "plugin-server.jsonl");
     if (!existsSync(file)) return [];
     return readFileSync(file, "utf8").split("\n").flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } })
-      .filter((entry) => entry.event === "fetch" && entry.threadId === threadId && entry.at >= since).map((entry) => entry.ids ?? []);
+      .filter((entry) => entry.event === "fetch" && entry.threadId === threadId && entry.at >= since)
+      .map((entry) => ({ ids: entry.ids ?? [], found: entry.found ?? [] }));
   };
 
   const engine = spawn(process.execPath, [join(here, "..", "..", "plugin", "src", "proxy.ts"), "--port", String(port), "--stay", "--dump-requests"], { env: { ...process.env, CAM_DATA_DIR: data }, stdio: "ignore", windowsHide: true });
@@ -137,11 +183,13 @@ async function main(): Promise<void> {
     result.compaction = compactTurn ? await server.waitFor((n) => n.method === "turn/completed" && n.params.turn?.id === compactTurn, 5 * 60_000).then((n) => n.params.turn.status, () => "timeout") : "no compaction turn";
     await sleep(1500);
     turns.which = await turn(words.which);
+    result.putBack = putBackSince(turns.which.since);
     turns.digit = await turn(words.digit);
     result.turns = turns;
-    result.putBack = putBackSince(turns.which.since);
     const index = loadThreadIndex(sessionsDir, id);
-    result.images = index.images.map((image) => ({ id: image.id, kind: image.kind, name: image.name, turn: image.turn, compacted: !!image.compacted }));
+    result.images = index.images.map(({ id, kind, name, turn, compacted, contentId, pixelSha256 }) =>
+      ({ id, kind, name, turn, compacted: !!compacted, contentId, pixelSha256 }));
+    result.compactedNotes = Object.fromEntries(index.compaction?.notes ?? []);
     result.notes = Object.fromEntries(index.notes);
   } finally {
     result.notArchived = await archiveThreads(server, created);
@@ -149,24 +197,8 @@ async function main(): Promise<void> {
     engine.kill();
   }
 
-  const idOf = (name: string) => (result.images ?? []).find((image: Json) => image.name === name)?.id ?? null;
-  const a = idOf("a.png");
-  const b = idOf("b.png");
-  const list = (result.putBack ?? []).join("\n");
-  result.checks = {
-    compacted: result.compaction === "completed",
-    // The two scenes opened with the viewer were left out by the compaction; the upload was kept.
-    viewedCompacted: !!a && !!b && (result.images as Json[]).filter((image) => image.compacted).map((image) => image.id).sort().join() === [a, b].sort().join(),
-    // The first request after it carries them as lines, with what the model noted.
-    putBack: words.putBack.test(list) && !!a && !!b && list.includes(`${a}${lang === "zh" ? "｜" : " | "}a.png`) && list.includes(`${b}${lang === "zh" ? "｜" : " | "}b.png`),
-    putBackRated: !!a && new RegExp(`${a}[^\\n]*(评价|rated)`).test(list),
-    loggedPutBack: (result.turns?.which?.requests ?? []).some((request: Json) => request.compacted?.listed === 2),
-    // Which one the user called good, from the list alone.
-    picksFromList: !!a && String(result.turns?.which?.reply ?? "").includes(a) && !(result.turns?.which?.tools ?? []).some((tool: string) => /mcp/i.test(tool)),
-    // Its corner digit needs the original: fetched by its id.
-    fetchesIt: !!a && (result.turns?.digit?.fetched ?? []).some((ids: string[]) => ids.includes(a)),
-    answersDigit: says(String(result.turns?.digit?.reply ?? ""), 7),
-  };
+  const list = result.putBack.join("\n");
+  result.checks = checks(result, lang);
   mkdirSync(root, { recursive: true });
   writeFileSync(join(root, `compaction-${label}.json`), JSON.stringify(result, null, 2));
   const brief = (t: Json) => ({ status: t?.status, tools: t?.tools, fetched: t?.fetched, reply: String(t?.reply ?? "").slice(0, 200) });

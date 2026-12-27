@@ -33,6 +33,8 @@ node sdk/node_modules/typescript/bin/tsc --project spike/tsconfig.json --typeRoo
 
 [对话音频](../eval/validation/retrieval/native-audio_CN.md)用 `node --test --test-concurrency=1 "spike/src/native*.test.ts"` 覆盖来源、按毫秒回读、重试、压缩、工具授权、HTTP 和 WS 清单。Windows 上的 `node spike/transport/native-audio-live.ts --offline --compact` 使用隔离的客户端、本地 MCP 和模拟响应。在线入口另行使用订阅额度。
 
+[连续读取](../docs/spec.md#read-loops)可用 `node --test --test-concurrency=1 spike/src/read-loop.test.ts spike/src/codex-log-security.test.ts spike/src/media-relay.test.ts spike/src/claude-read-loop.test.ts spike/src/platform-image-loop.test.ts` 验证。同一脚本的 `node spike/transport/native-audio-live.ts --offline --loop` 在隔离的 Codex CLI 中依次检查正常回听、重复状态和改区间后恢复。仅支持离线运行，和 `--compact` 分开测试。
+
 [Codex C0/C1](../eval/validation/retrieval/codex-c1_CN.md)冻结现版行为，并在 Windows 隔离安装内验证插件身份、权限和两种传输。`node spike/transport/c0-baseline.ts` 无需安装。用 `node spike/transport/c1-host.ts --offline grant` 测 HTTP，`node spike/transport/c1-edges.ts` 测引擎重启、并发与等待，`node spike/transport/c1-ws-plugin.ts` 测 WS 回退与增量。三者均使用本地模拟上游。在线模式会消耗额度。
 
 [Codex C2](../eval/validation/retrieval/codex-c2_CN.md)用 `node spike/transport/c2-overwrite.ts` 在独立测试目录生成 65 份 WAV。加 `--installed` 从构建一致的本机安装副本运行。两种方式都不触碰真实授权和素材。`spike/src/media-*.test.ts` 覆盖身份、崩溃恢复、配额、撤权、片段和只读图片映射。
@@ -105,6 +107,8 @@ Codex 重放可单跑[日志与工具回读](../eval/benchmarks/v20-log-wire_CN.
 | 压缩后放回的说明或清单 | [v10-compaction](src/v10-compaction-selftest.ts) | 识别压缩前记录，按编号取对原图。 |
 
 子代理和旁聊另有 [v07-children](src/v07-children-selftest.ts)。上表脚本的模型与推理强度默认值见 [testkit.ts](src/testkit.ts)，可通过 `CAM_TEST_MODEL` 和 `CAM_TEST_EFFORT` 覆盖。使用 `--lang zh` 或 `--lang en` 选择语言，用不同的 `--label` 区分运行记录。报告结果时注明实际入口、模型、推理强度、语言和未覆盖项。
+
+v08 和 v10 统计 HTTP 请求和 WebSocket 输入帧，连接事件不算一次读取。v10 按合成 PNG 的内容或像素核对身份，工具没有写出文件名时另查压缩前特征。先检查能否只凭清单回答，再明确要求取回原图，分别核对请求编号、实际找到的原图和回答。数字可能已出现在特征里，单看答对不能证明取过图。
 
 部分脚本导入时即执行。只检查语法时用 `node --check <文件路径>`。自测脚本会归档自建任务，遗留时先用 `node spike/scripts/archive-test-threads.ts --dry-run` 核对，再归档测试任务。
 

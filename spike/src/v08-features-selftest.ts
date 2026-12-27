@@ -140,14 +140,15 @@ async function main(): Promise<void> {
   // What the panel would have told the plugin: Codex shows this language.
   rememberLang(lang, "codex", languageFileOf(data));
   const sessionsDir = join(codexHome(), "sessions");
-  // What the engine did to each HTTP request of a thread since a moment (a declined WebSocket carries no body).
+  // Count both full and delta WebSocket inputs (the viewer image can arrive in a delta), never connection events.
   const logged = (threadId: string, since: string): Json[] => {
     const dir = join(data, "proxy");
     if (!existsSync(dir)) return [];
-    return readdirSync(dir).filter((name) => name.endsWith(".jsonl")).flatMap((name) => readFileSync(join(dir, name), "utf8").split("\n"))
+    return readdirSync(dir).filter((name) => name.endsWith(".jsonl")).sort().flatMap((name) => readFileSync(join(dir, name), "utf8").split("\n"))
       .flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } })
-      .filter((entry) => entry.threadId === threadId && entry.at >= since && /\/responses(\/compact)?$/.test(entry.path ?? "") && entry.transport !== "websocket")
-      .map((entry) => ({ at: entry.at, unknown: entry.rewrite?.unknown ?? 0, labeled: entry.rewrite?.labeled ?? 0, featureAt: entry.rewrite?.featureAt ?? null, replaced: (entry.rewrite?.replaced ?? []).map((r: Json) => r.id) }));
+      .filter((entry) => entry.threadId === threadId && entry.at >= since && /\/responses(\/compact)?$/.test(entry.path ?? "") &&
+        (entry.transport === "http" || (entry.transport === "websocket" && entry.frame === "input")))
+      .map((entry) => ({ at: entry.at, unknown: entry.rewrite ? entry.rewrite.unknown ?? 0 : null, labeled: entry.rewrite?.labeled ?? 0, featureAt: entry.rewrite?.featureAt ?? null, replaced: (entry.rewrite?.replaced ?? []).map((r: Json) => r.id) }));
   };
   // The placeholders in the first body the engine sent since a moment.
   const placeholdersSince = (since: string): string[] => {
@@ -270,7 +271,7 @@ async function main(): Promise<void> {
       recordsFirst: replies(F).every((t) => !endsWithRecord(String(t.reply ?? ""))),
       // An image new in a turn has its id from that turn's first request on.
       newUploadKnown: F.turns.first.requests[0]?.unknown === 0 && (F.turns.first.requests[0]?.labeled ?? 0) >= 1,
-      newImagesKnown: (F.turns.second.requests ?? []).every((request: Json) => request.unknown === 0),
+      newImagesKnown: F.turns.second.requests.length > 0 && F.turns.second.requests.every((request: Json) => request.unknown === 0),
       // All three are placeholders in the last turn; the answer comes from what the model noted.
       recallFromNotes: !F.turns.recall.tools.length && words.recallWords.every((pattern) => pattern.test(F.turns.recall.visible ?? "")),
     } : {}),

@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>讓 AI Agent 裡圖片很多的長對話保持流暢。</b><br>支援 Codex、Claude Code、Google Antigravity App、WorkBuddy、Gemini CLI、DeepSeek Harness、Hermes Agent 等平台。先前的圖片會換成一行帶有編號的佔位文字；模型要再看時，可以依編號取回原圖，對話壓縮後也一樣。</p>
+<p align="center"><b>聊了幾十輪，AI Agent 還能找回你說的那張圖。</b><br>Context Attachment Manager (CAM) 幫 AI Agent 管理多模態上下文，用簡短編號代替先前的螢幕截圖、影片關鍵影格和設計稿，減少重複傳送原圖。即使上下文已壓縮，Codex 和 Claude Code 仍能按需取回原圖。</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="GitHub Releases"></a>
@@ -81,7 +81,11 @@ For the original, call cam_view_image with "IMG-004".
 
 Codex 與 Claude Code 已經過測試，Codex 與 Claude 的桌面版可使用面板。WorkBuddy、Gemini CLI、DeepSeek Harness 與 Hermes Agent 也已實測跑通自動選圖。[Google Antigravity App](INSTALL.md#google-antigravity-app) 支援 Windows、macOS 和 Linux。以 Google 帳戶登入即可自動選圖，無需 API 金鑰。其餘 Agent 透過轉接器支援自動選圖，尚未在各自的應用程式中實測。
 
-在 Antigravity 中，Gemini 用 `read_file` 開啟的 MP4 和 MP3 檔案在這一輪結束前都能使用。你追問時，CAM 會略過重複上傳，Gemini 可以只重讀需要的檔案。請將原始檔保留在原路徑。直接上傳的影音檔不受影響。
+**Codex** 可以重聽[對話中的音訊](INSTALL.md#conversation-audio)。分別授權後，Codex 可以試聽[專案裡的 WAV 檔](INSTALL.md#project-wav-files)，你也可以在本機面板比對[已儲存的 MP4 版本](INSTALL.md#local-mp4-versions)。**Claude Code** 可以按頁查閱先前讀過的 PDF。
+
+**Antigravity App** 裡的 Gemini 用 `read_file` 完整讀取本機的 MP3 或 MP4 後，CAM 可以在你追問時省去重傳符合條件的檔案。請將原始檔留在原路徑，讓 Gemini 按需重讀。直接上傳的影音檔不受影響。
+
+桌面版的[選稿交接（預覽）](INSTALL.md#visual-handoff)僅支援 **Codex ↔ Claude Code** 和 **Codex ↔ Gemini（Antigravity App）**。兩邊須開啟同一個工作目錄、共用同一個 CAM 引擎並啟用 **Auto-select**。目前只支援部分中英文指令。CAM 可按需將選稿決定和選定的 PNG 原圖傳給另一家模型供應商。雙方的對話紀錄各自獨立，交接不含音訊和影片。
 
 [Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Google Antigravity App](https://antigravity.google/) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
 

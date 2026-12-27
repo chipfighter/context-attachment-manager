@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>Lange Chats mit vielen Bildern in KI-Agenten, ohne dass sie langsam werden.</b><br>Funktioniert mit Codex, Claude Code, Google Antigravity App, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent und weiteren. Frühere Bilder werden zu einzeiligen Platzhaltern mit einer ID; braucht das Modell eines davon wieder, ruft es das Original über die ID ab, auch nachdem der Chat komprimiert wurde.</p>
+<p align="center"><b>Context Attachment Manager (CAM) verwaltet den multimodalen Kontext für KI-Agenten.</b><br>CAM ersetzt ältere Screenshots, Videokeyframes und Entwürfe durch kurze IDs. So werden die Originale seltener erneut gesendet. Codex und Claude Code können sie auch nach der Kontextkomprimierung gezielt abrufen.</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="Version"></a>
@@ -43,7 +43,11 @@ Features: place: Street | Qinghe | medium shot, umbrella, lanterns
 For the original, call cam_view_image with "IMG-004".
 ```
 
-**3. Das Modell ruft über die ID ab.** Muss es ein früheres Bild erneut ansehen, ruft es das Original über die ID ab, auch nach der Komprimierung. Nichts wird gelöscht, und deine Bilder und der Chatverlauf bleiben auf deinem Computer.
+**3. Das Modell ruft über die ID ab.** Muss es ein früheres Bild erneut ansehen, ruft es das Original über die ID ab, auch nach der Komprimierung. CAM lässt deine Originale und den lokalen Chatverlauf unverändert.
+
+Codex kann sich [Audioclips aus demselben Chat](INSTALL.md#conversation-audio) erneut anhören. Mit jeweils eigener Freigabe kann Codex auch [WAV-Dateien aus dem Projekt](INSTALL.md#project-wav-files) anhören und du kannst im lokalen Panel [gespeicherte MP4-Versionen vergleichen](INSTALL.md#local-mp4-versions). Claude Code kann einzelne Seiten aus bereits gelesenen PDFs abrufen.
+
+**[Entwürfe übergeben](INSTALL.md#visual-handoff) (Vorschau).** Auf dem Desktop werden nur zwei Kombinationen unterstützt — Codex ↔ Claude Code und Codex ↔ Gemini (Antigravity App). Verwende dasselbe Arbeitsverzeichnis und dieselbe CAM-Engine mit aktiviertem Auto-select. Bei bestimmten Anfragen auf Englisch oder Chinesisch kann CAM deine Entscheidung und bei Bedarf die ausgewählten PNGs an den anderen Modellanbieter weitergeben. Die Chatverläufe bleiben getrennt. Audio und Video sind von der Übergabe ausgeschlossen.
 
 ## Das Panel: nach Figur und Ort durchsuchen
 
@@ -96,7 +100,7 @@ Die Komprimierung des Agenten selbst und das Löschen alter Tool-Ergebnisse auf 
 
 Codex und Claude Code wurden getestet; das Panel ist in Codex und Claude Desktop verfügbar. WorkBuddy, Gemini CLI, DeepSeek Harness und Hermes Agent sind ebenfalls in der Praxis mit automatischer Auswahl getestet. [Google Antigravity App](INSTALL.md#google-antigravity-app) unterstützt unter Windows, macOS und Linux die automatische Bildauswahl mit deinem Google-Konto, ganz ohne API-Schlüssel. Die übrigen Agenten in der Tabelle werden über Adapter unterstützt, die auf ihrem Code und ihrer Dokumentation beruhen; Praxistests stehen dort noch aus. Wenn du einen davon nutzt, [erzähl uns, wie es gelaufen ist](https://github.com/chipfighter/context-attachment-manager/issues). Jede Rückmeldung hilft.
 
-In Antigravity hat Gemini bis zum Ende der Runde Zugriff auf die MP4- und MP3-Dateien, die es mit `read_file` geöffnet hat. Bei Rückfragen überspringt CAM den erneuten Upload und Gemini kann gezielt die Datei öffnen, die es braucht. Lass die Originale am selben Ort und benenne sie nicht um. Direkt hochgeladene Videos und Audiodateien bleiben unverändert.
+In der Antigravity App kann Gemini geeignete lokale MP3- und MP4-Dateien nach dem vollständigen Einlesen mit `read_file` bei Bedarf über denselben Pfad erneut abrufen. So kann CAM bei Rückfragen den erneuten Upload überspringen. Lass die Originale am selben Ort und benenne sie nicht um. Direkt hochgeladene Videos und Audiodateien bleiben unverändert.
 
 | Agent | Beschreibung | Unterstützung |
 |---|---|---|

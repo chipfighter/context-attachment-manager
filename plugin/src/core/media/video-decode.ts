@@ -3,6 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
+import { MediaRequestError } from "./feedback.ts";
 import { mp4Pipe } from "./video-mp4.ts";
 
 type Track = { index: number; rate: number; channels: number; start: number; samples: number };
@@ -25,6 +26,7 @@ export type VideoPage = {
 
 const MiB = 1024 * 1024;
 const pixels = 4096 * 2160;
+export const videoPageLimits = Object.freeze({ frames: 64, pixels: 64_000_000, defaultFrames: 8 });
 const windows = process.platform === "win32";
 
 function check(ok: unknown, reason = "Unsupported MP4 timeline or incomplete decoding"): asserts ok {
@@ -50,6 +52,7 @@ function run(name: "ffprobe" | "ffmpeg", input: Buffer, args: string[], maxBuffe
   // trim/atrim can finish before Node writes the remaining source to stdin.
   // Require a clean exit and independently check every output frame/sample.
   const code = (result.error as NodeJS.ErrnoException | undefined)?.code;
+  if (name === "ffmpeg" && code === "ENOBUFS") throw new MediaRequestError("videoPage");
   const closedInput = name === "ffmpeg" && (code === "EOF" || code === "EPIPE");
   check((!result.error || closedInput) && result.status === 0 && !result.stderr.length,
     "Local MP4 decoding failed or exceeded the time or output limit");
@@ -153,9 +156,9 @@ function sound(input: Buffer, t: Track, start: number, end: number) {
   const { index: track, channels, samples, rate } = t, stride = channels * 2;
   const origin = Math.round(t.start * rate);
   const first = Math.max(0, Math.round(start * rate) - origin), last = Math.min(samples, Math.round(end * rate) - origin);
-  check(first < last, "No audio samples in this interval");
+  if (first >= last) throw new MediaRequestError("videoRange", "No audio samples in this interval");
   const size = (last - first) * stride;
-  check(size + 44 <= 64 * MiB, "Video audio exceeds 64 MiB");
+  if (size + 44 > 64 * MiB) throw new MediaRequestError("videoPage", "Video audio exceeds 64 MiB");
   const pcm = run("ffmpeg", input, ["-map", "0:" + track, "-af", "atrim=start_sample=" + first + ":end_sample=" + last,
     "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"], size);
   check(pcm.length === size);
@@ -176,37 +179,78 @@ function sound(input: Buffer, t: Track, start: number, end: number) {
   return { track, rate, first, last, data };
 }
 
-export function decodeVideo(source: Buffer, spec: VideoSpec = {}): VideoPage {
+// Reserve explicit pages (up to the actual end of each interval) and one
+// frame per remaining picture clip. Spend spare capacity one round at a time.
+type PageDemand = { available: number; pixels: number; limit?: number };
+export function videoPageSizes(pages: PageDemand[]) {
+  let frames: number = videoPageLimits.frames, area: number = videoPageLimits.pixels;
+  const counts = pages.map(({ available, pixels, limit }) => {
+    const count = Math.min(available, limit ?? 1);
+    frames -= count;
+    area -= count * pixels;
+    return count;
+  });
+  if (frames < 0 || area < 0) throw new MediaRequestError("videoPage");
+  for (let round = 2; round <= videoPageLimits.defaultFrames; round++) {
+    for (const [i, { available, pixels, limit }] of pages.entries()) {
+      if (limit !== undefined || available < round || !frames || area < pixels) continue;
+      counts[i]++;
+      frames--;
+      area -= pixels;
+    }
+  }
+  return counts;
+}
+
+// Scan once for exact VFR bounds. Do not render a partial comparison before
+// the caller has checked the combined page demands.
+export function prepareVideoPage(source: Buffer, spec: VideoSpec = {}) {
   check(spec && typeof spec === "object" && !Array.isArray(spec) &&
     Object.keys(spec).every(k => ["mode", "start", "end", "offset", "limit", "track"].includes(k)), "Invalid video request");
-  const { mode = "av", offset = 0, limit = 8, track } = spec;
+  const { mode = "av", offset = 0, limit = videoPageLimits.defaultFrames, track } = spec;
   check(["av", "audio", "video"].includes(mode) && Number.isSafeInteger(offset) && offset >= 0 &&
-    Number.isInteger(limit) && limit > 0 && limit <= 64 && (mode !== "video" || track === undefined) &&
+    Number.isInteger(limit) && limit > 0 && limit <= videoPageLimits.frames && (mode !== "video" || track === undefined) &&
     (mode !== "audio" || (spec.offset === undefined && spec.limit === undefined)), "Invalid video mode, track or pagination");
   const movie = scan(source), { info, stamps } = movie;
   const { start = 0, end = info.duration } = spec;
-  check(Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end <= info.duration && start < end,
-    "Invalid video interval");
-  const page: VideoPage = { info, start, end, frames: [] };
+  if (!(Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end <= info.duration && start < end))
+    throw new MediaRequestError("videoRange", "Invalid video interval");
   const selected = track === undefined && info.tracks.length === 1 ? info.tracks[0] : info.tracks.find(t => t.index === track);
   if (mode !== "video") {
-    check(info.tracks.length, "No audio track. Request video only.");
-    check(selected, "Select one available audio track by stream index");
+    if (!info.tracks.length) throw new MediaRequestError("noAudio", "No audio track. Request video only.");
+    if (!selected) throw new MediaRequestError("selectTrack", "Select one available audio track by stream index");
   }
+  let first = 0, available = 0;
   if (mode !== "audio") {
     const base = stamps.findIndex(s => s.time >= start);
-    const first = base + offset, stop = stamps.findLastIndex(s => s.time < end) + 1;
-    check(base >= 0 && first < stop, "No video frames at this interval or offset");
-    const last = Math.min(stop, first + limit);
-    // Split the audio at the next actual frame, preserving partial intervals
-    // at both ends of the request even for irregularly spaced video frames.
-    if (offset) page.start = stamps[first].time;
-    if (last < stop) {
-      page.next = offset + limit;
-      page.end = stamps[last].time;
-    }
-    page.frames = pictures(movie, first, last);
+    first = base + offset;
+    available = stamps.findLastIndex(s => s.time < end) + 1 - first;
+    if (base < 0 || available <= 0)
+      throw new MediaRequestError("videoRange", "No video frames at this interval or offset");
   }
-  if (mode !== "video") page.audio = sound(movie.input, selected!, page.start, page.end);
-  return page;
+  // Compute the exact page before allocating pixels or rendering samples.
+  // Both the loop guard and the decoder use these same VFR boundaries.
+  function bounds(count: number) {
+    check(Number.isInteger(count) && (available ? count > 0 && count <= Math.min(available, limit) : count === 0));
+    return {
+      start: offset ? stamps[first].time : start,
+      end: count < available ? stamps[first + count].time : end,
+      next: count < available ? offset + count : undefined,
+      track: mode === "video" ? undefined : selected!.index,
+    };
+  }
+  function decode(count: number): VideoPage {
+    const { start, end, next } = bounds(count);
+    const page: VideoPage = { info, start, end, frames: [] };
+    if (next !== undefined) page.next = next;
+    if (count) page.frames = pictures(movie, first, first + count);
+    if (mode !== "video") page.audio = sound(movie.input, selected!, page.start, page.end);
+    return page;
+  }
+  return { available, pixels: info.width * info.height, limit: spec.limit, bounds, decode };
+}
+
+export function decodeVideo(source: Buffer, spec: VideoSpec = {}): VideoPage {
+  const page = prepareVideoPage(source, spec);
+  return page.decode(videoPageSizes([page])[0]);
 }

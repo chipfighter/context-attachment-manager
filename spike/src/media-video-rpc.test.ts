@@ -15,6 +15,7 @@ import { PLUGIN_ID } from "../../plugin/src/adapters/codex/install.ts";
 import { callListen, callViewClip, handleAudioRpc, handleVideoRpc, viewClipDeclaration } from "../../plugin/src/audio-rpc.ts";
 import { MediaStore } from "../../plugin/src/core/media/store.ts";
 import { VideoStore } from "../../plugin/src/core/media/video-store.ts";
+import { mediaPrepareMs, type MediaFeedback } from "../../plugin/src/core/media/feedback.ts";
 
 const skip = !["win32", "linux"].includes(process.platform);
 const thread = randomUUID();
@@ -175,8 +176,43 @@ test("reject invalid clips and ambiguous callers before any connection", {skip},
     { file, offset: 0 }, { file, offset: 1 }, { file, revision: 1, offset: -1 }, { file, limit: 65 },
     { file, limit: 0 }, { file, limit: 1.5 }, { file, project: "private" }])
     await denied({ clips: [clips[0], invalid] }, meta);
+  const reason = async (clip: object, claim: object = meta) =>
+    (await callViewClip(port, publisher, "zh", {clips:[clip]}, claim)).content[0].text;
+  assert.match(await reason({file,mode:"audio",limit:1}), /audio.*limit.*offset.*cursor/);
+  assert.match(await reason({file,offset:10}), /revision.*offset.*cursor/);
+  assert.match(await reason({file,limit:65}), /limit.*64/);
+  assert.equal(await reason({file:"../private.mp4"}), await reason({file}, {}));
   assert((await callListen(port, publisher, "en", { clips: [{ file: "mix.wav" }] }, meta)).isError);
   assert.equal(hits, 0);
+});
+
+test("video feedback is authenticated, localized and bounded by the video worker deadline plus handshake", {skip}, async t => {
+  const { root, project, publisher } = fixture(t);
+  using store = new VideoStore(root);
+  store.grant(project);
+  assert(publisher.list());
+  let feedback: MediaFeedback = "noAudio";
+  const port = await serve(t, (req, res) => handleVideoRpc(req, res, root, async () => ({feedback})));
+  const invoke = (lang: "zh" | "en" = "en") => callViewClip(port, publisher, lang, {clips}, meta);
+  const timeout = t.mock.method(AbortSignal, "timeout");
+  const messages = {
+    noAudio: /mode=video.*omit track/, selectTrack: /audio stream index/, videoRange: /start and end/,
+    videoPage: /Lower limit/, videoCursor: /revision, offset and cursor/,
+  };
+  for (const code of Object.keys(messages) as (keyof typeof messages)[]) {
+    feedback = code;
+    const error = await invoke();
+    assert(error.isError);
+    assert.match(error.content[0].text, messages[code]);
+    assert.doesNotMatch(error.content[0].text, /CAM-VIDEO-|未公开|\.mp4/i);
+  }
+  assert.equal(timeout.mock.calls[0].arguments[0], mediaPrepareMs.video + 5000);
+  feedback = "noAudio";
+  assert.match((await invoke("zh")).content[0].text, /没有音轨.*mode=video/);
+  feedback = "audioRange";
+  assert.deepEqual(await invoke(), await callViewClip(port, publisher, "en", {clips}, {}));
+  feedback = "duplicate";
+  assert.equal((await invoke()).isError, false);
 });
 
 test("even identical keys cannot authenticate an audio hello as video or vice versa", {skip}, async t => {

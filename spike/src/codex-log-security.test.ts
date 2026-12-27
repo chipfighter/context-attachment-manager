@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { rewriteBody } from "../../plugin/src/adapters/codex/engine.ts";
+import { logToolFor } from "../../plugin/src/adapters/codex/tool-logs.ts";
 import { selectionDirOf } from "../../plugin/src/core/paths.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { callTool, toolsFor } from "../../plugin/src/mcp-codex.ts";
@@ -81,6 +82,14 @@ function denied(reply: Json) {
   assert.equal(reply.isError, true);
   assert(!JSON.stringify(reply).includes(evidence));
 }
+
+test("LOG describes literal searches and how to resume without find in both languages", () => {
+  for (const lang of ["zh", "en"] as const) {
+    const { description } = logToolFor(lang);
+    for (const field of ["next.start", "next.offset", "UTF-16", "matched=false"]) assert(description.includes(field));
+    assert.match(description, lang === "zh" ? /字面.*去掉 find/ : /literal.*omitting find/);
+  }
+});
 
 test("only a confirmed replay makes an omitted result readable and receipts contain no raw logs", t => {
   const f = fixture(t);
@@ -192,6 +201,34 @@ test("a mention and incompatible Code Mode signature cannot authorize omissions"
   const f = fixture(t);
   const description = "### `cam_read_log`\ndeclare const tools: { cam_read_log(args: { file: string }): Promise<string> };";
   f.unchanged({ tools: [{ type: "custom", name: "exec", description }] });
+});
+
+test("Code Mode requires the complete LOG signature and preserves inline bounds", t => {
+  const f = fixture(t);
+  const plain = "id: string, start: number, count: number, offset?: number, find?: string";
+  const typed = "count: number /* minimum: 1, maximum: 100 */; find?: string; id: string; " +
+    "offset?: number /* minimum: 0 */; start: number /* minimum: 1 */;";
+  const exec = (fields: string, name = "cam_read_log") => ({ type: "custom", name: "exec",
+    description: "### `" + name + "`\ndeclare const tools: { " + name + "(args: { " + fields +
+      " }): Promise<CallToolResult> };" });
+  for (const tools of [[exec(plain)], [exec(typed, "mcp__codex_attachment_manager__cam_read_log")],
+    [exec(plain.replace("count: number", "count: number /* minimum: 1, maximum: 100 */"))],
+    [exec(typed.replace("find?: string", "find?: string /* maxLength: 128 */"))]]) {
+    assert.equal(f.rewrite({ tools }).report.omittedLogs, 1);
+  }
+  for (const fields of [
+    plain.replace(", offset?: number", ""), plain.replace(", find?: string", ""),
+    plain.replace("offset?", "offset"), plain.replace("find?", "find"),
+    plain.replace("count: number", "count: string"), plain + ", find?: string",
+    typed.replace("maximum: 100", "maximum: 50"), typed.replace("minimum: 0", "minimum: 1"),
+    typed.replace("find?: string", "find?: string /* maxLength: 64 */"), typed.replace(", maximum", "; extra, maximum"),
+  ]) f.unchanged({ tools: [exec(fields)] });
+  f.unchanged({ tools: [{ ...exec(plain), namespace: "unrelated" }] });
+  f.input.unshift(deferredNotice("Deferred", "mcp__codex_attachment_manager"));
+  f.save();
+  mkdirSync(join(f.dir, "readers"));
+  writeFileSync(join(f.dir, "readers", String(process.pid)), "cam_read_log/1");
+  f.unchanged({ tools: [exec(plain.replace(", find?: string", ""))] });
 });
 
 test("no reader, disabled tool choice and user-supplied declarations leave the original body intact", t => {
@@ -330,12 +367,88 @@ test("log lookup rejects out-of-range coordinates, path and identity arguments a
     { path: "other.jsonl" }, { threadId }, { id: "../unknown" }, { id: "LOG-" + "0".repeat(32) },
     { start: 0 }, { start: 1.5 }, { start: 1204 }, { count: 101 }, { count: -1 }, { count: 0 }, { count: "1" },
     { offset: -1 }, { offset: 9000 }, { start: Number.MAX_SAFE_INTEGER + 1 },
-    { find: "" }, { find: "worker\n" }, { find: "x".repeat(129) }, { find: "worker-.*" },
+    { find: "" }, { find: "worker\n" }, { find: "x".repeat(129) }, { find: "\uD800" },
+    { find: "missing", start: 1204 }, { find: "missing", offset: 9000 },
   ]) denied(f.read(id, args));
   const found = f.read(id, { start: 1, find: "chunk 612" });
   const page = JSON.parse(found.content[0].text);
   assert.equal(page.start, 602);
+  assert.equal(page.matched, true);
   assert.equal(page.text, evidence + "\n");
+});
+
+test("only confirmed identical pages stop, while a new offset, query or page remains available", t => {
+  const f = fixture(t);
+  const {id, confirm} = f.omitted();
+  confirm();
+  let seq = 0;
+  const read = (extra = {}) => {
+    const item = {type:"custom_tool_call",name:"exec",call_id:"call"+ ++seq,id:"item"+seq,input:"readPage()"};
+    appendFileSync(f.file, line("response_item",item));
+    const result=f.read(id,extra,{...requestMeta(),itemId:item.id,callId:"nested"+seq});
+    assert.equal(result.isError,false);
+    const text = result.content[0].text;
+    appendFileSync(f.file,line("response_item",{type:"custom_tool_call_output",call_id:item.call_id,
+      output:[{type:"input_text",text}]}));
+    return JSON.parse(text);
+  };
+  for(let i=0;i<3;i++)assert.ok(read().text.includes(evidence));
+  assert.deepEqual(read(),{id,repeated:true,text:"",next:null});
+  assert.equal(read().repeated,true);
+  assert.equal(read({offset:1}).offset,1);
+  assert.equal(read({find:"rejected"}).matched,true);
+  assert.equal(read({start:603}).start,603);
+});
+
+test("a literal miss is a normal result only after verifying the ID and original", t => {
+  const f = fixture(t);
+  const { id, confirm } = f.omitted();
+  const query = { find: "worker-.*" };
+  const rejected = f.read(id, query);
+  denied(rejected);
+  confirm();
+  for (const args of [query, { find: "Worker-21" }, { find: "worker-21", offset: 1 }]) {
+    const reply = f.read(id, args);
+    assert.equal(reply.isError, false);
+    assert.deepEqual(JSON.parse(reply.content[0].text), {
+      id, start: 602, offset: "offset" in args ? args.offset : 0, totalLines: 1203, matched: false, text: "", next: null,
+    });
+  }
+  assert.deepEqual(f.read("LOG-" + "0".repeat(32), query), rejected);
+  assert.deepEqual(f.read(id, query, requestMeta("wrong")), rejected);
+  writeFileSync(f.file, readFileSync(f.file, "utf8").replace("chunk 612", "chunk 613"));
+  assert.deepEqual(f.read(id, query), rejected);
+});
+
+test("find returns a complete far-away hit and next resumes the exact log without find", t => {
+  const find = "🟢" + "\0".repeat(126);
+  const prefix = "\0".repeat(12000) + "📌" + "x".repeat(255);
+  const line = prefix + find + '文本\t"\\🟢'.repeat(1800) + "\r\n";
+  const f = fixture(t, find + "\n" + "ok\n".repeat(4997) + line + "done");
+  const { id, confirm } = f.omitted();
+  confirm();
+  const reply = f.read(id, { start: 1, offset: 2, count: 1, find });
+  assert.equal(reply.isError, false);
+  assert(Buffer.byteLength(reply.content[0].text) <= 8192);
+  const page = JSON.parse(reply.content[0].text);
+  assert.equal(page.matched, true);
+  assert.equal(page.start, 4999);
+  assert.equal(page.totalLines, 5000);
+  assert(page.text.includes(find) && page.text.isWellFormed());
+  assert(page.offset > 0 && page.offset <= prefix.length);
+  assert.deepEqual(page.next, { start: 4999, offset: page.offset + page.text.length });
+  let rebuilt = page.text, next = page.next;
+  while (next) {
+    const reply = f.read(id, { count: 1, ...next });
+    assert.equal(reply.isError, false);
+    assert(Buffer.byteLength(reply.content[0].text) <= 8192);
+    const part = JSON.parse(reply.content[0].text);
+    assert(part.text.length && part.text.isWellFormed() && !("matched" in part));
+    rebuilt += part.text;
+    assert(rebuilt.length <= line.length + 4);
+    next = part.next;
+  }
+  assert.equal(rebuilt, line.slice(page.offset) + "done");
 });
 
 test("multi-byte and escaped text paginates by serialized bytes and reassembles exactly across long lines", t => {

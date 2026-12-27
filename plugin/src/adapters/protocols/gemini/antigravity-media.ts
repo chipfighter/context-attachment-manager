@@ -1,7 +1,8 @@
 // Antigravity replays native read_file results in Gemini history. Only edit the outgoing copy.
 // A path is an opaque key from a tool call. Never open it, resolve it or include it in diagnostics.
 import type { Lang } from "../../../core/lang.ts";
-import { appAllows, onlyFields, plainResult } from "./antigravity-parts.ts";
+import { onlyFields } from "../json-fields.ts";
+import { appAllows, plainResult } from "./antigravity-parts.ts";
 import { isGeminiPrompt } from "./rewrite.ts";
 import type { InlinePayloads } from "./request-reader.ts";
 

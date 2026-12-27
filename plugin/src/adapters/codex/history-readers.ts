@@ -62,8 +62,21 @@ export function codeModeSignature(description: string, name: string) {
   const at = description.indexOf("### `" + name + "`");
   if (at < 0) return;
   const block = description.slice(at, at + 4096).split("\n### ")[0];
-  const fields = block.split("declare const tools: { " + name + "(args: {")[1]?.split("}")[0];
-  const args = fields?.split(/[;,]/).map(s => s.trim()).filter(Boolean) ?? [];
+  const declaration = block.split("declare const tools: { " + name + "(args: {")[1];
+  const fields = declaration?.match(/^([^{}]*)}\s*\)/)?.[1];
+  const args: string[] = [];
+  if (fields) {
+    // Keep schema comments intact for each reader to check, including
+    // bounds separated by commas inside a single /* ... */ comment.
+    let start = 0;
+    for (const token of fields.matchAll(/\/\*[\s\S]*?\*\/|[,;]/g)) {
+      if (token[0].startsWith("/*")) continue;
+      args.push(fields.slice(start, token.index).trim());
+      start = token.index + 1;
+    }
+    const last = fields.slice(start).trim();
+    if (last) args.push(last);
+  }
   return { at, args };
 }
 

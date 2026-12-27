@@ -6,7 +6,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>حافظ على سرعة المحادثات الطويلة المليئة بالصور في وكلاء الذكاء الاصطناعي.</b><br>يعمل مع Codex وClaude Code وGoogle Antigravity App وWorkBuddy وGemini CLI وDeepSeek Harness وHermes Agent وغيرها. تُستبدل كل صورة من الجولات السابقة بسطر قصير يحمل معرّفًا، وعندما يحتاج النموذج إلى رؤيتها مجددًا يسترجع الصورة الأصلية بهذا المعرّف، حتى بعد اختصار سجل المحادثة.</p>
+<p align="center"><b>يدير Context Attachment Manager (CAM) السياق متعدد الوسائط لوكلاء الذكاء الاصطناعي.</b><br>في المحادثات الطويلة، يضع CAM معرّفات قصيرة مكان لقطات الشاشة ومسودات التصميم السابقة لتقليل تكرار إرسال الصور الأصلية. ويستطيع كل من Codex وClaude Code استرجاع الصور الأصلية حتى بعد اختصار سجل المحادثة.</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="GitHub Releases"></a>
@@ -47,6 +47,8 @@ For the original, call cam_view_image with "IMG-004".
 
 **3. يسترجع النموذج الأصل بالمعرّف.** عندما يحتاج إلى مراجعة صورة سابقة، يمكنه استرجاعها حتى بعد اختصار المحادثة. تبقى الصور الأصلية وسجل المحادثة على جهازك.
 
+تتوفر [ميزة نقل اختيارات التصميم](INSTALL.md#visual-handoff) بنسخة تجريبية على سطح المكتب، وتقتصر على التبادل بين Codex وClaude Code أو بين Codex وGemini في Antigravity App. إذا استخدم التطبيقان مجلد المشروع نفسه ومحرك CAM نفسه، يستطيع الوكيل الآخر معرفة النسخة التي اخترتها واسترجاع ملف PNG الأصلي عند الحاجة. يبقى سجل كل محادثة مستقلًا، ولا تنتقل ملفات الصوت أو الفيديو.
+
 ## لوحة لتصفّح الصور بحسب الشخصية والمكان
 
 <p align="center">
@@ -83,7 +85,9 @@ For the original, call cam_view_image with "IMG-004".
 
 اختبرنا Codex وClaude Code، وتتوفر اللوحة في تطبيقَي Codex وClaude لسطح المكتب. كما اختبرنا الاختيار التلقائي فعليًا في WorkBuddy وGemini CLI وDeepSeek Harness وHermes Agent. يدعم [Google Antigravity App](INSTALL.md#google-antigravity-app) اختيار الصور تلقائيًا على Windows وmacOS وLinux عند تسجيل الدخول بحساب Google دون الحاجة إلى مفتاح API. تدعم بقية الوكلاء الاختيار التلقائي عبر موصّلات لم نختبرها بعد في تشغيل فعلي.
 
-في Antigravity، تظل ملفات MP4 وMP3 التي يفتحها Gemini باستخدام `read_file` متاحة له طوال الجولة. عند طرح أسئلة لاحقة، يتجنب CAM رفع الملفات مجددًا، ويمكن لـ Gemini إعادة فتح الملف الذي يحتاج إليه فقط. أبقِ الملفات الأصلية في مساراتها نفسها. لا يغيّر CAM طريقة التعامل مع ملفات الصوت والفيديو التي ترفعها مباشرةً.
+يستطيع Codex [الاستماع مجددًا إلى المقاطع الصوتية في المحادثة](INSTALL.md#conversation-audio). وبإذنين منفصلين للصوت والفيديو، يمكنه [الاستماع إلى ملفات WAV في المشروع](INSTALL.md#project-wav-files) ويمكنك [مقارنة النسخ المحفوظة من ملفات MP4 في اللوحة المحلية](INSTALL.md#local-mp4-versions). ويستطيع Claude Code الرجوع إلى صفحات محددة من ملف PDF سبق له قراءته.
+
+في Antigravity App، يستطيع Gemini إعادة قراءة ملفات MP3 وMP4 المحلية من مساراتها. يمكن لـ CAM تجنّب رفع الملف مجددًا في الجولة التالية إذا كان Gemini قد قرأه كاملًا باستخدام `read_file` وظلّ استخدام الأداة مسموحًا. أبقِ الملفات الأصلية في مساراتها نفسها. لا يغيّر CAM طريقة التعامل مع ملفات الصوت والفيديو التي ترفعها مباشرةً.
 
 [Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Google Antigravity App](https://antigravity.google/) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
 

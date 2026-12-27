@@ -1,5 +1,5 @@
 // Windows desktop CLI, real stdio MCPs, source rewriteBody and loopback HTTP.
-// --offline [--compact] uses a disposable home, dummy auth and scripted SSE.
+// --offline [--compact|--loop] uses a disposable home, dummy auth and scripted SSE.
 // --preflight reads subscription status and the model catalog, with no thread.
 // --online <1|2|3> [--compact] consumes one slot and included subscription quota.
 // Verify auto-recharge is OFF before opting in. Snapshots cannot lock billing.
@@ -11,7 +11,7 @@ import { createServer, type ServerResponse } from "node:http";
 import { join, resolve } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { AppServer } from "../src/appserver.ts";
-import { receipts, sample } from "./astra-clips.ts";
+import { excerpt, receipts, sample } from "./astra-clips.ts";
 import { systemEnv } from "./v20-replay-host.ts";
 import { findCodexCli } from "../../plugin/src/adapters/codex/codexcli.ts";
 import { codexHome } from "../../plugin/src/adapters/codex/codexconfig.ts";
@@ -24,6 +24,7 @@ const marker = /AUD-\d+-\d+-[a-f0-9]{24}/g;
 const instructions = "Only use the two audio tools in Code Mode. Follow the requested sequence. No shell, files, web, or other tools. Do not guess.";
 const discover = 'text(ALL_TOOLS.filter(t=>t.name.includes("audio")));';
 const listen = 'const r=await tools.mcp__studio__read_audio({file:"take.wav"});audio(r.content[0]);';
+const loopPrompt = "离线重复回听测试。按类型转发每次结果，音频用 audio(c)，文字用 text(c.text)。";
 const prompt = [
   "在同一轮按顺序做三个独立的 functions.exec 调用，每次等结果返回再做下一次。",
   "第一步只执行 " + listen, '第二步只执行 text("next")。',
@@ -81,12 +82,12 @@ function scripted(res: ServerResponse, n: number, code?: string, compact = false
 // Keep the desktop rollout intact. Exclude app, skill and project instructions
 // at the outbound boundary. Only known prompts, tool notices and the CAM list
 // are required from user/developer messages.
-function isolated(q: Json) {
+function isolated(q: Json, listenPrompt: string) {
   const input = q.input.filter((item: Json) => {
     if (item.type !== "message" || item.role === "assistant") return true;
     return item.content.every((p: Json) => {
       const t = String(p.text);
-      return t === prompt || t === again ||
+      return t === listenPrompt || t === again ||
         /^<tools>\nDeferred tool namespaces:\n(?:- mcp__(?:studio|codex_attachment_manager)\n)+<\/tools>$/.test(t) ||
         (/^(压缩前的音频|Earlier audio in original order)/.test(t) && /AUD-\d+-\d+-[a-f0-9]{24}/.test(t));
     });
@@ -97,7 +98,40 @@ function isolated(q: Json) {
   return Buffer.from(raw);
 }
 
-async function run(offline: boolean, slot: string | undefined, compact: boolean) {
+// Five separate exec calls with exactly the same source and AUD, then a
+// different range. Assert the result inside Code Mode before forwarding it.
+function loopSequence(id: string) {
+  const read = (args: Json) => 'const r=await tools.' + replay + '(' + JSON.stringify(args) + ');' +
+    'if(r.isError!==false||r.content.length!==1)throw Error("Unexpected MCP result");' +
+    'const c=r.content[0];c.type==="audio"?audio(c):text(c.text);';
+  const full = read({ id });
+  return [discover, listen, 'text("next");', full, full, full, full, full, read({ id, startMs: 500, endMs: 1500 })];
+}
+
+function checkLoop(input: Json[], sequence: string[], step: number, reads: number, audio: number) {
+  assert.equal(reads, Math.max(0, step - 4));
+  if (!reads) return;
+  const at = input.findLastIndex(i => i.type === "custom_tool_call");
+  const call = input[at], result = input[at + 1];
+  assert(call?.name === "exec" && call.input === sequence[step - 2] && call.call_id &&
+    result?.type === "custom_tool_call_output" && result.call_id === call.call_id);
+  const outputs = typeof result.output === "string" ? [{ type: "input_text", text: result.output }] : result.output;
+  const parts = outputs.filter((p: Json, i: number) => i || p.type !== "input_text" ||
+    !/^Script completed(?:\r?\nWall time:? [\d.]+ seconds?\r?\nOutput:)?\s*$/.test(p.text));
+  assert.equal(parts.length, 1);
+  if (reads === 4 || reads === 5) {
+    assert.equal(audio, 0);
+    assert.equal(parts[0].type, "input_text");
+    assert.equal(parts[0].text, "本轮已多次返回相同内容，本次未重复附加。");
+  } else {
+    assert.equal(audio, 1);
+    assert.equal(parts[0].type, "input_audio");
+  }
+}
+
+async function run(offline: boolean, slot: string | undefined, compact: boolean, loop: boolean) {
+  assert(!loop || (offline && !slot && !compact));
+  const listenPrompt = loop ? loopPrompt : prompt;
   stage = "desktop CLI";
   const packaged = execFileSync("where.exe", ["codex.exe"], { encoding: "utf8", windowsHide: true })
     .split(/\r?\n/).find(s => /\\WindowsApps\\OpenAI\.Codex_[^\\]+\\app\\resources\\codex\.exe$/i.test(s));
@@ -150,9 +184,11 @@ async function run(offline: boolean, slot: string | undefined, compact: boolean)
           replayBudget: { dir: selection, limit: 8 * 1024 ** 2, stage: f => pending.push(f) } });
       const q = JSON.parse(decodeBody(body, enc)!.toString());
       stage = "synthetic input";
-      const raw = isolated(q), input: Json[] = JSON.parse(raw.toString()).input;
+      const raw = isolated(q, listenPrompt), input: Json[] = JSON.parse(raw.toString()).input;
+      const reads = calls();
       const audio = input.flatMap(i => Array.isArray(i.output) ? i.output : []).filter(p => p.type === "input_audio");
-      assert(audio.every(p => p.audio_url === "data:audio/wav;base64," + clip.data));
+      const expectedAudio = loop && reads === 6 ? excerpt(Buffer.from(clip.data, "base64")) : clip.data;
+      assert(audio.every(p => p.audio_url === "data:audio/wav;base64," + expectedAudio));
       assert((raw.toString().match(/"type":"input_audio"/g) ?? []).length === audio.length && audio.length <= (folding ? 2 : 1));
       const audit = JSON.stringify(input), ids: string[] = audit.match(marker) ?? [];
       const omitted = report.nativeAudio?.omitted ?? 0, listed = report.nativeAudio?.listed ?? 0;
@@ -160,8 +196,7 @@ async function run(offline: boolean, slot: string | undefined, compact: boolean)
         assert(ids[0]);
         originalId = ids[0];
       }
-      const reads = calls();
-      const replayed = !!originalId && !folding && reads === (phase === "listen" ? 1 : 2) &&
+      const replayed = !!originalId && !folding && (loop || reads === (phase === "listen" ? 1 : 2)) &&
         input.some((i, at) => i.type === "custom_tool_call" && i.input.includes("cam_read_audio") &&
           i.input.includes(originalId) && input[at + 1]?.call_id === i.call_id &&
           input[at + 1]?.output?.some?.((p: Json) => p.type === "input_audio"));
@@ -170,12 +205,16 @@ async function run(offline: boolean, slot: string | undefined, compact: boolean)
       rows.push(row); log(row);
       stage = "sequence";
       if (folding) assert(omitted === 2 && !audio.length && ids.includes(originalId));
-      assert(receipts(journal).length <= 1 && (folding || audit.includes(phase === "listen" ? prompt.split("\n")[0] : again)));
+      const issued = receipts(journal);
+      assert(issued.length <= 1 && (folding || audit.includes(phase === "listen" ? listenPrompt.split("\n")[0] : again)));
+      if (loop && step >= 3) assert(issued[0]?.thread === thread && issued[0].turn === meta.turn_id);
       if (phase === "after") assert(listed && ids.includes(originalId));
       if (phase === "listen" && step > 1 && rows.at(-2)?.audio && !rows.at(-2)?.replayed) assert(omitted && originalId);
       if (offline) {
         const read = 'const r=await tools.' + replay + '({id:"' + originalId + '"});audio(r.content[0]);';
-        const sequence = phase === "listen" ? [discover, listen, 'text("next");', read] : folding ? [] : [discover, read];
+        const sequence = loop ? loopSequence(originalId) :
+          phase === "listen" ? [discover, listen, 'text("next");', read] : folding ? [] : [discover, read];
+        if (loop) checkLoop(input, sequence, step, reads, audio.length);
         pending.forEach(f => f());
         scripted(res, rows.length, sequence[step - 1], folding);
         return;
@@ -299,7 +338,7 @@ async function run(offline: boolean, slot: string | undefined, compact: boolean)
         const from = app.notifications.length;
         if (phase === "compact") await app.request("thread/compact/start", { threadId: thread });
         else await app.request("turn/start", { threadId: thread, model, effort, serviceTier: tier,
-          input: [text(phase === "listen" ? prompt : again)] });
+          input: [text(phase === "listen" ? listenPrompt : again)] });
         const done = await app.waitFor(n => n.method === "turn/completed" && n.params.threadId === thread &&
           app.notifications.indexOf(n) >= from, offline ? 30000 : 150000);
         phase = "";
@@ -307,6 +346,7 @@ async function run(offline: boolean, slot: string | undefined, compact: boolean)
         stage = "verify " + name;
         const sent = rows.filter(r => r.phase === name);
         assert(sent.length && receipts(journal).length === 1);
+        if (loop) assert.equal(sent.at(-1)?.reads, 6);
         if (name === "compact") continue;
         const reply = app.notifications.slice(from).filter(n => n.method === "item/completed" &&
           n.params.item.type === "agentMessage").at(-1)?.params.item.text?.trim();
@@ -329,12 +369,14 @@ async function run(offline: boolean, slot: string | undefined, compact: boolean)
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
+  const loop = args.length === 2 && args[0] === "--offline" && args[1] === "--loop";
+  if (loop) args.pop();
   const compact = args.at(-1) === "--compact";
   if (compact) args.pop();
   const [mode, slot] = args;
   assert((mode === "--offline" && args.length === 1) || (mode === "--preflight" && !compact && args.length === 1) ||
     (mode === "--online" && args.length === 2 && /^[123]$/.test(slot)));
-  try { await run(mode === "--offline", slot, compact); }
+  try { await run(mode === "--offline", slot, compact, loop); }
   catch (e) {
     log({ failed: stage });
     if (mode === "--offline") console.error(e);

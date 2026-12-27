@@ -229,7 +229,7 @@ export class MediaStore {
     return {receipt: row.receipt, expires: row.expires, views: JSON.parse(row.views)};
   }
 
-  prepare(s: AudioCall, selections: AudioChoice[], recheck?: () => void): AudioGroup {
+  prepare(s: AudioCall, selections: AudioChoice[], recheck?: () => void, beforeIssue?: (views: AudioView[]) => void): AudioGroup {
     const t = track(s), binding = proof(s,t.branch);
     requireState(Array.isArray(selections) && selections.length > 0 && selections.length <= this.#limits.groupItems);
     const picks = Array.from(selections, choice);
@@ -283,6 +283,9 @@ export class MediaStore {
         return {...version,part,occurrence:token("occ-"),first,last,exact,digest:digest(data),
           renderedBytes:data.length,recovery:"snapshot"};
       });
+      // The resolved sample ranges are now known. A duplicate decision
+      // rolls back this transaction without storing a new action or ticket.
+      beforeIssue?.(views);
       const expires = Date.now() + this.#limits.receiptMs;
       const receipt = ticket(binding,choices,JSON.stringify(views),expires);
       // Expiry invalidates the ticket, not the versions or their order.

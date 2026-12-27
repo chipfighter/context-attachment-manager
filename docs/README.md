@@ -20,10 +20,11 @@ git diff v0.20.1 -- plugin/src sdk/src
 <a id="plans"></a>
 ## 方案状态
 
-### v0.21 工作树
+### 当前工作树
 
 | 场景 | 当前默认行为 | 验证范围与待办 |
 | --- | --- | --- |
+| 同轮重复读取 | [触发条件与适用范围](spec.md#read-loops)按工具和宿主区分。Codex 可返回重复状态，Claude Code 和兼容的 Chat 代理可在发送前折叠副本。 | [实现与离线回归](design.md#read-loops)核对调用和实际结果。模型是否继续调用由宿主和模型决定。 |
 | Codex 对话内的音频 | 主任务开启自动选择且可用 `cam_read_audio` 时，可从原始记录回听，无需项目授权。 | [同轮与压缩后回听](../eval/validation/retrieval/native-audio_CN.md)已核对原声字节。宿主未记录的音频无法恢复。 |
 | Codex 项目 WAV | 默认关闭。授权后，官方 Astra 主任务可在自动模式下用 [`cam_listen`](../eval/validation/retrieval/codex-c3_CN.md) 试听。完整 HTTP 请求按组换批，满 10 组后保留最近 2 组，另保护有效对比组。 | [C4](../eval/validation/retrieval/codex-c4_CN.md) 修正交付标记后待复测模型总结和缓存。[C5 的 WS 音频增量](../eval/validation/retrieval/codex-c5_CN.md)仅做过离线验证，默认关闭。 |
 | Codex 项目 MP4 | 需单独授权，可在面板保存版本、回看与比较。向模型发送受控视频片段默认关闭。 | [C6](../eval/validation/retrieval/codex-c6_CN.md) 已离线核对画面和原声，待验证线上模型的音画同步判断。 |

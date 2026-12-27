@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>Giữ cho những cuộc trò chuyện dài có nhiều ảnh trong các AI agent luôn nhanh.</b><br>Hoạt động với Codex, Claude Code, Google Antigravity App, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent và nhiều nền tảng khác. Ảnh từ các lượt trước được thay bằng một dòng ghi ID; khi cần xem lại, mô hình lấy ảnh gốc theo ID đó, kể cả sau khi lịch sử trò chuyện đã được thu gọn.</p>
+<p align="center"><b>Sau hàng chục lượt trao đổi, AI agent vẫn tìm được đúng ảnh bạn nhắc đến.</b><br>Context Attachment Manager (CAM) quản lý ngữ cảnh đa phương thức cho AI agent. CAM thay ảnh chụp màn hình, khung hình chính của video và bản thiết kế từ các lượt trước bằng ID ngắn để hạn chế gửi lại ảnh gốc. Codex và Claude Code có thể lấy lại ảnh cần xem ngay cả khi ngữ cảnh đã được thu gọn.</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="GitHub Releases"></a>
@@ -81,7 +81,11 @@ Sau một lượt có ảnh, phần còn lại của lượt đó được xử 
 
 Codex và Claude Code đã được thử nghiệm, và bảng duyệt ảnh có trong ứng dụng Codex và Claude Desktop. WorkBuddy, Gemini CLI, DeepSeek Harness và Hermes Agent cũng đã được thử nghiệm thực tế với tính năng tự chọn ảnh. [Google Antigravity App](INSTALL.md#google-antigravity-app) hỗ trợ tự động chọn ảnh trên Windows, macOS và Linux khi đăng nhập bằng tài khoản Google mà không cần khóa API. Với các agent còn lại, tính năng tự chọn ảnh hoạt động qua bộ tích hợp chưa được thử trong thực tế.
 
-Trong Antigravity, Gemini có thể dùng các tệp MP4 và MP3 đã mở bằng `read_file` cho đến hết lượt đó. Khi bạn hỏi tiếp, CAM bỏ qua việc tải lại các tệp này lên và Gemini có thể chỉ mở lại tệp cần thiết. Hãy giữ nguyên đường dẫn đến các tệp gốc. Cách xử lý video và âm thanh bạn tải lên trực tiếp vẫn như cũ.
+**Codex** có thể nghe lại [âm thanh trong cuộc trò chuyện](INSTALL.md#conversation-audio). Bạn có thể cấp quyền riêng cho âm thanh và video để nhờ Codex nghe thử [tệp WAV trong dự án](INSTALL.md#project-wav-files) hoặc so sánh [các phiên bản MP4 đã lưu](INSTALL.md#local-mp4-versions) trên bảng điều khiển cục bộ. **Claude Code** có thể mở lại từng trang cần xem trong tệp PDF đã đọc.
+
+Trong **Antigravity App**, sau khi Gemini đọc toàn bộ tệp MP3 hoặc MP4 trên máy bằng `read_file`, CAM có thể bỏ qua việc gửi lại tệp đủ điều kiện khi bạn hỏi tiếp. Hãy giữ tệp gốc ở nguyên đường dẫn để Gemini có thể đọc lại đúng tệp cần dùng. Cách xử lý âm thanh và video bạn tải lên trực tiếp vẫn như cũ.
+
+Trên máy tính, [tính năng bàn giao bản thiết kế đã chọn (bản xem trước)](INSTALL.md#visual-handoff) chỉ hỗ trợ **Codex ↔ Claude Code** và **Codex ↔ Gemini (Antigravity App)**. Hai ứng dụng phải mở cùng thư mục làm việc, dùng chung một engine CAM và bật **Auto-select**. Hiện tính năng này chỉ nhận diện một số yêu cầu bằng tiếng Anh và tiếng Trung. Khi cần, CAM có thể gửi quyết định của bạn và ảnh PNG gốc của bản đã chọn cho nhà cung cấp mô hình khác. Mỗi bên giữ lịch sử trò chuyện riêng. Âm thanh và video không được bàn giao.
 
 [Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Google Antigravity App](https://antigravity.google/) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
 

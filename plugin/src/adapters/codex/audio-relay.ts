@@ -7,11 +7,13 @@ import { Worker } from "node:worker_threads";
 import type { Peer } from "../../core/handoff/native.ts";
 import type { MediaStore } from "../../core/media/store.ts";
 import type { MediaScope, AudioCall } from "../../core/media/types.ts";
+import { mediaPrepareMs, type MediaFeedback, type MediaResult } from "../../core/media/feedback.ts";
 import type { VideoStore } from "../../core/media/video-store.ts";
 import { videoHint } from "./video-group.ts";
 import { containsNativeVideo } from "./video-native.ts";
 import type { AudioCapability } from "./media.ts";
 import { actionDigest, audioHistory } from "./media-scope.ts";
+import { mediaLimit, mediaReads } from "./media-loop.ts";
 import { audioMarker, emptyWindow, projectAudio, type AudioWindow, type MediaGroup } from "./media-wire.ts";
 import { effectiveSelection } from "./selection.ts";
 import { audioAnnounced, videoAnnounced } from "./audio-announcement.ts";
@@ -20,7 +22,7 @@ import { wsProjection, type WsAudio } from "./audio-ws.ts";
 type Json = Record<string,any>;
 type History = ReturnType<typeof audioHistory>;
 type Issued = {call:AudioCall; group:MediaGroup; action:string};
-type Lease = {
+type Lease = ReturnType<typeof mediaReads> & {
   video: boolean;
   cap: AudioCapability; account: string; scope: MediaScope; expires: number; published?: symbol;
   issued: Map<string,Issued>; rejected: Set<string>; window: AudioWindow;
@@ -89,10 +91,10 @@ function codeMode(q:Json, namespace:boolean, video=false){
     (t?.type==="namespace"&&t.name==="functions"&&Array.isArray(t.tools)&&t.tools.some(exec))));
 }
 
-function prepareInWorker(data:Json): Promise<Issued|null> {
+function prepareInWorker(data:Json): Promise<Issued | { call:MediaScope & {call:string}; action:string; feedback:MediaFeedback } | null> {
   return new Promise(resolve=>{
     const worker=new Worker(new URL("./audio-worker.ts",import.meta.url),{workerData:data});
-    const timer=setTimeout(()=>{void worker.terminate();resolve(null);},data.action==="prepare-video"?55_000:20_000);
+    const timer=setTimeout(()=>{void worker.terminate();resolve(null);},mediaPrepareMs[data.action==="prepare-video"?"video":"audio"]);
     worker.once("message",value=>resolve(value));
     worker.once("error",()=>resolve(null));
     worker.once("exit",()=>{clearTimeout(timer);resolve(null);});
@@ -149,7 +151,7 @@ export class AudioRelay {
     const task=continuing||video||audioTask(q.input,true);
     if(task===false||!this.#enabled(peer.session,video))return;
     if(task===undefined&&!audioTask(q.input))return;
-    if(video&&containsNativeVideo(q.input))return;
+    if(video&&!prior?.issued.size&&containsNativeVideo(q.input))return;
     if(video&&!this.#video){
       const { VideoStore }=await import("../../core/media/video-store.ts");
       this.#video??=new VideoStore(this.#root,{readOnly:true});
@@ -174,6 +176,7 @@ export class AudioRelay {
     const policy=process.env.CAM_AUDIO_WINDOW;
     const cap={epoch,route,engine:this.#engine,model,thread:scope.thread,turn};
     const lease:Lease={cap,scope,video,account:peer.account,expires:Date.now()+lifetime,
+      ...mediaReads(history,same?prior:undefined),
       window:same?prior.window:emptyWindow(policy==="batch"||policy==="keep"?policy:undefined),
       issued:same?prior.issued:new Map(), rejected:same?prior.rejected:new Set()};
     return {lease,history};
@@ -197,7 +200,7 @@ export class AudioRelay {
   listen(args:Json,meta:Json) { return this.#read(args,meta,false); }
   viewClip(args:Json,meta:Json) { return this.#read(args,meta,true); }
 
-  async #read(args:Json,meta:Json,video:boolean) {
+  async #read(args:Json,meta:Json,video:boolean): Promise<MediaResult> {
     const thread=meta?.threadId;
     const lease=this.#leases.get(thread);
     if(!lease||lease.video!==video||!lease.published||lease.published!==this.#latest.get(thread)||!this.#valid(lease)||
@@ -209,12 +212,19 @@ export class AudioRelay {
     this.#busy.add(thread);
     try {
       if(video&&previous)return null;
+      const limit=previous ? undefined : mediaLimit(lease,lease.window.confirmed);
       const prepared=await prepareInWorker({action:video?"prepare-video":"prepare-audio",home:this.#home,root:this.#root,
-        account:lease.account,cap:lease.cap,cutoff:lease.scope.cutoff,meta,clips:args.clips});
+        account:lease.account,cap:lease.cap,cutoff:lease.scope.cutoff,meta,clips:args.clips,blocked:limit?.candidates});
       if(!prepared||lease.rejected.has(meta.itemId)||this.#leases.get(thread)!==lease||
          lease.published!==this.#latest.get(thread)||!this.#valid(lease)||
-         prepared.call.window!==lease.scope.window||prepared.call.actor!==lease.scope.actor)return null;
+         prepared.call.window!==lease.scope.window||prepared.call.actor!==lease.scope.actor||
+         prepared.call.project!==lease.scope.project)return null;
       if(previous&&previous.action!==prepared.action)return null;
+      if("feedback" in prepared){
+        if(prepared.feedback==="duplicate"&&limit?.keys.length)
+          lease.stopped={call:prepared.call.call,action:prepared.action,keys:limit.keys};
+        return {feedback:prepared.feedback};
+      }
       if(prepared.group.kind==="video"){
         let bytes=prepared.group.bytes;
         for(const active of this.#leases.values()){
@@ -348,15 +358,18 @@ export class AudioRelay {
       const bindings=this.#bindings(lease,history);
       return (sent:Json,report:Json,length:number,budget:number,target=budget):AudioEdit|undefined=>{
         if(report.skipped||report.historyUnavailable||report.unknown||!Array.isArray(sent.input)||
-          !this.#valid(lease)||length+hintBytes>budget)return;
+          !this.#valid(lease)||length>budget)return;
         const output=projectAudio(original,sent.input,bindings,(call,receipt)=>this.#store!.restore(call,receipt),
-          budget-length-hintBytes,lease.window,Math.max(0,target-length-hintBytes));
+          Math.max(0,budget-length-hintBytes),lease.window,Math.max(0,target-length-hintBytes));
+        // Do not advertise or arm a reader when existing media prevents
+        // delivery. A validated outstanding receipt can still explain why.
+        if(output.unknownMedia&&output.input===sent.input)return;
         const input=output.input.slice();
         // Keep the hint stable relative to the current turn instead of
         // modifying instructions for unrelated earlier turns.
         const at=input.findLastIndex(item=>item?.role==="user");
         if(at<0)return;
-        input.splice(at,0,instruction);
+        if(!output.unknownMedia)input.splice(at,0,instruction);
         const raw=Buffer.from(JSON.stringify({...sent,input}));
         if(raw.length>budget)return;
         const {groups,clips,bytes,missing,omitted,reason,frames,pixels,decoded}=output;
@@ -372,7 +385,7 @@ export class AudioRelay {
                    actionDigest(latest.calls.get(b.call.call)!.item)!==b.action))return false;
             } catch { return false; }
           }
-          return this.#publish(lease,attempt);
+          return output.unknownMedia || this.#publish(lease,attempt);
         }};
       };
     } catch { return; }

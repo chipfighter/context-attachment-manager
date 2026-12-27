@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>ให้แชตยาวที่มีรูปจำนวนมากในเอเจนต์ AI ยังทำงานได้รวดเร็ว</b><br>รองรับ Codex, Claude Code, Google Antigravity App, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent และอีกหลายแพลตฟอร์ม รูปจากรอบก่อนหน้าจะถูกแทนด้วยข้อความสั้นหนึ่งบรรทัดที่มีรหัส เมื่อโมเดลต้องการดูรูปเดิมอีกครั้ง จะเรียกรูปต้นฉบับด้วยรหัสนั้นได้ แม้หลังย่อประวัติแชต</p>
+<p align="center"><b>Context Attachment Manager (CAM) ช่วยเอเจนต์ AI จัดการบริบทแบบมัลติโมดัล</b><br>เมื่อแชตยาวขึ้น CAM จะใช้รหัสสั้น ๆ แทนภาพหน้าจอและแบบร่างเก่าเพื่อลดการส่งรูปต้นฉบับซ้ำ Codex และ Claude Code เรียกดูรูปต้นฉบับได้แม้ประวัติแชตจะถูกย่อแล้ว</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="GitHub Releases"></a>
@@ -45,6 +45,8 @@ For the original, call cam_view_image with "IMG-004".
 
 **3. โมเดลเรียกรูปต้นฉบับด้วยรหัส** เมื่อจำเป็นต้องดูรูปจากรอบก่อนหน้า โมเดลจะเรียกต้นฉบับกลับมาได้แม้ประวัติแชตจะถูกย่อแล้ว รูปและประวัติยังอยู่ในเครื่องของคุณ
 
+[ฟีเจอร์ส่งต่อแบบร่างบนเดสก์ท็อป](INSTALL.md#visual-handoff) ยังอยู่ในช่วงทดลองและรองรับเพียงสองคู่ คือ Codex ↔ Claude Code และ Codex ↔ Gemini (Antigravity App) เมื่อทั้งสองแอปใช้โฟลเดอร์โปรเจกต์และเอนจิน CAM เดียวกัน เอเจนต์อีกฝั่งจะตรวจสอบได้ว่าคุณเลือกแบบไหนและเรียกดูไฟล์ PNG ต้นฉบับเมื่อจำเป็น ประวัติแชตยังแยกกัน และไม่มีการส่งต่อเสียงหรือวิดีโอ
+
 ## แผงดูรูปตามตัวละครและสถานที่
 
 <p align="center">
@@ -81,7 +83,9 @@ For the original, call cam_view_image with "IMG-004".
 
 ทดสอบแล้วกับ Codex และ Claude Code โดยแผงรูปภาพใช้ได้ในแอปเดสก์ท็อป Codex และ Claude ส่วน WorkBuddy, Gemini CLI, DeepSeek Harness และ Hermes Agent ทดสอบการใช้งานจริงแล้วสำหรับโหมดเลือกรูปอัตโนมัติ [Google Antigravity App](INSTALL.md#google-antigravity-app) รองรับการเลือกรูปภาพอัตโนมัติบน Windows, macOS และ Linux เมื่อลงชื่อเข้าใช้ด้วยบัญชี Google โดยไม่ต้องใช้คีย์ API เอเจนต์ที่เหลือรองรับการเลือกรูปอัตโนมัติผ่านตัวเชื่อมต่อที่ยังไม่ได้ทดสอบใช้งานจริง
 
-ใน Antigravity นั้น Gemini ใช้ไฟล์ MP4 และ MP3 ที่เปิดด้วย `read_file` ได้จนจบรอบ เมื่อคุณถามต่อ CAM จะไม่อัปโหลดไฟล์เดิมซ้ำ และ Gemini จะเปิดอ่านเฉพาะไฟล์ที่จำเป็นอีกครั้งได้ โปรดเก็บไฟล์ต้นฉบับไว้ที่พาธเดิม การจัดการวิดีโอและเสียงที่คุณอัปโหลดโดยตรงยังคงเหมือนเดิม
+Codex สามารถ[ฟังเสียงในแชตย้อนหลัง](INSTALL.md#conversation-audio) และเมื่อได้รับสิทธิ์เข้าถึงไฟล์เสียงของโปรเจกต์ ก็สามารถ[ฟังไฟล์ WAV](INSTALL.md#project-wav-files) ได้ด้วย หากคุณให้สิทธิ์เข้าถึงวิดีโอแยกต่างหาก คุณจะ[เปรียบเทียบไฟล์ MP4 เวอร์ชันที่บันทึกไว้ผ่านแผงบนเครื่อง](INSTALL.md#local-mp4-versions)ได้ ส่วน Claude Code เปิดดูเฉพาะหน้าที่ต้องการจาก PDF ที่เคยอ่านแล้วได้
+
+ใน Antigravity App เมื่อคุณถามต่อ Gemini สามารถอ่านไฟล์ MP3 และ MP4 ในเครื่องอีกครั้งจากพาธเดิมได้ CAM อาจข้ามการอัปโหลดซ้ำหาก Gemini เคยอ่านไฟล์ทั้งไฟล์ด้วย `read_file` และยังมีสิทธิ์ใช้เครื่องมือนี้อยู่ โปรดเก็บไฟล์ต้นฉบับไว้ที่พาธเดิม การจัดการวิดีโอและเสียงที่คุณอัปโหลดโดยตรงยังคงเหมือนเดิม
 
 [Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Google Antigravity App](https://antigravity.google/) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
 

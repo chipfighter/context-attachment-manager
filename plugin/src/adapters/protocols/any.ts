@@ -15,15 +15,17 @@ import type { Lang } from "../../core/lang.ts";
 import type { RewriteReport } from "../../core/plan.ts";
 import { pixelHashOfData } from "../../core/pixels.ts";
 import { CORE_FETCH_REF_MARKER, ensureImageReference, hasStoredImage, namedRequestSession, openRequestIndex, remember, saveRequestIndex, seenImage, type RequestIndex } from "../../core/request-index.ts";
-import type { Described } from "../../core/words.ts";
+import { copyNote, omittedFetchNote, type Described } from "../../core/words.ts";
 import type { Offer } from "./handoff.ts";
 import { canReadMedia, foldReadMedia } from "./gemini/antigravity-media.ts";
-import { appAllows, appImageFilter, appImageResult, knownAppParts, onlyFields, unambiguousAppBody } from "./gemini/antigravity-parts.ts";
+import { onlyFields, unambiguousJson } from "./json-fields.ts";
+import { appAllows, appImageFilter, appImageResult, knownAppParts } from "./gemini/antigravity-parts.ts";
 import { applyAgHandoff } from "./gemini/handoff.ts";
 import type { antigravityRequestReader, InlinePayloads } from "./gemini/request-reader.ts";
 import { imageBlocks, rewriteBlocks } from "./anthropic-messages/rewrite.ts";
 import { geminiContents, geminiImages, isGeminiPrompt, rewriteGemini, withContents, withoutToolWrapper, type GeminiImage } from "./gemini/rewrite.ts";
 import { chatImages, rewriteChat, type ChatImage } from "./openai-chat/rewrite.ts";
+import { foldChatImageLoop } from "./openai-chat/image-loop.ts";
 import { findImages, type ImageRef } from "./openai-responses/images.ts";
 import { rewriteItems } from "./openai-responses/rewrite.ts";
 
@@ -150,11 +152,17 @@ function readRequest(format: FormatName, json: Json, app: boolean): Read | null 
 
 const textOfAnthropic = (content: unknown): string => (typeof content === "string" ? content : Array.isArray(content) ? content.filter((block: Json) => block?.type === "text").map((block: Json) => String(block.text)).join("\n") : "");
 
+// Historical copy notices need only the index entry, never the image bytes.
+function knownFetch(index: RequestIndex, id: string, ref: string): boolean {
+  for (const entry of index.images.values()) if (entry.id === id && entry.ref === ref) return true;
+  return false;
+}
+
 // Some Chat Completions clients (e.g. WorkBuddy) deduplicate identical images inside a request before sending,
 // replacing a tool result's fetched copy with "[Image unchanged] ..." because the earlier user turn still holds
 // the original in client memory. When CAM omits that earlier original on the wire, restore the current turn's
 // fetched copy from this session's index so the model sees the image it asked for.
-function restoreDedupedChatFetches(messages: Json[], current: number, index: RequestIndex, root: string): { messages: Json[]; restored: number } {
+function restoreDedupedChatFetches(messages: Json[], current: number, index: RequestIndex, root: string, lang: Lang): { messages: Json[]; restored: number } {
   const hasOwnText = (message: Json) => (typeof message?.content === "string"
     ? message.content.trim() !== ""
     : Array.isArray(message?.content) && message.content.some((part: Json) => part?.type === "text" && String(part.text ?? "").trim() !== ""));
@@ -162,7 +170,7 @@ function restoreDedupedChatFetches(messages: Json[], current: number, index: Req
   let restored = 0;
   const next = messages.map((message) => {
     if (message?.role === "user" && hasOwnText(message)) turns++;
-    if (message?.role !== "tool" || Math.max(turns, 1) !== current || !Array.isArray(message.content)) return message;
+    if (message?.role !== "tool" || !Array.isArray(message.content)) return message;
     let changed = false;
     const parts = message.content.map((part: Json, at: number) => {
       if (part?.type !== "text" || typeof part.text !== "string" || !part.text.startsWith("[Image unchanged]")) return part;
@@ -171,6 +179,13 @@ function restoreDedupedChatFetches(messages: Json[], current: number, index: Req
       const parsed = fetched ? CORE_FETCH_ID.exec(fetched) : null;
       if (!parsed) return part;
       const [, bareId, ref] = parsed;
+      if (Math.max(turns, 1) !== current) {
+        // A client deduplication notice can point at an original that CAM has now omitted.
+        if (part.text.trim() !== "[Image unchanged] An identical image is included elsewhere in this request."
+          || !ref || !knownFetch(index, bareId, ref)) return part;
+        changed = true;
+        return { ...part, text: copyNote(parsed[0], lang) };
+      }
       const stored = seenImage(index, bareId, root);
       if (!stored?.data || (ref && stored.seen.ref !== ref)) return part;
       changed = true;
@@ -179,7 +194,7 @@ function restoreDedupedChatFetches(messages: Json[], current: number, index: Req
     });
     return changed ? { ...message, content: parts } : message;
   });
-  return { messages: restored ? next : messages, restored };
+  return { messages: next, restored };
 }
 
 const OFFLOADED_RESOURCE_LINE = /^\s*\[Resource offloaded to file:\/\/[^\r\n\]]+\]\s*$/;
@@ -188,7 +203,7 @@ const OFFLOADED_RESOURCE_LINE = /^\s*\[Resource offloaded to file:\/\/[^\r\n\]]+
 // model request, leaving only `[Resource offloaded to file://...]` in `functionResponse.response.output`. Restore the
 // verified originals inline on the current turn so the model sees them directly, while removing the offloaded path
 // notices across turns so the text prefix stays stable for caching.
-function restoreOffloadedGeminiFetches(contents: Json[], current: number, index: RequestIndex, root: string): { contents: Json[]; restored: number; cleaned: boolean } {
+function restoreOffloadedGeminiFetches(contents: Json[], current: number, index: RequestIndex, root: string, lang: Lang): { contents: Json[]; restored: number; cleaned: boolean } {
   let turns = 0;
   let restored = 0;
   let cleaned = false;
@@ -217,7 +232,7 @@ function restoreOffloadedGeminiFetches(contents: Json[], current: number, index:
         if (!parsed) return part;
         const [, bareId, ref] = parsed;
         if (turn !== current) {
-          if (![...index.images.values()].some(entry => entry.id === bareId && entry.ref === ref)) return part;
+          if (!knownFetch(index, bareId, ref)) return part;
           continue;
         }
         const stored = seenImage(index, bareId, root);
@@ -229,6 +244,7 @@ function restoreOffloadedGeminiFetches(contents: Json[], current: number, index:
       const cleanedOutput = lines.filter((line: string) => !OFFLOADED_RESOURCE_LINE.test(line)).join("\n");
       const response = { ...fn.response, output: cleanedOutput };
       if (turn !== current) {
+        response.output += "\n" + omittedFetchNote(lang);
         return { ...part, functionResponse: { ...fn, response, ...(inline.length ? { parts: [] } : {}) } };
       }
       restored += missing;
@@ -298,7 +314,7 @@ function planPlatformRequest(platform: string, format: FormatName, json: Json, t
   const imagesEnabled = canFetch(format, json, platform === "antigravity");
   const contents = platform === "antigravity" && format === "gemini" ? geminiContents(json) : null;
   if (contents && (!knownAppParts(contents) || Array.isArray(json.contents) && Array.isArray(json.request?.contents)
-    || !payloads && !unambiguousAppBody(text, json))) return asIs({ skipped: "ambiguous App request" });
+    || !payloads && !unambiguousJson(text, json))) return asIs({ skipped: "ambiguous App request" });
   const mediaEnabled = contents && canReadMedia(Array.isArray(json.contents) ? json : json.request);
   if (!imagesEnabled && !mediaEnabled) return asIs({ skipped: "no compatible image fetch tool" });
   // The streaming reader checks numbers even when no tools are available.
@@ -330,7 +346,7 @@ function planPlatformRequest(platform: string, format: FormatName, json: Json, t
   let restored = 0;
   let cleaned = false;
   if (platform === "antigravity" && format === "gemini" && text.includes("[Resource offloaded to file://")) {
-    const fixed = restoreOffloadedGeminiFetches(geminiContents(json)!, current, index, root);
+    const fixed = restoreOffloadedGeminiFetches(geminiContents(json)!, current, index, root, lang);
     if (fixed.cleaned) {
       read = readRequest(format, withContents(json, fixed.contents), true)!;
       restored = fixed.restored;
@@ -364,11 +380,13 @@ function planPlatformRequest(platform: string, format: FormatName, json: Json, t
   const { report } = out;
   let finalBody = out.body;
   if (format === "openai-chat" && report.replaced.length > 0 && Array.isArray(finalBody?.messages)) {
-    const fixed = restoreDedupedChatFetches(finalBody.messages, current, index, root);
-    if (fixed.restored > 0) {
-      finalBody = { ...finalBody, messages: fixed.messages };
-      restored = fixed.restored;
-    }
+    const fixed = restoreDedupedChatFetches(finalBody.messages, current, index, root, lang);
+    finalBody = { ...finalBody, messages: fixed.messages };
+    restored = fixed.restored;
+  }
+  if (format === "openai-chat") {
+    const messages = foldChatImageLoop(json, text, finalBody.messages, index, root, report, lang);
+    if (messages !== finalBody.messages) finalBody = { ...finalBody, messages };
   }
   const summary: Json = { format, auto: true, images: inputImages, replaced: report.replaced.map(({ key: _key, ...rest }) => rest),
     sentImageHashes: report.sentContentIds.map((id) => id.slice(0, 16)), ...(report.copies.length ? { copies: report.copies } : {}),

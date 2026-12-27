@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>AI エージェントで、画像の多い長い会話を重くしない。</b><br>Codex、Claude Code、Google Antigravity App、WorkBuddy、Gemini CLI、DeepSeek Harness、Hermes Agent などに対応。以前の画像は ID 付きの一行のプレースホルダーになり、もう一度必要になるとモデルが ID で元画像を取り出します。会話を圧縮したあとも同じです。</p>
+<p align="center"><b>何十回やりとりしたあとでも、AI エージェントがあの画像を見つけられます。</b><br>Context Attachment Manager (CAM) は、AI エージェントのマルチモーダルコンテキストを管理します。以前のスクリーンショットや動画のキーフレーム、デザイン案を短い ID に置き換え、元画像の再送を減らします。Codex と Claude Code はコンテキストの圧縮後も必要な元画像を取り出せます。</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="リリース"></a>
@@ -96,7 +96,11 @@ For the original, call cam_view_image with "IMG-004".
 
 Codex と Claude Code は動作確認済みで、Codex と Claude Desktop にはパネルもあります。WorkBuddy、Gemini CLI、DeepSeek Harness、Hermes Agent も自動選択の動作を実機で確認済みです。[Google Antigravity App](INSTALL.md#google-antigravity-app) は Windows、macOS、Linux に対応しています。Google アカウントでログインすると画像の自動選択が使えます。API キーは不要です。残りのエージェントは各エージェントのコードとドキュメントをもとに接続層を書きましたが、まだ実機では試していません。お使いの方は、動いたかどうか[ぜひ教えてください](https://github.com/chipfighter/context-attachment-manager/issues)。
 
-Antigravity では、Gemini が `read_file` で開いた MP4 や MP3 をそのターンの最後まで参照できます。続けて質問すると、CAM が同じファイルの再送を省き、Gemini は必要なファイルだけを読み直せます。元のファイルは同じパスに残してください。直接アップロードした動画や音声の扱いは変わりません。
+**Codex** は[会話中の音声](INSTALL.md#conversation-audio)を聞き直せます。音声と動画のアクセスを個別に許可すると、Codex に[プロジェクトの WAV ファイル](INSTALL.md#project-wav-files)を試聴させたり、ローカルのパネルで[保存した MP4 の各バージョン](INSTALL.md#local-mp4-versions)を見比べたりできます。**Claude Code** は読み込み済みの PDF から必要なページだけを取り出せます。
+
+**Antigravity App** の Gemini が `read_file` で最後まで読み込んだローカルの MP3 や MP4 は、条件を満たせば次の質問で再送を省けます。Gemini が必要なファイルだけを読み直せるよう、元のパスに残してください。直接アップロードした音声や動画の扱いは変わりません。
+
+デスクトップ版の[デザイン案の引き継ぎ（プレビュー）](INSTALL.md#visual-handoff)は **Codex ↔ Claude Code** と **Codex ↔ Gemini（Antigravity App）** に限られます。両方で同じ作業フォルダーと CAM エンジンを使い、**Auto-select** をオンにしてください。現在は英語と中国語の一部の依頼に対応しています。決定内容や採用した案の PNG が必要に応じて別のモデル提供元に送信されます。会話履歴は別々に保たれ、音声や動画は引き継がれません。
 
 | エージェント | 概要 | 対応状況 |
 |---|---|---|

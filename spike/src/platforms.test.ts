@@ -148,6 +148,31 @@ test("bare IDs need trusted binding, and bound callers cannot use another namesp
   assert.equal(fetch(refs(a)[0].replace("IMG-001-", "IMG-002-")).isError, true);
 });
 
+test("core image IDs use the full placeholder reference, and unbound short IDs get a recovery hint", (t) => {
+  const data = root();
+  t.after(() => rmSync(data, { recursive: true, force: true }));
+  const [first, second] = refs(send("workbuddy", "/v2/chat/completions", chat(3), data));
+  for (const lang of ["zh", "en"] as const) {
+    const schema = platformToolsFor(lang)[0].inputSchema.properties.ids;
+    assert.equal(schema.minItems, 1);
+    assert.match(schema.description, /\["IMG-\d{3}-[A-F0-9]{24}"\]/);
+    assert.doesNotMatch(schema.description, /"IMG-\d{3}"/);
+    const fetch = (ids?: string[]) => callPlatformTool("workbuddy", "cam_view_image", { lang, ids }, data, undefined, {});
+    for (const result of [fetch(), fetch([])]) {
+      assert.equal(result.isError, true);
+      assert.match(result.content[0].text, /ids/);
+    }
+    const short = fetch(["IMG-001"]);
+    assert.equal(short.isError, true);
+    assert.match(short.content[0].text, lang === "zh" ? /IMG-001.*占位文字.*后缀/ : /IMG-001.*suffix.*placeholder/);
+    const mixed = fetch([first, "IMG-001", second]);
+    assert.equal(mixed.isError, false);
+    assert.deepEqual(mixed.content.map((part: Json) => part.data ?? part.text), [
+      fetch([first]).content[0].text, red, short.content[0].text, fetch([second]).content[0].text, blue,
+    ]);
+  }
+});
+
 test("disk cleanup preserves the only fetchable image and its id", async (t) => {
   const data = root();
   t.after(() => rmSync(data, { recursive: true, force: true }));
@@ -439,6 +464,15 @@ test("chat completions: deduplicated '[Image unchanged]' tool fetches are restor
   assert.equal(step3.report.restoredFetches, undefined);
   const oldTool = step3.json.messages.find((m: Json) => m.role === "tool");
   assert.ok(oldTool.content.every((part: Json) => part.type === "text"));
+  assert.equal(oldTool.content[0].text, step2.json.messages.at(-1).content[0].text);
+  assert.match(oldTool.content[1].text, /now omitted/);
+  const extra = structuredClone(turn3);
+  (extra.messages.at(-3)!.content as Json[])[1].text += "\nA separate tool message";
+  const extraOut = send("workbuddy", "/v2/chat/completions", extra, data, "wb-dedupe");
+  assert.deepEqual(extraOut.json.messages.at(-3), extra.messages.at(-3));
+  forged.messages.push({ role: "user", content: "thanks" });
+  const oldForged = send("workbuddy", "/v2/chat/completions", forged, data, "wb-dedupe");
+  assert.deepEqual(oldForged.json.messages.at(-2), forged.messages.at(-2));
 });
 
 test("gemini: fetched copies preceded by <untrusted_context> inside functionResponse.response.output are kept on the current turn and omitted on the next", (t) => {
@@ -589,6 +623,7 @@ test("gemini: Antigravity offloaded '[Resource offloaded to file://...]' MCP ima
   const laterMixed = send("antigravity", path, mixed, data);
   assert.deepEqual(counts(laterMixed), [3, 3]);
   assert.deepEqual(laterMixed.json.request.contents.at(-2).parts[0].functionResponse.parts, []);
+  assert.match(laterMixed.json.request.contents.at(-2).parts[0].functionResponse.response.output, /now omitted/);
   assert.equal(laterMixed.report.restoredFetches, undefined);
 
   // Turn 3: earlier offloaded fetch must NOT re-inject images, while keeping cleaned output stable for caching.
@@ -614,5 +649,8 @@ test("gemini: Antigravity offloaded '[Resource offloaded to file://...]' MCP ima
   });
   const turn2FetchInTurn3 = turn3.json.request.contents[withOffloadedFetch.request.contents.length - 1].parts[0].functionResponse;
   assert.equal(turn2FetchInTurn3.parts, undefined);
-  assert.equal(turn2FetchInTurn3.response.output, fnRestored.response.output);
+  assert.ok(turn2FetchInTurn3.response.output.startsWith(fnRestored.response.output + "\n"));
+  assert.match(turn2FetchInTurn3.response.output, /now omitted/);
+  assert.doesNotMatch(fnRestored.response.output, /now omitted/);
+  assert.deepEqual(send("antigravity", path, turn3Body, data).json, turn3.json);
 });

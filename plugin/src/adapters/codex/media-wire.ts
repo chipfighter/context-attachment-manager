@@ -6,6 +6,7 @@ import type { AudioCall, AudioGroup, AudioView } from "../../core/media/types.ts
 import { clipLimits, planWindow, type WindowGroup } from "../../core/media/window.ts";
 import { videoMarker, videoReference, type VideoGroup } from "./video-group.ts";
 import { nativeVideoPositions } from "./video-native.ts";
+import { scriptHeader } from "./tool-result.ts";
 
 type Json = Record<string, any>;
 export type MediaGroup = (AudioGroup & {kind?: "audio"}) | VideoGroup;
@@ -66,7 +67,7 @@ function inspect(input: Json[], bindings: Binding[]) {
   const videoRows = nativeVideoPositions(input);
   let unknownMedia = videoRows.size>0, boundary = -1;
   function visit(v: unknown) {
-    if (typeof v === "string" && v.includes("CAM-")) {
+    if (counts.size && typeof v === "string" && v.includes("CAM-")) {
       for (const [token] of v.matchAll(/CAM-(?:AUDIO|VIDEO)-[a-f0-9]{32}/g)) {
         if (counts.has(token)) counts.set(token, counts.get(token)! + 1);
       }
@@ -113,7 +114,7 @@ function matches(output: Json[], marker: string) {
   if (!output.length || output.length > 3 || output.at(-1)?.text !== marker ||
       !output.every(p => p?.type === "input_text" && typeof p.text === "string")) return false;
   if (output.length === 1) return true;
-  if (!/^Script completed(?:\r?\nWall time:? \d+(?:\.\d+)? seconds?\r?\nOutput:)?\s*$/.test(output[0].text)) return false;
+  if (!scriptHeader.test(output[0].text)) return false;
   if (output.length === 2) return true;
   if (output[1].text.length > 1024 || /CAM-(AUDIO|VIDEO)-/.test(output[1].text)) return false;
   try {
@@ -235,17 +236,17 @@ function render(value: string | Json[], b: Binding, restore: Restore, available:
 }
 
 const failures = {
-  position: "Audio unavailable. Could not verify this result.",
-  access: "Audio unavailable. Access or recording could not be verified.",
-  expired: "Audio unavailable. Reference expired.",
-  limit: "Audio unavailable. Request limit reached. Try a shorter range.",
-  media: "Audio unavailable. Existing media size unknown.",
+  position: "Could not verify the original tool call and result.",
+  access: "Could not verify project access or the saved snapshot.",
+  expired: "Replay ticket expired.",
+  limit: "Request limit reached. Try a shorter range.",
+  media: "Existing media or files prevent attaching project clips in this request.",
 };
 
 // Only replace this action's own marker. Preserve logs, native media,
 // unrelated history and any unknown fields even on an ambiguous result.
 function unavailable(value: string | Json[], group: MediaGroup, reason: keyof typeof failures) {
-  const text = group.kind==="video"?failures[reason].replace("Audio","Video").replace("recording","snapshot"):failures[reason];
+  const text = (group.kind === "video" ? "Video" : "Audio") + " unavailable. " + failures[reason];
   const marker = audioMarker(group);
   const output = parts(value);
   const i = output.findIndex(p => p?.type === "input_text" && p.text === marker);
@@ -257,11 +258,10 @@ function unavailable(value: string | Json[], group: MediaGroup, reason: keyof ty
   if (Array.isArray(value)) return { output: [...output, textPart(text)], bytes: size(textPart(text)) + Number(output.length > 0) };
 }
 
-function invalid(b: Binding, before: Index, after: Index, rejected: Set<Binding>) {
+function misplaced(b: Binding, before: Index, after: Index, rejected: Set<Binding>) {
   const at = before.positions.get(b.call.call);
-  if (!at || at[0] <= before.boundary || rejected.has(b) || !pair(before, b) ||
-      (before !== after && !pair(after, b))) return "position";
-  if (before.unknownMedia || after.unknownMedia) return "media";
+  return !at || at[0] <= before.boundary || rejected.has(b) || !pair(before, b) ||
+    (before !== after && !pair(after, b));
 }
 
 type Price = Pick<WindowGroup, "cost" | "decoded" | "frames" | "pixels">;
@@ -294,13 +294,16 @@ function schedule(state: AudioWindow, groups: WindowGroup[], available: number, 
 export function projectAudio(original: Json[], sent: Json[], bindings: Binding[], restore: Restore, available: number,
     state?: AudioWindow, target = available) {
   const result = { input: sent, groups: 0, clips: 0, bytes: 0, decoded: 0, frames: 0, pixels: 0, missing: bindings.length,
-    omitted: 0, reason: "keep", expires: Infinity, next: undefined as AudioWindow | undefined };
-  if (!bindings.length) return result;
+    omitted: 0, reason: "keep", unknownMedia: true, expires: Infinity, next: undefined as AudioWindow | undefined };
+  // Discovery and delivery must agree even on the first request, before
+  // there is a receipt. A failed inspection cannot enable a new lease.
   let before: Index, after: Index;
   try {
     before = inspect(original, bindings);
     after = original === sent ? before : inspect(sent, bindings);
   } catch { return result; }
+  result.unknownMedia = before.unknownMedia || after.unknownMedia;
+  if (!bindings.length) return result;
   const ordered = bindings.toSorted((a, b) => a.call.cutoff - b.call.cutoff);
   const rejected = conflicts(before, ordered).union(conflicts(after, ordered));
   let remaining = limit;
@@ -321,7 +324,7 @@ export function projectAudio(original: Json[], sent: Json[], bindings: Binding[]
     if (slots.length !== 1) continue;
     const pos = slots[0], id = b.group.receipt;
     if (after.videoRows.has(pos) || before.positions.get(b.call.call)?.some(i=>before.videoRows.has(i))) continue;
-    const issue = invalid(b, before, after, rejected);
+    const issue = misplaced(b, before, after, rejected) ? "position" : result.unknownMedia ? "media" : undefined;
     if (!issue && state?.exited.has(id) && state.confirmed.has(id)) {
       // The original position stays stable even after ticket expiry.
       omit(pos, b.group);

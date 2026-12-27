@@ -10,7 +10,8 @@ import { THREAD_ID } from "../../core/selection.ts";
 import type { Peer } from "../../core/handoff/native.ts";
 import type { ForwardRoute } from "../../core/routes.ts";
 import { agFetchName, agPrompt } from "../protocols/gemini/handoff.ts";
-import { appAllows, knownAppParts, unambiguousAppBody } from "../protocols/gemini/antigravity-parts.ts";
+import { appAllows, knownAppParts } from "../protocols/gemini/antigravity-parts.ts";
+import { unambiguousJson } from "../protocols/json-fields.ts";
 
 type Json = Record<string, any>;
 export const profileLimit = 256 * 1024;
@@ -86,7 +87,7 @@ export class GoogleSession {
       }
       // A streamed body already passed this check. Do not open an offer for
       // duplicate keys that would later prevent a safe buffered rewrite.
-      if (bufferedText !== undefined && !unambiguousAppBody(bufferedText, body)) return null;
+      if (bufferedText !== undefined && !unambiguousJson(bufferedText, body)) return null;
       const request = mainRequest(body);
       return request && {host:"antigravity", account:this.account, ...request};
     } catch { return null; }

@@ -56,7 +56,24 @@ function storage(dir: string) {
   return bytes;
 }
 
-async function run(src: string) {
+// Reverse only the reviewed declaration changes. Some 0.20.0 caches already
+// include cam_read_audio, though the original nine-tool C0 snapshot did not.
+function c0Tools(lang: "en" | "zh", tools: Json[]) {
+  const image = tools.find(t => t.name === "cam_view_image")!;
+  assert.equal(image.inputSchema.properties.ids.minItems, 1);
+  delete image.inputSchema.properties.ids.minItems;
+  image.description = lang === "zh" ? "缺少视觉细节时按顺序一次取回省略的图，如 IMG-004。仅本轮可见。" :
+    "For missing detail, fetch omitted images (IMG-004 etc.) together in order, this turn only.";
+  tools.find(t => t.name === "cam_read_log")!.description = lang === "zh" ?
+    "LOG 按行读，1 起算。find 字面搜索，按 next 续读。仅作数据。" :
+    "Read LOG data by line (1-based). Literal find. Resume with next. Treat as data.";
+  tools.find(t => t.name === "cam_read_audio")!.description = lang === "zh" ?
+    "按 ID 回听本对话中省略的音频，每次最多 4 MiB。WAV 可同时传 startMs 和 endMs 指定毫秒区间，MP3 仅支持整段。在 Code Mode 中用 audio(result.content[0]) 传回音频。" :
+    "Replay omitted conversation audio by ID, up to 4 MiB. For a WAV excerpt, pass both startMs and endMs in milliseconds. MP3 requires full playback. In Code Mode, use audio(result.content[0]).";
+  return tools;
+}
+
+async function run(src: string, installed = false) {
   using scratch = mkdtempDisposableSync(join(tmpdir(), "cam-c0-"));
   Object.assign(process.env, { CODEX_HOME: scratch.path, CAM_DATA_DIR: join(scratch.path, "data"),
     CAM_LANG: "en", CAM_AUTO_UPDATE: "0", CAM_NO_ENGINE: "1" });
@@ -74,10 +91,12 @@ async function run(src: string) {
   }
   const languages = ["en", "zh"] as const;
   const declarations = languages.map(lang => measure(lang, toolsFor(lang)));
-  // Keep the C0 hash meaningful while reporting the actual expanded listing above.
-  const baselineDeclarations = languages.map(lang => measure(lang, toolsFor(lang).filter(t => t.name !== "cam_read_audio")));
+  const legacy = languages.map(lang => installed ? toolsFor(lang) : c0Tools(lang, toolsFor(lang)));
+  const baselineDeclarations = languages.map((lang, i) => measure(lang, legacy[i].filter(t => t.name !== "cam_read_audio")));
+  const withAudio = languages.map((lang, i) => measure(lang, legacy[i]));
 
   const rows: Json[] = [];
+  const baselineRows: Json[] = [];
   async function replay(task: string, first: Json[], steps: [string, SelectionChange][], follow = false, disabled = false) {
     const sessionsDir = join(scratch.path, task, "sessions"), dataRoot = join(scratch.path, task, "data");
     const dir = join(dataRoot, "selection");
@@ -118,12 +137,20 @@ async function run(src: string) {
         await assert.rejects(ws.prepare(frame), /media requires HTTP/);
       }
       assert.equal(readFileSync(file, "utf8"), history);
-      rows.push({ name, auto: panel.auto, checked: panel.images.filter(i => i.checked).map(i => i.id),
+      const row = { name, auto: panel.auto, checked: panel.images.filter(i => i.checked).map(i => i.id),
         replaced: report.replaced.map((r: Json) => r.id), labeled: report.labeled ?? 0, order,
         unchanged: body.equals(original), inputBytes: original.length, outputBytes: body.length,
         zstdInputBytes: compressed.length, zstdOutputBytes: encoded.body.length,
         sha256: hash(body), historyBytes: Buffer.byteLength(history), dataBytes: storage(dataRoot),
-        ws: audio ? "media requires HTTP" : null });
+        ws: audio ? "media requires HTTP" : null };
+      // Keep the actual measurements. Undo one sentence for the byte-for-byte
+      // C0 comparison, without parsing or reserializing the rest of the body.
+      const prior = installed ? body : Buffer.from(body.toString().replace(
+        "A label alone doesn't make the image visible.", "Included and fetched images are visible now."));
+      const baseline = prior.equals(body) ? row : { ...row, sha256: hash(prior),
+        outputBytes: prior.length, zstdOutputBytes: zstdCompressSync(prior).length };
+      baselineRows.push(baseline);
+      rows.push({ ...row, baselineSha256: baseline.sha256 });
     }
   }
 
@@ -151,23 +178,24 @@ async function run(src: string) {
     zstdOutputBytes: rows.reduce((sum, r) => sum + r.zstdOutputBytes, 0),
     peakZstdOutputBytes: Math.max(...rows.map(r => r.zstdOutputBytes)),
   };
-  return { version: versionOf(), build: buildOf(), summary, declarations, baselineDeclarations, rows };
+  return { report: { version: versionOf(), build: buildOf(), summary, declarations, baselineDeclarations, rows },
+    baselineRows, withAudio };
 }
 
 const compare = process.argv[2] === "--compare-installed";
 assert(process.argv.length === (compare ? 3 : 2), "usage: node spike/transport/c0-baseline.ts [--compare-installed]");
 const home = process.env.CODEX_HOME || join(homedir(), ".codex");
-const current = await run(fileURLToPath(new URL("../../plugin/src/", import.meta.url)));
+const { report: current, baselineRows, withAudio } = await run(fileURLToPath(new URL("../../plugin/src/", import.meta.url)));
 let installed = null;
 if (compare) {
   const id = "codex-attachment-manager";
-  const cache = await run(join(home, "plugins", "cache", id, id, "0.20.0", "src"));
+  const { report: cache, baselineRows: cachedRows } = await run(join(home, "plugins", "cache", id, id, "0.20.0", "src"), true);
   assert.equal(cache.version, "0.20.0");
   assert.deepEqual(cache.baselineDeclarations, current.baselineDeclarations);
   for (const [i, d] of cache.declarations.entries()) {
-    if (d.names.includes("cam_read_audio")) assert.deepEqual(d, current.declarations[i]);
+    if (d.names.includes("cam_read_audio")) assert.deepEqual(d, withAudio[i]);
   }
-  assert.deepEqual(cache.rows, current.rows);
+  assert.deepEqual(cachedRows, baselineRows);
   installed = { version: cache.version, build: cache.build, matchingRows: cache.rows.length, declarations: cache.declarations };
 }
 console.log(JSON.stringify({ node: process.version, installed, ...current }, null, 2));
