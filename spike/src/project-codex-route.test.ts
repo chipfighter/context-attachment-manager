@@ -8,7 +8,6 @@ import { mkdirSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { join } from "node:path";
 import { Readable, type Duplex } from "node:stream";
-import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
 import { PLUGIN_ID } from "../../plugin/src/adapters/codex/install.ts";
 import { WsDecoder, wsFrame } from "../../plugin/src/core/engine/ws-frames.ts";
@@ -16,7 +15,7 @@ import { setHandoff } from "../../plugin/src/core/handoff/store.ts";
 import { selectionDirOf } from "../../plugin/src/core/paths.ts";
 import { ProjectStore } from "../../plugin/src/core/project/store.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
-import { engineHealth } from "../../plugin/src/engine.ts";
+import { projectProxyReady } from "./project-proxy-ready.ts";
 import { callProjectTool } from "../../plugin/src/project-tools.ts";
 import { systemEnv } from "../transport/v20-replay-host.ts";
 import { engineTestPort } from "./proxy-test-ports.ts";
@@ -166,11 +165,7 @@ test("project identity follows production Codex HTTP and WebSocket turns", { tim
 
   const other = randomUUID();
   try {
-    for (let n = 0; ; n++) {
-      if ((await engineHealth(port, 400, undefined, w.root))?.pid === child.pid) break;
-      assert(n < 90 && child.exitCode === null, "local project proxy unavailable");
-      await sleep(100);
-    }
+    await projectProxyReady(child,port,w.root);
     http.ask("Request project access.");
     await post(http, "composer");
     await call(http, "enroll");

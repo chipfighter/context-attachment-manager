@@ -18,6 +18,8 @@ Two local SDK sessions use a blue circle and a red square to demonstrate overwri
 
 ## Open the project
 
+In WSL, keep the CAM checkout and Node on the Linux file system for faster startup. Windows and WSL use separate directory identities and data roots. A grant on one side does not authorize a path on the other.
+
 With Node.js 24+, open **your own interactive terminal** outside the agent. Start in the project folder and substitute the absolute path to CAM's source.
 
 ```sh

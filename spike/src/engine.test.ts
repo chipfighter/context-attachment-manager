@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { buildOf, compareVersions, countClaudeInPs, countClaudeProcesses, countCodexInPs, countCodexProcesses, engineHealth, ensureEngine, isEngineHealth, shouldReplace, watchForClients, type Health } from "../../plugin/src/engine.ts";
+import { buildOf, compareVersions, countClaudeInPs, countClaudeProcesses, countCodexInPs, countCodexProcesses, engineHealth, engineStartupMs, ensureEngine, isEngineHealth, shouldReplace, watchForClients, type Health } from "../../plugin/src/engine.ts";
 import { selectionDirOf } from "../../plugin/src/core/paths.ts";
 import { readRequestStats, recordRequest } from "../../plugin/src/core/request-stats.ts";
 import { autoDefaultSince, writeSelection } from "../../plugin/src/core/selection.ts";
@@ -124,6 +124,16 @@ test("only different code of a newer version replaces a running engine; the same
   assert.equal(shouldReplace(running(), { build: "bbb", version: "0.1.0" }), true, "an engine from before v0.1-3");
   assert.ok(compareVersions("0.10.0", "0.9.1") > 0);
   assert.equal(compareVersions("1.2.3-beta.1", "1.2.3"), 0);
+});
+
+test("only WSL drive mounts get extra engine startup time", () => {
+  const wsl = "6.6.87.2-microsoft-standard-WSL2";
+  assert.equal(engineStartupMs("/mnt/d/plugin/src","linux",wsl),20_000);
+  assert.equal(engineStartupMs("/mnt/C/plugin/src","linux","4.4.0-Microsoft"),20_000);
+  assert.equal(engineStartupMs("/mnt/data/plugin/src","linux",wsl),8_000);
+  assert.equal(engineStartupMs("/home/test/plugin/src","linux",wsl),8_000);
+  assert.equal(engineStartupMs("/mnt/d/plugin/src","linux","6.8.0-generic"),8_000);
+  assert.equal(engineStartupMs("D:\\plugin\\src","win32","10.0"),8_000);
 });
 
 test("a newer engine takes over the port at once; the old one exits after the request it was serving", async (t) => {

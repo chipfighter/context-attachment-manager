@@ -327,6 +327,7 @@ test("Codex update resolves annotated and lightweight release tags to peeled com
       process.exit(0);
     }
     if (args[0] === "plugin" && args[1] === "list") {
+      if (args[2] !== "--marketplace" || args[3] !== "codex-attachment-manager" || args[4] !== "--json") process.exit(2);
       console.log(JSON.stringify({ installed: [{ pluginId: "codex-attachment-manager@codex-attachment-manager", version: state.installedVersion, marketplaceSource: { sourceType: "git", source: ${JSON.stringify(repo)} } }] }));
       process.exit(0);
     }

@@ -249,6 +249,9 @@ HTTP、完整 WebSocket 请求和 MCP 回听共用[主任务身份检查](../plu
 
 ## 安装、更新与本机状态
 
+- 在 Windows 上从源码重新执行 `cam install` 时，先检查本地市场路径、启用状态、Codex 所报版本和[缓存文件](../plugin/src/adapters/codex/plugin-cache.ts)是否全部一致。匹配时复用副本，仍要启动 MCP 自检并核对运行引擎。缺失、多余或改动的文件均不能复用。查询已装版本时仅查询 CAM 市场，避免等待无关的远程市场。用[缓存测试](../spike/src/plugin-cache.test.ts)和[真实 CLI 的隔离安装](../spike/src/plugin-smoke.ts)验证。
+- [引擎启动](../plugin/src/engine.ts)默认最多等待 8 秒。WSL 在 `/mnt/<盘符>/` 中加载 Windows 上的插件时，启动上限为 20 秒。收到可用状态立即继续。此项不延长单次模型请求或媒体读取的时限。WSL 内建议把源码和运行时放在 Linux 文件系统。
+
 - [Codex 安装](../plugin/src/adapters/codex/install.ts)管理插件缓存，[setup.ts](../plugin/src/adapters/codex/setup.ts)负责路由与配置。启用后切换供应商会触发有限次重接。更新时[Codex 适配器](../plugin/src/adapters/codex/update.ts)将本项目 GitHub 市场的 `ref` 固定到发布提交，失败时先检查该值是否仍由 CAM 管理。[Claude 适配器](../plugin/src/adapters/claude/update.ts)通过 Claude 插件命令更新，市场引用发布标签。不能把两端的规则互换。
 - [路径](../plugin/src/core/paths.ts)统一解析 CAM 数据目录。桌面选择与原始记录分开。无面板代理可在 `platforms/` 下缓存会话索引、原图和引用。[缓存清理](../plugin/src/core/disk-cache.ts)的像素指纹预算不适用于仍有引用的原图。交接索引在 `state/handoff/`，保存本地密钥、开关和核验引用，不复制整份对话或素材库。
 - [用量](../plugin/src/core/usage.ts)按本地日记录最近 30 天的汇总。[诊断日志](../plugin/src/core/diagnostic-log.ts)单独轮转。[doctor](../plugin/src/doctor.ts)用于排查安装与运行状态。统计缺失不能当作零，面板估算不能代替实测。

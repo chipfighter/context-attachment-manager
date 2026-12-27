@@ -6,16 +6,17 @@ import { once } from "node:events";
 import { readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import test from "node:test";
-import { engineHealth } from "../../plugin/src/engine.ts";
+import { engineStartupMs } from "../../plugin/src/engine.ts";
+import { projectProxyReady } from "./project-proxy-ready.ts";
 import { callReviewedClaudeTool } from "../../plugin/src/mcp-claude.ts";
 import { setHandoff } from "../../plugin/src/core/handoff/store.ts";
 import { engineTestPort } from "./proxy-test-ports.ts";
 import { workspace, choose, images, notes, inspect, question, tool, type Client } from "./visual-fixtures.ts";
 
 type Json = Record<string, any>;
-test("proxy restart, Codex → Claude → Codex, scoped controls and revocation during a thinking retry", { timeout: 30_000 }, async t => {
+test("proxy restart, Codex → Claude → Codex, scoped controls and revocation during a thinking retry",
+    { timeout: Math.max(30_000,2 * engineStartupMs() + 10_000) }, async t => {
   const w = workspace(t);
   const calls: {host:string; body:Json}[] = [];
   let rejectNext = false;
@@ -45,13 +46,7 @@ test("proxy restart, Codex → Claude → Codex, scoped controls and revocation 
     windowsHide:true,stdio:"ignore",
   });
   let engine = createEngine();
-  const ready = async () => {
-    for(let i=0; i<50; i++) {
-      if ((await engineHealth(port,500,undefined,w.root))?.pid === engine.pid) return;
-      await sleep(100);
-    }
-    assert.fail("local engine unavailable");
-  };
+  const ready = () => projectProxyReady(engine,port,w.root);
   const close = async () => {
     if(engine.exitCode !== null || engine.signalCode !== null) return;
     const ended = once(engine,"exit");

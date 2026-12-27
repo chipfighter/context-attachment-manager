@@ -8,11 +8,10 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import test from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import { decodeBody } from "../../plugin/src/core/engine/transport.ts";
 import { ProjectStore } from "../../plugin/src/core/project/store.ts";
 import { ANTIGRAVITY_GOOGLE_ENDPOINT, registerRoute, routeBaseUrl } from "../../plugin/src/core/routes.ts";
-import { engineHealth } from "../../plugin/src/engine.ts";
+import { projectProxyReady } from "./project-proxy-ready.ts";
 import { sample } from "../transport/astra-clips.ts";
 import { actions, audioView, file, hash, seed, slot, tool, videoView } from "./project-ag-fixtures.ts";
 import { inspectRequest } from "./project-ag-wire.ts";
@@ -85,8 +84,7 @@ test("App project goes from pending to a fresh-session read, publish and revocat
     windowsHide: true, stdio: ["pipe", "pipe", "ignore"], env: { ...env, CAM_HOST: "antigravity" }
   });
   try {
-    for (let i = 0; i < 60 && (await engineHealth(port, 300, undefined, w.root))?.pid !== engine.pid; i++) await sleep(100);
-    assert.equal((await engineHealth(port, 500, undefined, w.root))?.pid, engine.pid);
+    await projectProxyReady(engine,port,w.root);
     const route = registerRoute({ platform: "antigravity", baseUrl: ANTIGRAVITY_GOOGLE_ENDPOINT }, w.root);
     const base = routeBaseUrl(port, route.id).replace("localhost", "127.0.0.1");
     async function post(path: string, body: Json) {

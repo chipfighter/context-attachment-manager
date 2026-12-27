@@ -6,6 +6,7 @@
 // Input: a Codex command line (CODEX_CLI_PATH, a desktop app's copy, or codex on PATH); [--port 17893] for the test
 // engine. Output: a JSON summary on stdout, exit code 1 when a check fails; the app-server's stderr in the temp folder.
 
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -69,6 +70,16 @@ async function main(): Promise<boolean> {
     }
     summary.engine = health ? { pid: health.pid, port: health.port, waitedMs: Date.now() - begun } : null;
     checks.engineStarted = !!health;
+    if (process.platform === "win32" && health) {
+      // The existing MCP process keeps the installed folder open. A copy
+      // that is already exact should pass activation without plugin add.
+      const rerun = spawnSync(process.execPath, [join(root,"plugin/src/cam.ts"),"install","--port",String(port)], {
+        env:{...env,CODEX_CLI_PATH:cli,CAM_LANG:"en",CAM_AUTO_UPDATE:"0"},
+        encoding:"utf8",windowsHide:true,timeout:60_000,
+      });
+      checks.liveCacheReused = rerun.status === 0 && rerun.stdout.includes("Verified and reused the matching plugin copy");
+      checks.liveEnginePreserved = (await engineHealth(port))?.pid === health.pid;
+    }
   } finally {
     await server.stop();
     // The engine outlives the MCP server (v0.12: on Windows too, started outside its job).

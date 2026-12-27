@@ -18,6 +18,8 @@ node spike/src/project-demo.ts
 
 ## 打开项目
 
+在 WSL 中运行时，建议把 CAM 源码和 Node 放在 Linux 文件系统。Windows 和 WSL 使用各自的目录身份与数据目录，不能把两边的路径当成同一项目授权。
+
 准备 Node.js 24 或更高版本。请**自己打开独立的交互终端**，进入要共享的项目文件夹。把示例路径换成 CAM 源码的绝对路径。
 
 ```sh

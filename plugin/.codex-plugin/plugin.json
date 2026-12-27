@@ -1,6 +1,6 @@
 {
   "name": "codex-attachment-manager",
-  "version": "0.22.0-preview.2",
+  "version": "0.22.0-preview.4",
   "description": "Manage multimodal context in Codex. Retrieve images, replay audio and search logs. Optionally share selected file versions and decisions with authorized agents in the same local project.",
   "author": {
     "name": "chipfighter"

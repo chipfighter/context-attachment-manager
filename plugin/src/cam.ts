@@ -33,7 +33,7 @@ import { dataDir, selectionDirOf } from "./core/paths.ts";
 import { readUsage } from "./core/usage.ts";
 import { doctor } from "./doctor.ts";
 import { handoffEnabled, handoffStore, setHandoff } from "./core/handoff/store.ts";
-import { preservingPluginCache } from "./adapters/codex/plugin-cache.ts";
+import { matchesPluginCache, preservingPluginCache } from "./adapters/codex/plugin-cache.ts";
 import { backupConfig, connectDirectly, planEngine, readConfig, readEnv, useEngine } from "./adapters/codex/setup.ts";
 import { readRoute, registerRoute, routeBaseUrl, routingPort, validateBaseUrl } from "./core/routes.ts";
 import { applyEdits, undoEdits } from "./core/config-edit.ts";
@@ -261,15 +261,25 @@ async function main(): Promise<void> {
     const steps: string[] = [];
     // Install the target version first. Removing first can partially delete a Windows runtime still in use.
     const cacheRoot = join(codexHome(), "plugins", "cache", MARKETPLACE, PLUGIN);
-    preservingPluginCache(cacheRoot, pluginVersion(), () => {
+    // Windows locks a running plugin's folder. Codex may already have
+    // refreshed this local marketplace before the user runs cam install.
+    const version = pluginVersion(), installed = pluginCacheDir(version);
+    const previous = pluginStatus(readConfig());
+    let reuse = false;
+    if (process.platform === "win32" && previous.enabled && previous.marketplace &&
+        samePath(previous.marketplace,repository) && existsSync(installed)) {
+      const {codexPlatform} = await import("./adapters/codex/update.ts");
+      const current = await codexPlatform({cli,anySource:true}).inspect().catch(()=>null);
+      reuse = !!current?.eligible && current.version === version && matchesPluginCache(join(repository,"plugin"),installed);
+    }
+    if (!reuse) preservingPluginCache(cacheRoot, version, () => {
       const registered = pluginStatus(readConfig()).marketplace;
       if (registered && !samePath(registered, repository)) { codex(cli, ["plugin", "marketplace", "remove", MARKETPLACE]); steps.push(t("cli.step.oldMarketplace")); }
       if (!registered || !samePath(registered, repository)) { codex(cli, ["plugin", "marketplace", "add", repository]); steps.push(t("cli.step.addMarketplace")); }
       codex(cli, ["plugin", "add", PLUGIN_ID]);
     });
-    steps.push(t("cli.step.install"));
+    steps.push(t(reuse ? "cli.step.reuse" : "cli.step.install"));
     if (handoffEnabled(dataDir())) steps.push(t("cli.handoff.enabled"));
-    const installed = pluginCacheDir(pluginVersion());
     const test = await selfTest(installed);
     if (!test.ok) throw new Error(t("cli.selfTest.failed", { error: test.error ?? "" }));
     steps.push(t("cli.step.selfTest", { tools: test.tools.join(t("cli.list")) }));

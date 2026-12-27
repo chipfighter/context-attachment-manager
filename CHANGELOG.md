@@ -11,6 +11,11 @@ When a version is released, its section here becomes the GitHub release notes.
 - Connect Codex, Claude Code, Gemini in Antigravity App or a Node.js host using `connectProject()`. Delivery varies by client. Claude Code can save an audio attachment locally without sending playable audio to the model. [Client setup and limitations](docs/projects.md)
 - Project access starts off. Existing conversation controls and automatic PNG handoff have separate settings. Revoking access cannot recall copies already delivered.
 
+### Local installation
+
+- On Windows, `cam install` can reuse an enabled local plugin when Codex already has the requested version and every packaged file matches. This avoids replacing a locked directory and still runs the plugin self-test.
+- Allow more time for the engine to start when WSL loads the plugin from a Windows drive under `/mnt`. Local request timeouts are unchanged.
+
 ## [0.21.3] - 2026-12-27
 
 Codex can compare recently replayed clips together. If it gets stuck asking for the same material, CAM can stop sending extra copies and return a short status.

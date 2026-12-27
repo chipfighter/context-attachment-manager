@@ -12,7 +12,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
-import { tmpdir } from "node:os";
+import { release, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, resolve } from "node:path";
 import { json } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
@@ -379,6 +379,13 @@ export function codexRegistration(root: string, home: string, port: number, pid:
 }
 
 type EngineOptions = { port?: number; waitMs?: number; extraArgs?: string[]; dir?: string; force?: boolean; client?: string; patienceMs?: number };
+
+// Loading the module tree across a WSL drive mount can take over 10 s.
+// Only extend the startup deadline. A healthy listener still returns at once.
+export function engineStartupMs(dir = here, platform = process.platform, kernel = release()) {
+  return platform === "linux" && /microsoft/i.test(kernel) && /^\/mnt\/[a-z](?:\/|$)/i.test(dir) ? 20_000 : 8_000;
+}
+
 export async function ensureEngine(options: EngineOptions = {}) {
   const result = await ensureProcess(options);
   const health = result.health;
@@ -422,7 +429,7 @@ async function ensureProcess(options: EngineOptions): Promise<{ state: EngineSta
   if (initial.kind === "busy") return { state: "busy", health: null };
   if (initial.kind === "engine" && !replacementBuild(initial.health)) return { state: "running", health: initial.health };
 
-  const waitMs = options.waitMs ?? 8000;
+  const waitMs = options.waitMs ?? engineStartupMs(dir);
   let unlock = takeStartLock(root);
   if (!unlock) {
     const deadline = Date.now() + WMI_START_MS + waitMs;
