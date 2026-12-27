@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -89,10 +90,13 @@ async function runBrowser(profile: string) {
   }
 }
 
-test("video review is opt-in and thread-local, seeks both cuts, and discards stale replies", { skip: !enabled, timeout: 90000 }, async () => {
+test("video review is opt-in and thread-local, seeks both cuts, and discards stale replies", { skip: !enabled, timeout: 90000 }, async t => {
   const bank = fixture();
-  using dir = mkdtempDisposableSync(join(tmpdir(), "cam-panel-"));
-  await using browser = await runBrowser(dir.path);
+  const profile = mkdtempSync(join(tmpdir(), "cam-panel-"));
+  // Chrome's Windows profile can contain read-only files and short-lived
+  // locks. The async remover handles these per file after Browser.close.
+  t.after(() => rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 }));
+  await using browser = await runBrowser(profile);
   const { send, evaluate, until } = browser;
   const viewport = (width: number, height: number) => send("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor:1, mobile:false});
   const screenshot = async (name: string) => {
