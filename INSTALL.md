@@ -276,7 +276,7 @@ For automatic selection on a main Codex task, CAM targets **32 MiB** for a full 
 
 When possible, CAM keeps the latest five groups of tool screenshots. If those cannot fit, it keeps the latest complete group and chooses among the others. Pins and originals the agent has just requested remain available. CAM remembers confirmed omissions across reconnects. The agent can request an original again by ID.
 
-If a full replay still exceeds the target, CAM can replace older, verified command or test logs with numbered excerpts when the Codex task has access to `cam_read_log`. Ask for the relevant test or measurement in your own words. Codex can retrieve a line range or search for literal text in that task. The latest result stays intact. Logs do not raise the input limits.
+If a full replay still exceeds the target, CAM can replace older, verified command or test logs with numbered excerpts when the Codex task has access to `cam_read_log`. Ask for the relevant test or measurement in your own words. Codex can retrieve a line range or search for literal text in that task. A successful search with no match returns `matched=false`. For a long line, the first page includes the match. The latest result stays intact. Logs do not raise the input limits.
 
 If space is still tight, CAM may fold an older copy of a screenshot the agent retrieved earlier in the same turn. It rechecks access to the original and the retrieval tool on each full replay. Pinned and recently retrieved images stay visible. Restart Codex after upgrading so it can discover the new tool.
 
@@ -399,15 +399,25 @@ If the App already runs separately, quit it and run the previously printed `disc
 
 ### Your data
 
+#### Repeated tool calls
+
+CAM checks for loops in verified Codex reads of images, conversation audio, log pages and authorized project media. For example, after three consecutive reads of the same clip, a fourth request can return a short status without attaching that clip again. A comparison in one result counts as one group. Two alternating groups can trigger this on the fifth request. Asking for a different range, a new version or the next page still works. If you need an explicit recheck, ask in a new message.
+
+The check uses bounded records in the running process. It does not add a media archive, change access permissions or stop the host from making calls. If the client keeps retrying, stop that turn and continue with a new message. Claude Code and compatible Chat Completions clients can also omit excess copies of verified tool results when the same material is present in the request.
+
 #### Conversation audio
 
 In a Codex main thread with Auto-select and the `cam_read_audio` tool available, CAM can replace previous inline audio with references once the conversation advances, even within a turn. After compaction, ask to hear a previous clip again. CAM reads the original from this thread's local history. No project grant is needed. WAV excerpts take both `startMs` and `endMs` (exclusive). A single playback can return up to 4 MiB. MP3 playback requires the whole clip to fit. Mixed video results stay together. If you installed the update while Codex was open, restart it to load the new tool. See the [replay checks](eval/validation/retrieval/native-audio_CN.md).
+
+During consecutive replays, CAM can keep up to two earlier comparison groups alongside the latest one, using up to 8 MiB of additional audio when there is room. In Code Mode, inspect the result type before forwarding it. Send audio blocks with `audio(part)` and text, including duplicate statuses, with `text(part.text)`.
 
 #### Project WAV files
 
 Project file access is opt-in. For signed-in `gpt-6.3-astra` main threads with Auto-select and Code Mode, CAM can offer `cam_listen` and send the requested audio to the official model. Granting access alone does not scan a directory, monitor writes or import old exports.
 
-If Codex is already open when you first grant access, fully quit and reopen it, then resume your task. Codex 0.179.0 can cache an older tool list even in a new thread. Once loaded, ask the model to listen to each export before it overwrites the same WAV. Later you can ask for an earlier take and the current one together. Only versions captured on a managed listen can be recalled this way. Native audio calls can bypass CAM. CAM sends the original recording on each new managed listen. In a long turn, it normally keeps the two most recent groups when the eleventh arrives, along with still-valid comparisons. Older positions retain short references. Ask for a saved take again to hear it at a new position. Switching turns stops automatic replay. This reduces upload size but can increase uncached input tokens.
+If Codex is already open when you first grant access, fully quit and reopen it, then resume your task. Codex 0.179.0 can cache an older tool list even in a new thread. Once loaded, ask the model to listen to each export before it overwrites the same WAV. Later you can ask for an earlier take and the current one together. Only versions captured on a managed listen can be recalled this way. Native audio calls can bypass CAM.
+
+Check that the recording is attached. A playback reference alone carries no sound. A repeated request for the same comparison may return a short status. A new version or interval is checked separately. In a long turn, CAM normally keeps the two most recent groups when the eleventh arrives, along with still-valid comparisons. Older positions retain short references. Ask for a saved take again to hear it at a new position. Switching turns stops automatic replay. This reduces upload size but can increase uncached input tokens.
 
 From a standalone terminal in the checkout, use `./cam media grant <thread-id>` or `.\cam.cmd media grant <thread-id>` on Windows. Choose a main Codex thread in the intended project and confirm the displayed directory. The grant covers that physical directory and its subdirectories for the same Codex profile, user and account. Other main threads in the same project can reuse the grant but cannot browse another thread's versions. Use `status`, `revoke` or `clear` in place of `grant` with the same thread ID. If the original project or thread is gone, `cam media revoke --all` and `cam media clear --all` affect **all local audio projects and accounts** and require confirmation.
 

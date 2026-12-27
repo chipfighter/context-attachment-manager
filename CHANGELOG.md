@@ -2,6 +2,33 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.21.3] - 2026-12-27
+
+Codex can compare recently replayed clips together. If it gets stuck asking for the same material, CAM can stop sending extra copies and return a short status.
+
+### Fixes
+
+- **Repeated reads.** CAM checks for repeated or alternating groups of images, audio, project clips and log pages in the same Codex turn. A new user message, version, range or page can start a fresh comparison. Normal checks no longer get a warning. CAM controls its own results and cannot end a model turn.
+- **Conversation audio.** Edited messages and resumed tasks can recover earlier recordings. After compaction, identical recordings point to their first entry in the list while keeping their individual IDs.
+- **Images and documents.** Image instructions distinguish a label from an attached image. Claude Code and supported Chat Completions requests can omit excess copies when the same images or Claude PDF pages remain in the request.
+- **Log search.** Searches distinguish a valid miss from an unavailable log and show the match even on long lines.
+- **Project media.** Codex gets clearer feedback on invalid ranges and incompatible media. Experimental video playback sizes default pages to fit the pixel budget and supplies continuation parameters. It remains off by default.
+
+### After updating
+
+[Update CAM](https://github.com/chipfighter/context-attachment-manager/blob/v0.21.3/INSTALL.md#update), fully quit your client and reopen it to load the new tools. Existing grants and selections still apply.
+
+<details>
+<summary>Verification and scope</summary>
+
+With a verified series of results, CAM can suppress the fourth identical read, the fifth in an alternating pair, or the seventh in a three-group cycle. Different intervals of silence can have identical audio bytes, so the reader also checks which interval was requested.
+
+Offline checks use synthetic recordings, images, logs and video. A Codex CLI loopback verifies three full replays, two status results and a successful request for a different interval.
+
+In [two controlled comparisons](https://github.com/chipfighter/context-attachment-manager/blob/v0.21.3/eval/validation/retrieval/native-audio_CN.md), Astra requested each of three synthetic recordings once and counted the tones correctly in both Chinese and English. The test allowed one recording per call. These examples do not establish a typical retry rate.
+
+</details>
+
 ## [0.21.2] - 2026-12-27
 
 Large uploads can now share a connection with short messages and model list requests without filling the HTTP/2 write queue.
