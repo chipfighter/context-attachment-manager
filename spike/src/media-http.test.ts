@@ -135,7 +135,8 @@ async function exercise() {
     // references, even though the original on disk is no longer a WAV.
     const clip = { file: "mix.wav", revision: 1, start: 0, end: 0.02 };
     for (let n = 2; n <= 8; n++) {
-      await first.call(n === 8 ? [clip, { ...clip, end: 0.04 }] : [clip]).finish();
+      // Exercise the transport window with different sample ranges.
+      await first.call(n === 8 ? [clip, { ...clip, end: 0.04 }] : [{ ...clip, start: (n - 2) / 1000 }]).finish();
       const sent = await post(port, first.peer, f.request(), n % 2 === 0);
       assert.deepEqual([sent.status, sent.sounds.length, sent.references], n < 8 ? [200, n, 0] : [200, 4, 5]);
       if (n === 8) {

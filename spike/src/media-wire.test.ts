@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { audioMarker, emptyWindow, projectAudio } from "../../plugin/src/adapters/codex/media-wire.ts";
+import type { VideoGroup } from "../../plugin/src/adapters/codex/video-group.ts";
 import type { AudioCall, AudioGroup } from "../../plugin/src/core/media/types.ts";
 import { renderWav } from "../../plugin/src/core/media/wav.ts";
 import { sample } from "../transport/astra-clips.ts";
@@ -123,7 +124,8 @@ test("both request versions must agree with the unique host call and output", ()
   for (const host of [{...binding, output:undefined}, {...binding, output:{...output, output:"lost"}},
       {...binding, item:{...item, input:"different"}}]) {
     const out = projectAudio(input, input, [host], deny, budget);
-    assert.match(JSON.stringify(out.input), /Audio unavailable/);
+    assert.equal(out.unknownMedia, false);
+    assert.match(JSON.stringify(out.input), /Audio unavailable.*original tool call and result/);
   }
   assert.equal(reads, 0);
 });
@@ -137,7 +139,7 @@ test("omitted markers, waits, failed commands and mixed output cannot become rec
     output.output = value;
     const out = projectAudio(input, input, [binding], restore, budget);
     assert.equal(out.missing, 1);
-    assert.match(JSON.stringify(out.input), /Audio unavailable/);
+    assert.match(JSON.stringify(out.input), /Audio unavailable.*original tool call and result/);
     assert.deepEqual(sounds(out.input), []);
   }
 });
@@ -162,17 +164,74 @@ test("independent sequential groups replay, overlapping and interchanged results
   assert.equal(projectAudio(a.input,a.input,[a.binding, extra],restore,budget).groups,0);
 });
 
-test("expired, revoked, incomplete or swapped snapshots leave a generic unavailable result", () => {
+test("failed verification and expiry report distinct reasons without leaking paths", () => {
   const {binding, clips, input, restore} = fixture();
   for (const read of [() => {throw Error("private/take.wav");}, () => clips.slice(1), () => clips.toReversed()]) {
     const out = projectAudio(input,input,[binding],read,budget);
     assert.equal(out.groups, 0);
-    assert.match(JSON.stringify(out.input), /Audio unavailable/);
+    assert.equal(out.unknownMedia, false);
+    assert.match(JSON.stringify(out.input), /Audio unavailable.*project access or the saved snapshot/);
     assert.doesNotMatch(JSON.stringify(out.input), /private|CAM-AUDIO-|input_audio/);
   }
   binding.group.expires = Date.now();
   const expired = projectAudio(input,input,[binding],restore,budget);
-  assert.match(JSON.stringify(expired.input), /expired/);
+  assert.match(JSON.stringify(expired.input), /Replay ticket expired/);
+});
+
+test("discovery checks both inputs for incompatible media even before the first receipt", () => {
+  let reads = 0;
+  const image = {type:"input_image", get image_url(){ reads++; throw Error("deferred"); }};
+  const clean = [{role:"user", content:[image, part("input_audio in prose is not an attachment")]}];
+  const deny = () => { reads++; return []; };
+  for (const input of [[], clean]) {
+    const out = projectAudio(input,input,[],deny,budget);
+    assert.equal(out.unknownMedia, false);
+    assert.equal(out.input, input);
+  }
+  for (const row of [
+    {role:"user", content:[{type:"input_audio", get audio_url(){ reads++; throw Error("deferred"); }}]},
+    {type:"function_call_output", output:[{type:"input_file"}]},
+    {type:"function_call", name:"video_read"},
+    {type:"message", content:[{type:"input_video"}]},
+    null,
+  ]) {
+    const mixed = [row] as Json[];
+    for (const [original, sent] of [[clean,mixed],[mixed,clean],[mixed,mixed]]) {
+      const out = projectAudio(original,sent,[],deny,budget,emptyWindow());
+      assert.equal(out.unknownMedia, true);
+      assert.equal(out.input, sent);
+      assert.equal(out.next, undefined);
+      assert.equal(out.bytes, 0);
+    }
+  }
+  assert.equal(reads, 0);
+});
+
+test("incompatible media explains blocked project results without touching native parts or spending bytes", () => {
+  const {binding, item, output} = fixture();
+  const video: VideoGroup = {kind:"video", receipt:"CAM-VIDEO-"+"a".repeat(32), expires:Date.now()+60000,
+    views:[{version:"v1", revision:1, file:"private/take.mp4", start:0, end:1, count:1}],
+    parts:[part("Attached video")], frames:1, pixels:1, decoded:0, bytes:100};
+  const native = {role:"user", content:[{type:"input_audio", audio_url:"preserve"}]};
+  let reads = 0;
+  for (const group of [binding.group, video]) {
+    const result = {...output, output:audioMarker(group)};
+    const input = [item, result], mixed = [native, ...input];
+    for (const [original,sent] of [[mixed,input],[input,mixed],[mixed,mixed]]) {
+      const out = projectAudio(original,sent,[{...binding,group,output:result}],() => {
+        reads++;
+        return [];
+      },0,emptyWindow());
+      assert.equal(out.unknownMedia, true);
+      assert.deepEqual([out.groups,out.missing,out.bytes,out.next], [0,1,0,undefined]);
+      assert.equal(out.input[0], sent[0]);
+      assert.match(out.input.at(-1)!.output, group===video ? /^Video unavailable/ : /^Audio unavailable/);
+      assert.match(out.input.at(-1)!.output, /existing media.*project clips/i);
+      assert.doesNotMatch(out.input.at(-1)!.output, /private|CAM-|retry|cam_listen|cam_view_clip/i);
+      assert(size(out.input) <= size(sent));
+    }
+  }
+  assert.equal(reads, 0);
 });
 
 test("streaming image getters stay deferred and existing audio/video prevents unknown total size", () => {

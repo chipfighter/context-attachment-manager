@@ -15,6 +15,8 @@ import { PLUGIN_ID } from "../../plugin/src/adapters/codex/install.ts";
 import { callListen, handleAudioRpc, listenDeclaration } from "../../plugin/src/audio-rpc.ts";
 import { MediaStore } from "../../plugin/src/core/media/store.ts";
 import { toolsFor } from "../../plugin/src/mcp-codex.ts";
+import { sample } from "../transport/astra-clips.ts";
+import { audioFixture } from "./media-relay-fixture.ts";
 
 const skip = !["win32", "linux"].includes(process.platform);
 const thread = randomUUID(), turn = randomUUID(), marker = "CAM-AUDIO-" + "e".repeat(32);
@@ -130,12 +132,66 @@ test("invalid arguments, non-main claims and expired listings never reach the en
     ...[{}, { file: "a.mp3" }, { file:"../outside.wav" }, {file:"C:\\test.wav"},
       {...clips[0],wav:"private"}, {...clips[1], revision:0}, {...clips[2],...clips[0]},
       {...clips[2],start:2}, {...clips[0],end:null}].map(c => ({clips:[c]}))]) await denied(args, meta);
+  const reason = async (clip: object, claim: object = meta) =>
+    (await callListen(port, publisher, "zh", {clips:[clip]}, claim)).content[0].text;
+  const generic = await reason(clips[0], {});
+  assert.equal(await reason({file:"../private.wav"}), generic);
+  assert.equal(await reason({...clips[0],start:2,end:1}, {}), generic);
+  assert.match(await reason({...clips[0],start:2,end:1}), /start < end/);
+  assert.match(await reason({...clips[0],revision:0}), /revision.*1/);
+  const conflict = await reason({...clips[0],...clips[2]});
+  assert.match(conflict, /file.*revision.*version/);
+  assert(!conflict.includes("未公开") && !conflict.includes(clips[2].version!));
   const {id} = publisher.current()!;
   const old = new Date(Date.now() - 120_000);
   utimesSync(join(root,"state","media","v1","listeners",id), old, old);
   assert.equal(audioAnnounced(root), false);
   await denied({clips}, meta);
+  assert.equal(await reason({...clips[0],start:2,end:1}), generic);
   assert.equal(hits, 0);
+});
+
+test("WAV range feedback requires an active turn, a verified source and a nonempty sample interval", {skip}, async () => {
+  using dir = mkdtempDisposableSync(join(realpathSync.native(tmpdir()), "cam-audio-feedback-"));
+  using f = audioFixture(dir.path);
+  const turn = f.begin("Listen to mix.wav.");
+  assert((await turn.edit()).commit());
+  const file = "mix.wav";
+  f.save(Buffer.from(sample().data, "base64"));
+  assert.equal(await turn.call([{file:"missing.wav",end:9999}]).listen(), null);
+  assert.equal(await turn.call([{file,revision:99,end:9999}]).listen(), null);
+  for (const end of [9999,1e-9]) {
+    assert.deepEqual(await turn.call([{file,end}]).listen(), {feedback:"audioRange"});
+  }
+  assert.equal(f.status().versions, 0);
+  await turn.call([{file}]).finish();
+  assert.equal(f.status().versions, 1);
+  f.revoke();
+  assert.equal(await turn.call([{file,end:9999}]).listen(), null);
+});
+
+test("audio RPC only translates known signed status codes and never exposes exception details", {skip}, async t => {
+  const { root, grant, publisher, store } = fixture(t);
+  grant();
+  assert(publisher.list());
+  let status = "audioRange";
+  const port = await serve(t, (req, res) => handleAudioRpc(req, res, root, async () => {
+    if (status === "throw") throw Error("audioRange");
+    if (status === "revoke") { store.revoke("all"); return {feedback:"audioRange"}; }
+    return {feedback:status, private:root} as any;
+  }));
+  const invoke = (lang: "zh" | "en" = "en") => callListen(port, publisher, lang, {clips}, meta);
+  const invalid = await invoke();
+  assert(invalid.isError);
+  assert.match(invalid.content[0].text, /omit start and end/);
+  assert(!JSON.stringify(invalid).includes(root));
+  status = "duplicate";
+  const duplicate = await invoke("zh");
+  assert.equal(duplicate.isError, false);
+  assert.match(duplicate.content[0].text, /已多次交付.*未重复附加/);
+  assert.doesNotMatch(duplicate.content[0].text, /CAM-AUDIO-/);
+  const denied = await callListen(port, publisher, "en", {clips}, {});
+  for (status of ["throw", "noAudio", "toString", root, "revoke"]) assert.deepEqual(await invoke(), denied);
 });
 
 test("publishing does not follow a redirected private key directory", {skip}, t => {

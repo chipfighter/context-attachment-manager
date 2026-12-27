@@ -2,13 +2,18 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { setTimeout as wait } from "node:timers/promises";
 import { MediaStore } from "../../core/media/store.ts";
+import { MediaRequestError } from "../../core/media/feedback.ts";
+import { mediaKey } from "./media-loop.ts";
 import { prepareCodexAudio } from "./media.ts";
-import { audioEvidence } from "./media-scope.ts";
+import { audioEvidence, codexMediaScope } from "./media-scope.ts";
 import { effectiveSelection } from "./selection.ts";
 import { join } from "node:path";
 
 if (parentPort && (workerData?.action === "prepare-audio" || workerData?.action === "prepare-video")) {
-  const {root,home,cap,account,meta,clips,cutoff} = workerData;
+  const {root,home,cap,account,meta,clips,cutoff,blocked} = workerData;
+  const check = (group: Parameters<typeof mediaKey>[0]) => {
+    if (blocked?.length && blocked.includes(mediaKey(group))) throw new MediaRequestError("duplicate");
+  };
   try {
     let evidence;
     for (let n=0; n<=6; n++) {
@@ -19,12 +24,19 @@ if (parentPort && (workerData?.action === "prepare-audio" || workerData?.action 
     }
     if (!evidence || evidence.cutoff<=cutoff ||
         !effectiveSelection(cap.thread,join(home,"sessions"),join(root,"selection")).auto) throw Error();
-    if(workerData.action==="prepare-video"){
-      const {prepareVideo}=await import("./video-group.ts");
-      parentPort.postMessage(await prepareVideo(root,home,evidence,cap,clips));
-    }else{
-      using store=new MediaStore(root);
-      parentPort.postMessage({...prepareCodexAudio(store,home,evidence,cap,clips),action:evidence.action});
+    try {
+      if(workerData.action==="prepare-video"){
+        const {prepareVideo}=await import("./video-group.ts");
+        parentPort.postMessage(await prepareVideo(root,home,evidence,cap,clips,views=>check({kind:"video",views})));
+      }else{
+        using store=new MediaStore(root);
+        parentPort.postMessage({...prepareCodexAudio(store,home,evidence,cap,clips,views=>check({views})),action:evidence.action});
+      }
+    } catch (err) {
+      if (!(err instanceof MediaRequestError) || !evidence.action) throw err;
+      // A cancellation or changed host action must suppress even a safe hint.
+      const call = codexMediaScope(home,evidence);
+      parentPort.postMessage({call:{...call,call:evidence.callId},action:evidence.action,feedback:err.feedback});
     }
   } catch { parentPort.postMessage(null); }
 }

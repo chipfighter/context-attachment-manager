@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import test from "node:test";
 import { mkdtempDisposableSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -14,6 +15,8 @@ const skip=process.env.CAM_TEST_VIDEO!=="1"||!["win32","linux"].includes(process
 const temporary=()=>mkdtempDisposableSync(join(realpathSync.native(tmpdir()),"cam-c6-cycle-"));
 const frames=(row:Json[])=>row.filter(p=>p.type==="input_image").map(p=>Buffer.from(p.image_url.split(",")[1],"base64"));
 const tracks=(row:Json[])=>row.filter(p=>p.type==="input_audio").map(p=>Buffer.from(p.audio_url.split(",")[1],"base64"));
+const continuations=(row:Json[])=>row.filter(p=>p.text?.includes("Next clip parameters"))
+  .map(p=>JSON.parse(p.text.slice(p.text.indexOf("{"))));
 
 test("pixel and frame pressure can retire whole delivered pages before the tenth group",()=>{
   const page={frames:8,pixels:1920*1080*8,cost:4096,decoded:2000};
@@ -49,6 +52,7 @@ test("VFR pages pin the same snapshot across an overwrite and divide PCM without
   const head:Json[]=JSON.parse(a.raw.toString()).input.at(-1).output;
   assert.equal(frames(head).length,6);
   assert(JSON.stringify(head).includes("Next cursor "+cursor));
+  assert.deepEqual(continuations(head),[{limit:6,revision:1,offset:6,cursor}]);
   await job.call([{file,revision:1,offset:6,cursor,limit:16}]).finish();
   const b=await job.edit();
   assert(b.commit()&&b.complete?.());
@@ -63,8 +67,92 @@ test("VFR pages pin the same snapshot across an overwrite and divide PCM without
   assert.equal(frames(pair).length,0);
   assert.deepEqual(tracks(pair),[2,1].map(track=>decodeVideo(multi,{mode:"audio",track}).audio!.data));
   assert.equal(f.status().versions,2);
-  assert.equal(await job.call([{file,revision:2,track:1,offset:6,cursor}]).listen(),null);
+  assert.deepEqual(await job.call([{file,revision:2,track:1,offset:6,cursor}]).listen(),{feedback:"videoCursor"});
+  assert.deepEqual(await job.call([{file,revision:2}]).listen(),{feedback:"selectTrack"});
+  assert.deepEqual(await job.call([{file,revision:2,track:2,end:10}]).listen(),{feedback:"videoRange"});
+  assert.equal(await job.call([{file,revision:3,offset:6,cursor}]).listen(),null);
   assert.doesNotMatch(readFileSync(f.path,"utf8"),/data:(image|audio|video)|input_image|input_audio/);
+});
+
+test("4K pages preserve native frames and audio, sharing one budget across an ordered comparison", {skip,timeout:90000},async t=>{
+  const prev=process.env.CAM_VIDEO_TRIAL;
+  process.env.CAM_VIDEO_TRIAL="1";
+  t.after(()=>{if(prev===undefined)delete process.env.CAM_VIDEO_TRIAL;else process.env.CAM_VIDEO_TRIAL=prev;});
+  using dir=temporary();
+  using f=videoFixture(dir.path);
+  execFileSync("ffmpeg",["-v","error","-nostdin","-f","lavfi","-i","color=blue:s=3840x2160:r=8:d=1",
+    "-f","lavfi","-i","sine=sample_rate=24000:duration=1","-c:v","libx264","-threads:v","1",
+    "-preset","ultrafast","-c:a","alac","source.mp4"],{cwd:dir.path,windowsHide:true,timeout:15000});
+  const raw=readFileSync(join(dir.path,"source.mp4"));
+  const job=f.begin("Review take.mp4 in 4K.");
+  assert((await job.edit()).commit());
+  f.save(raw);
+  const ticket=await job.call([{file}]).finish();
+  assert.match(ticket,/7 frames, track 1, next offset 7, cursor [0-9a-f]{32}/);
+  assert.match(ticket,/Do not fill in missing fields/);
+  assert(!ticket.includes(file));
+  const a=await job.edit();
+  assert(a.commit()&&a.complete?.());
+  const head:Json[]=JSON.parse(a.raw.toString()).input.at(-1).output;
+  assert.equal(frames(head).length,7);
+  for(const png of frames(head))assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[3840,2160]);
+  const [resume]=continuations(head);
+  assert.deepEqual(resume,{revision:1,offset:7,cursor:resume.cursor});
+  const other={file,revision:1,start:0.012345678123,end:0.999999999999,mode:"av" as const,track:1};
+  await job.call([{file,...resume},other]).finish();
+  const b=await job.edit();
+  assert(b.commit()&&b.complete?.());
+  const pair:Json[]=JSON.parse(b.raw.toString()).input.at(-1).output;
+  assert.equal(frames(pair).length,7);
+  assert.deepEqual(tracks(pair).map(data=>data.length-44),[3000*2,(21000-Math.round(other.start*24000))*2]);
+  assert.deepEqual(Buffer.concat([tracks(head)[0].subarray(44),tracks(pair)[0].subarray(44)]),
+    decodeVideo(raw,{mode:"audio"}).audio!.data.subarray(44));
+  const [again]=continuations(pair);
+  assert.deepEqual({file,...again},{...other,offset:6,cursor:again.cursor});
+  assert(!JSON.stringify(pair).includes(file));
+  await job.call([{file,...again}]).finish();
+  const c=await job.edit();
+  assert(c.commit()&&c.complete?.());
+  const tail:Json[]=JSON.parse(c.raw.toString()).input.at(-1).output;
+  assert.equal(frames(tail).length,1);
+  assert.deepEqual(continuations(tail),[]);
+  assert.deepEqual(await job.call([{file,revision:1,limit:8}]).listen(),{feedback:"videoPage"});
+});
+
+test("identical first frames can carry a new cursor, and a native video conflict can clear", {skip,timeout:90000},async t=>{
+  const prev=process.env.CAM_VIDEO_TRIAL;
+  process.env.CAM_VIDEO_TRIAL="1";
+  t.after(()=>{if(prev===undefined)delete process.env.CAM_VIDEO_TRIAL;else process.env.CAM_VIDEO_TRIAL=prev;});
+  using dir=temporary();
+  using f=videoFixture(dir.path);
+  const {vfr}=videoEdges();
+  const job=f.begin("Review take.mp4.");
+  assert((await job.edit()).commit());
+  f.save(vfr);
+  const query={file,limit:2};
+  let cursor="";
+  for(let i=0;i<3;i++) {
+    await job.call([query]).finish();
+    const edit=await job.edit();
+    assert(edit.commit()&&edit.complete?.());
+    cursor=continuations(JSON.parse(edit.raw.toString()).input.at(-1).output)[0].cursor;
+  }
+  assert.ok(cursor);
+  await job.call([query]).duplicate();
+  assert((await job.edit()).commit());
+  await job.call([{...query, end:decodeVideo(vfr,{limit:2}).info.duration}]).finish();
+  const native=f.request();
+  native.input.push({type:"input_video",video_url:"native"});
+  const stage=await f.relay.start(job.peer,native);
+  assert(stage);
+  const conflict=stage(native,{},Buffer.byteLength(JSON.stringify(native)),4*1024**2);
+  assert.ok(conflict && conflict.commit());
+  assert.match(conflict.raw.toString(),/Video unavailable.*media/);
+  assert.ok(!conflict.raw.includes("For authorized local MP4 review"));
+  const resumed=await job.edit();
+  assert(resumed.commit()&&resumed.complete?.());
+  const page=JSON.parse(resumed.raw.toString()).input.at(-1).output;
+  assert.notEqual(continuations(page)[0].cursor,cursor);
 });
 
 test("new results cannot be partially sent on budget overflow or after grant revocation", {skip,timeout:90000},async t=>{
@@ -83,6 +171,7 @@ test("new results cannot be partially sent on budget overflow or after grant rev
   assert.equal(frames(p).length,2);
   assert.equal(tracks(p).length,0);
   assert(first.commit()&&first.complete?.());
+  assert.deepEqual(await job.call([{file,revision:1}]).listen(),{feedback:"noAudio"});
   f.save(multi);
   await job.call([{file,revision:1,mode:"video",limit:2},{file,track:2,limit:2}]).finish();
   const q=f.request();

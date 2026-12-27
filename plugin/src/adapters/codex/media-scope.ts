@@ -6,6 +6,7 @@ import { createHash, type Hash } from "node:crypto";
 import { closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync, type BigIntStats } from "node:fs";
 import { isAbsolute, relative } from "node:path";
 import { locateNativeSession } from "../../core/handoff/location.ts";
+import { READ_HISTORY } from "../../core/read-loop.ts";
 import type { MediaProject, MediaScope } from "../../core/media/types.ts";
 import { THREAD_ID } from "../../core/selection.ts";
 import { isUserThread } from "./binding.ts";
@@ -167,6 +168,8 @@ function scan(history: Iterable<Json>, e: Turn, cwd: string, meta?: Json, chain?
   let prior: string | undefined;
   if (meta) verifyMeta(meta, e, cwd);
   const calls = new Map<string, HostCall>();
+  const tail: string[] = [];
+  let pending: string | undefined;
   const ids = new Map<string, number>(), seen = new Set<string>();
   let current: string | undefined, enabled = false, namespace = false, index = -1;
   for (const { type, payload: p } of history) {
@@ -207,6 +210,18 @@ function scan(history: Iterable<Json>, e: Turn, cwd: string, meta?: Json, chain?
     if (chain && index === e.through) prior = chain.copy().digest("hex");
     check(token(p.type));
     if (!meta) namespace = namespaceUpdate(namespace, p, e, cwd, current);
+    // Only serial calls with a recorded result can form a continuous
+    // comparison. Never count parallel calls or cross a user intervention.
+    if (!meta && active && enabled && p.type !== "reasoning") {
+      if (pending && p.call_id === pending && p.type === "custom_tool_call_output") {
+        tail.push(pending);
+        if (tail.length > READ_HISTORY) tail.shift();
+        pending = undefined;
+      } else {
+        if (pending || !supported(p)) tail.length = 0;
+        pending = p.type === "custom_tool_call" && supported(p) ? p.call_id : undefined;
+      }
+    }
     if (token(p.id)) ids.set(p.id, (ids.get(p.id) ?? 0) + 1);
     if (!token(p.call_id)) continue;
     const id = p.call_id;
@@ -232,7 +247,7 @@ function scan(history: Iterable<Json>, e: Turn, cwd: string, meta?: Json, chain?
     if (meta && meta.callId !== item.call_id) check(item.type === "custom_tool_call" && !seen.has(meta.callId));
   }
   if (meta) check(calls.size === 1);
-  return { calls, namespace, cutoff: Math.max(0, index), prior, digest: chain?.digest("hex") };
+  return { calls, tail: pending ? [] : tail, namespace, cutoff: Math.max(0, index), prior, digest: chain?.digest("hex") };
 }
 
 function read(home: string, thread: string, e?: Turn, meta?: Json, panel = false) {
@@ -282,9 +297,9 @@ export function videoPanelScope(home: string, thread: string): MediaScope {
 export function audioHistory(home: string, thread: string, turn: string, account: string, through?: number) {
   const { project, window, state } = read(home, thread, { thread, turn, account, through });
   check(state);
-  const { calls, namespace, cutoff } = state;
+  const { calls, tail, namespace, cutoff } = state;
   const scope: MediaScope = { ...project, thread, turn, window, cutoff };
-  return { scope, calls, namespace, ...(through !== undefined ? { prior: state.prior, digest: state.digest } : {}) };
+  return { scope, calls, tail, namespace, ...(through !== undefined ? { prior: state.prior, digest: state.digest } : {}) };
 }
 
 // Bind an issued group to the exact original host action across reconnects,

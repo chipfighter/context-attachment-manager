@@ -1,5 +1,7 @@
 // Inspect an already authorized RIFF/WAVE buffer and select whole PCM frames.
 // No decoder, file access, or resampling. The caller owns the source buffer.
+import { MediaRequestError } from "./feedback.ts";
+
 export type AudioRange = { start?: number; end?: number };
 
 const MAX_BYTES = 64 * 1024 * 1024;
@@ -93,10 +95,10 @@ export function renderWav(raw: Buffer, range: AudioRange = {}) {
   }
   const { start = 0, end = frames / rate } = range;
   if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > frames / rate || start >= end) {
-    throw new Error("WAV interval must be within the recording");
+    throw new MediaRequestError("audioRange", "WAV interval must be within the recording");
   }
   const first = Math.round(start * rate), last = Math.round(end * rate);
-  if (first >= last) throw new Error("WAV interval contains no frames");
+  if (first >= last) throw new MediaRequestError("audioRange", "WAV interval contains no frames");
   const exact = chunks === 2 && first === 0 && last === frames;
   const stride = channels * 2;
   const data = exact ? raw : pack(fmt, pcm.subarray(first * stride, last * stride));

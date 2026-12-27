@@ -7,11 +7,24 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
-import { decodeVideo, previewVideo, probeVideo, type VideoSpec } from "../../plugin/src/core/media/video-decode.ts";
+import { decodeVideo, previewVideo, probeVideo, videoPageSizes, type VideoSpec } from "../../plugin/src/core/media/video-decode.ts";
 import { inspectWav } from "../../plugin/src/core/media/wav.ts";
 import { verifySync, videoEdges } from "../transport/c6-scene.ts";
 
 const skip = process.env.CAM_TEST_VIDEO !== "1";
+
+test("default pages share frame and pixel budgets after explicit and short pages", () => {
+  const uhd = { available: 128, pixels: 3840 * 2160 }, small = { available: 128, pixels: 640 * 360 };
+  const audio = { ...uhd, available: 0 };
+  assert.deepEqual(videoPageSizes([uhd]), [7]);
+  assert.deepEqual(videoPageSizes([uhd, uhd, audio]), [4, 3, 0]);
+  assert.deepEqual(videoPageSizes([uhd, { ...uhd, limit: 6 }]), [1, 6]);
+  assert.deepEqual(videoPageSizes([{ ...uhd, available: 2, limit: 64 }, uhd, small]), [2, 5, 8]);
+  assert.deepEqual(videoPageSizes([{ ...small, limit: 61 }, small, small]), [61, 2, 1]);
+  assert.deepEqual(videoPageSizes([{ ...small, limit: 64 }, audio]), [64, 0]);
+  for (const demands of [[{ ...uhd, limit: 8 }], [uhd, { ...uhd, limit: 7 }], [{ ...small, limit: 64 }, small]])
+    assert.throws(() => videoPageSizes(demands), { feedback: "videoPage" });
+});
 
 test("video rejects unbounded inputs, non-MP4 data and malformed page controls before decoding", () => {
   for (const raw of [Buffer.alloc(0), Buffer.from("#EXTM3U\n"), Buffer.from("https://invalid.example/file.mp4"),

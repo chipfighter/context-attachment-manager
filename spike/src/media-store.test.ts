@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { openMedia } from "../../plugin/src/core/media/database.ts";
+import { MediaRequestError } from "../../plugin/src/core/media/feedback.ts";
 import { MediaStore } from "../../plugin/src/core/media/store.ts";
 import type { AudioCall, MediaProject } from "../../plugin/src/core/media/types.ts";
 import { sample } from "../transport/astra-clips.ts";
@@ -92,6 +93,20 @@ test("A to B to A keeps three revisions and independent occurrences, stores two 
   writeFileSync(path,c);
   assert.throws(()=>store.prepare(call(5),[{file}]),/quota/);
   assert.equal(store.status(p).versions,3);
+  assert.deepEqual(store.restore(call(1),first.receipt)[0].data,a);
+});
+
+test("a suppressed resolved selection leaves no action, receipt or new revision", {skip}, t=>{
+  const {store,p,call}=fixture(t);
+  const first=store.prepare(call(1),[{file}]);
+  assert.throws(()=>store.prepare(call(2),[{file}],undefined,views=>{
+    assert.equal(views[0].version,first.views[0].version);
+    throw new MediaRequestError("duplicate");
+  }), (err: unknown)=>err instanceof MediaRequestError && err.feedback==="duplicate");
+  assert.equal(store.status(p).versions,1);
+  // A persisted action would bind this identity to the full recording.
+  const changed=store.prepare(call(2),[{file,start:1}]);
+  assert.ok(changed.views[0].first>0);
   assert.deepEqual(store.restore(call(1),first.receipt)[0].data,a);
 });
 

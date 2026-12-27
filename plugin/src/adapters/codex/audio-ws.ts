@@ -60,7 +60,7 @@ export function wsProjection(original: Json, sent: Json, budget: number, prior: 
   const available = budget - Buffer.byteLength(JSON.stringify(sent));
   if (available < 0) return;
   const out = projectAudio(before, after, fresh, restore, available, window);
-  if (out.missing || (prior && out.omitted) || (out.groups && !out.next)) return;
+  if (out.unknownMedia || out.missing || (prior && out.omitted) || (out.groups && !out.next)) return;
   const decoded = (prior?.decoded ?? 0) + out.decoded;
   const frames=(prior?.frames??0)+out.frames, pixels=(prior?.pixels??0)+out.pixels;
   const videoBytes=(prior?.videoBytes??0)+fresh.reduce((n,b)=>n+
