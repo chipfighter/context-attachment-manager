@@ -91,7 +91,11 @@ async function run(src: string, installed = false) {
   }
   const languages = ["en", "zh"] as const;
   const declarations = languages.map(lang => measure(lang, toolsFor(lang)));
-  const legacy = languages.map(lang => installed ? toolsFor(lang) : c0Tools(lang, toolsFor(lang)));
+  // This control is app-only. Keep the previous wire snapshot independent
+  // so a new panel action cannot hide an unrelated model-facing change.
+  const prior = languages.map(lang => toolsFor(lang).filter(t => t.name !== "cam_panel_project"));
+  const beforeProjectPanel = languages.map((lang, i) => measure(lang,prior[i]));
+  const legacy = languages.map((lang, i) => installed ? prior[i] : c0Tools(lang, prior[i]));
   const baselineDeclarations = languages.map((lang, i) => measure(lang, legacy[i].filter(t => t.name !== "cam_read_audio")));
   const withAudio = languages.map((lang, i) => measure(lang, legacy[i]));
 
@@ -178,7 +182,7 @@ async function run(src: string, installed = false) {
     zstdOutputBytes: rows.reduce((sum, r) => sum + r.zstdOutputBytes, 0),
     peakZstdOutputBytes: Math.max(...rows.map(r => r.zstdOutputBytes)),
   };
-  return { report: { version: versionOf(), build: buildOf(), summary, declarations, baselineDeclarations, rows },
+  return { report: { version: versionOf(), build: buildOf(), summary, declarations, beforeProjectPanel, baselineDeclarations, rows },
     baselineRows, withAudio };
 }
 

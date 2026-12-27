@@ -7,6 +7,7 @@ import { audioPublisher } from "./adapters/codex/audio-announcement.ts";
 import { callListen, listenDeclaration, callViewClip, viewClipDeclaration } from "./audio-rpc.ts";
 import { videoAvailable } from "./core/media/enabled.ts";
 import { panelVideoAsync, videoPanelDeclaration } from "./adapters/codex/video-panel.ts";
+import { projectPanelDeclaration } from "./adapters/codex/project-panel.ts";
 import { bindThread, isUserThread, newThreads, resolveThread } from "./adapters/codex/binding.ts";
 import { codexHome } from "./adapters/codex/codexconfig.ts";
 import { PLUGIN_ID } from "./adapters/codex/install.ts";
@@ -108,6 +109,7 @@ export function toolsFor(lang: Lang, audio = false, videoPanel = false, video = 
       inputSchema: { type: "object", properties: langArg, additionalProperties: false },
       _meta: APP_ONLY,
     },
+    projectPanelDeclaration(lang === "zh"),
     images,
     logToolFor(lang),
     nativeToolFor(lang),
@@ -398,6 +400,8 @@ export function createCodexHost(port: number): { host: McpHost<Json | Promise<Js
       resources: () => [{ uri: PANEL_URI, name: say(currentLang(), "resource.name"), mimeType: PANEL_MIME }],
       readResource,
       callTool: (name, args, meta) => {
+        if (name === "cam_panel_project") return import("./project-host-panel.ts").then(
+          ({ codexProjectPanel }) => codexProjectPanel(dataDir(), codexHome(), args, meta));
         if(name==="cam_video_panel")return panelVideoAsync(dataDir(),codexHome(),args,meta);
         if(name==="cam_view_clip")return callViewClip(port,video,currentLang(),args,meta);
         if(name==="cam_listen")return callListen(port,audio,currentLang(),args,meta);

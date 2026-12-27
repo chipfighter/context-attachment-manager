@@ -1,16 +1,19 @@
 // A user grant identifies a physical project and its local Codex owner. Each
 // read separately requires an active main turn and an unambiguous host call.
 import { isCompactionItem } from "../protocols/openai-responses/compaction.ts";
+import { unambiguousJson } from "../protocols/json-fields.ts";
 import { isUtf8 } from "node:buffer";
 import { createHash, type Hash } from "node:crypto";
 import { closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync, type BigIntStats } from "node:fs";
 import { isAbsolute, relative } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { locateNativeSession } from "../../core/handoff/location.ts";
 import { READ_HISTORY } from "../../core/read-loop.ts";
 import type { MediaProject, MediaScope } from "../../core/media/types.ts";
 import { THREAD_ID } from "../../core/selection.ts";
 import { isUserThread } from "./binding.ts";
 import { PLUGIN, PLUGIN_ID, SERVER_NAME } from "./install.ts";
+import { nativeOwner } from "./native-boundary.ts";
 
 type Json = Record<string, any>;
 
@@ -38,15 +41,19 @@ function physical(dir: string) {
   return path;
 }
 
-function main(source: Json, thread: string) {
+function main(source: Json, thread: string, projectCall = false) {
+  if (projectCall) {
+    check(nativeOwner(thread, source) && source.history_base == null);
+    return;
+  }
   check(["threadId", "thread_id", "sessionId", "session_id"].every(k => !(k in source) || source[k] === thread) &&
     ["forked_from_id", "forked_from_thread_id", "parent_thread_id", "parent_turn_id", "subagent_kind",
       "x-codex-parent-thread-id", "x-openai-subagent", "initiating_agent_path", "turn_trigger",
       "agent_id", "agent_path", "history_base"].every(k => source[k] == null));
 }
 
-function projectOf(home: string, thread: string, p: Json): MediaProject {
-  main(p, thread);
+function projectOf(home: string, thread: string, p: Json, projectCall = false): MediaProject {
+  main(p, thread, projectCall);
   check(p.id === thread && isUserThread(p) && (["cli", "vscode", "appServer", "app_server", "desktop"].includes(p.source) ||
     (p.source?.custom === "desktop" && Object.keys(p.source).length === 1)));
   check(token(p.creator_user_id) && token(p.creator_account_id));
@@ -95,11 +102,11 @@ function* rows(fd: number, size: number, headerOnly: boolean, chain?: Hash) {
   check(start === size);
 }
 
-type Turn = Pick<CodexMediaEvidence, "thread" | "turn" | "account"> & { through?: number };
+type Turn = Pick<CodexMediaEvidence, "thread" | "turn" | "account"> & { through?: number; projectTool?: string };
 type HostCall = { item: Json; output?: Json; cutoff: number };
 
 function claims(p: Json, e: Turn, cwd: string) {
-  main(p, e.thread);
+  main(p, e.thread, !!e.projectTool);
   check(["turn_id", "turnId"].every(k => !(k in p) || p[k] === e.turn) &&
     ["plugin_id", "pluginId"].every(k => !(k in p) || p[k] === PLUGIN_ID) &&
     (p.root_turn_id == null || p.root_turn_id === e.turn) && (!("cwd" in p) || p.cwd === cwd));
@@ -142,11 +149,11 @@ function namespaceUpdate(previous: boolean, p: Json, e: Turn, cwd: string, turn?
   return previous;
 }
 
-function supported(p: Json) {
+function supported(p: Json, name = "cam_listen") {
   if (p.type === "custom_tool_call") return p.name === "exec" && (p.namespace == null || p.namespace === "functions");
   return p.type === "function_call" &&
-    ((p.name === "cam_listen" && (p.namespace == null || p.namespace === "mcp__" + SERVER_NAME)) ||
-      (p.name === "mcp__" + SERVER_NAME + "__cam_listen" && p.namespace == null));
+    ((p.name === name && (p.namespace == null || p.namespace === "mcp__" + SERVER_NAME)) ||
+      (p.name === "mcp__" + SERVER_NAME + "__" + name && p.namespace == null));
 }
 
 function verifyItem(p: Json, e: Turn, cwd: string) {
@@ -234,7 +241,7 @@ function scan(history: Iterable<Json>, e: Turn, cwd: string, meta?: Json, chain?
         (p.id == null || token(p.id)) && (typeof p.output === "string" || Array.isArray(p.output)));
       verifyItem(p, e, cwd);
       call.output = p;
-    } else if ((!meta || p.id === meta.itemId) && token(p.id) && supported(p)) {
+    } else if ((!meta || p.id === meta.itemId) && token(p.id) && supported(p, e.projectTool)) {
       check(!repeated);
       verifyItem(p, e, cwd);
       calls.set(id, { item: p, cutoff: index });
@@ -265,7 +272,7 @@ function read(home: string, thread: string, e?: Turn, meta?: Json, panel = false
       const first = history.next();
       check(!first.done && first.value.type === "session_meta");
       const header = first.value;
-      const project = projectOf(profile, thread, header.payload);
+      const project = projectOf(profile, thread, header.payload, !!e?.projectTool);
       if (e) check(e.account === header.payload.creator_account_id);
       const state = e && scan(history, e, header.payload.cwd, meta, chain);
       let panelCutoff = -1;
@@ -285,6 +292,19 @@ function read(home: string, thread: string, e?: Turn, meta?: Json, panel = false
 
 export function codexProject(home: string, thread: string): MediaProject {
   return read(home, thread).project;
+}
+
+// A direct invocation has its own arguments in the rollout. In Code Mode
+// the host binds the nested call to the pending exec via itemId instead.
+export function codexProjectCall(home: string, projectTool: string, args: Json, meta: Json, account: string) {
+  check(/^cam_project_(?:list|read|publish|decide)$/.test(projectTool));
+  const thread = meta.threadId, turn = meta["x-codex-turn-metadata"]?.turn_id;
+  const { project, item } = pending(home, { thread, turn, account, projectTool }, meta);
+  if (item.type === "function_call") {
+    check(typeof item.arguments === "string" && isDeepStrictEqual(JSON.parse(item.arguments), args) &&
+      unambiguousJson(item.arguments, args));
+  }
+  return { ...project, session: thread, turn, call: meta.callId };
 }
 
 // The local panel may open after a turn has ended. Its history bound is
@@ -327,7 +347,8 @@ export function audioEvidence(home: string, thread: string, turn: string, accoun
 // grant generation before reading, then the result position before sending.
 export function codexMediaScope(home: string, e: CodexMediaEvidence): MediaScope {
   check(record(e) && e.official === true && e.automatic === true && e.session === e.thread && e.itemId === e.meta?.itemId);
-  const { project, window, cutoff, callId, item } = pending(home, e, e.meta);
+  const { thread, turn, account } = e;
+  const { project, window, cutoff, callId, item } = pending(home, { thread, turn, account }, e.meta);
   check(callId === e.callId && cutoff === e.cutoff);
   if (e.action !== undefined) check(e.action === actionDigest(item));
   return { ...project, thread: e.thread, turn: e.turn, window, cutoff };

@@ -49,6 +49,19 @@ node sdk/node_modules/typescript/bin/tsc --project spike/tsconfig.json --typeRoo
 
 [Antigravity App A1](../eval/validation/retrieval/antigravity-a1_CN.md)用 `node spike/transport/a1-replay.ts` 对照 24 版覆盖与另存，验证旧件来自请求历史、原生重读还是图片索引。用 `node --test --test-concurrency=1 "spike/src/*antigravity*.test.ts" spike/src/platforms.test.ts spike/transport/a1-replay.test.ts` 复查图片、原生 MP3 和 MP4、流式传输及交接身份。`CAM_TEST_VIDEO=1` 启用 FFmpeg 渲染。
 
+### 本机项目协作
+
+从仓库根目录运行。默认使用临时项目、合成文件和注入的客户端身份。无需账号或云端额度。
+
+```sh
+node --test --test-concurrency=1 "spike/src/project-*.test.ts"
+node --test spike/src/docs.test.ts spike/src/layers.test.ts
+```
+
+- `CAM_TEST_PROJECT_PANEL=1` 启用无头浏览器。设置 `CAM_TEST_PROJECT_MEDIA=1` 和 `CAM_TEST_VIDEO=1` 覆盖音视频预览、长文件、音轨和原声对比。完整媒体测试需要 FFmpeg、FFprobe 和 Poppler 的 `pdftoppm`。在 `sdk/` 中运行 `npm run test:pack` 检查实际归档及跨进程连接。
+- 本机装有相应 CLI 时，用 `node spike/src/project-codex-probe.ts --offline` 和 `node spike/src/project-claude-probe.ts` 检查客户端、工具和代理。两者使用合成项目与本机模拟上游。Claude 测试还模拟登录证据，分别检查客户端缓存和送达模型的请求。
+- [四端交接](src/project-four-clients.test.ts)复现改选、冲突、重启和 SDK 读回。[验证记录](../eval/validation/handoff/projects_CN.md)区分客户端模拟、真实模型、浏览器和未覆盖项目。Codex 的 `--online` 与 Antigravity 的 `--online` 会使用真实订阅额度，不属于默认测试。
+
 ### 合成音频实验
 
 [Astra 音频实验](../eval/validation/retrieval/astra-audio_CN.md)包括工具钩子、真实 MCP 的文字引用与原生音频对照、压缩重启后回听和 26 分钟合成负载。默认使用本机模拟上游。在线听辨另有显式入口。

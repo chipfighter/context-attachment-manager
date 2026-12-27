@@ -6,6 +6,9 @@
 // CAM_HOST, CAM_SESSION_ID, CAM_AUTO_UPDATE=0 (no updates). Output: tool results; <data dir>/plugin-server.jsonl.
 
 import { createInterface } from "node:readline";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { dataDir } from "./core/paths.ts";
 import { isEntryPoint } from "./core/entry.ts";
 import { migrateDataOnce } from "./core/migrate-data.ts";
 import { DEFAULT_PORT, ensureEngine } from "./engine.ts";
@@ -18,6 +21,8 @@ export const HOST: string = corePlatformOf(process.env.CAM_HOST) ? process.env.C
 
 const SLOW_MS = 300;
 const enginePort = Number(process.env.CAM_ENGINE_PORT ?? DEFAULT_PORT);
+const projectHost = HOST === "codex" || HOST === "claude" || HOST === "antigravity" ? HOST : null;
+const projectsEnabled = () => !!projectHost && existsSync(join(dataDir(),"state","projects","v1"));
 
 async function loadHost(host: string): Promise<{ handler: McpHost<Json | Promise<Json>>; setEngineRunning?: (running: boolean) => void }> {
   if (host === "codex") {
@@ -71,7 +76,12 @@ async function main(): Promise<void> {
     if (method === "initialize") {
       send({ id, result: { protocolVersion: params.protocolVersion ?? "2025-06-18", capabilities: { tools: {}, resources: {} }, serverInfo: serverInfo(handler.lang()) } });
     } else if (method === "tools/list") {
-      send({ id, result: { tools: handler.tools() } });
+      const tools = handler.tools();
+      if (projectHost && projectsEnabled()) {
+        const { projectTools } = await import("./project-tools.ts");
+        tools.push(...projectTools(projectHost,handler.lang()));
+      }
+      send({ id, result: { tools } });
     } else if (method === "resources/list") {
       send({ id, result: { resources: handler.resources() } });
     } else if (method === "resources/templates/list") {
@@ -88,7 +98,9 @@ async function main(): Promise<void> {
       const started = performance.now();
       const fromModel = handler.fromModel?.(params._meta) ?? false;
       try {
-        const call = handler.callTool(params.name, params.arguments ?? {}, params._meta);
+        const call = projectHost && typeof params.name === "string" && params.name.startsWith("cam_project_") && projectsEnabled()
+          ? (await import("./project-tools.ts")).callProjectTool(enginePort,dataDir(),projectHost,params.name,params.arguments ?? {},params._meta)
+          : handler.callTool(params.name, params.arguments ?? {}, params._meta);
         const result = call instanceof Promise ? await call : call;
         const ms = Math.round(performance.now() - started);
         // The open panel reads its state every few seconds and loads each image once; only changes, and slow calls

@@ -23,6 +23,19 @@ type Json = Record<string, any>;
 // page (a browser's Origin, when sent, is the engine's own).
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+// Claude's browser is also available to the model. It may request a local
+// confirmation, but neither the session parameter nor these headers prove
+// owner intent. Never accept a path, a management action or a callback URL.
+export function claudeProjectRequest(method: string, url: string, headers: IncomingHttpHeaders, body: string | null) {
+  if (method !== "POST" || !ownRequest(headers) || headers.origin !== "http://" + headers.host ||
+      (headers["sec-fetch-site"] !== undefined && headers["sec-fetch-site"] !== "same-origin") ||
+      headers["x-cam-panel"] !== "1" || headers["content-type"] !== "application/json" || !body || body.length > 128) return;
+  const session = url.slice("/__cam/claude/project?session=".length);
+  if (!SESSION_ID.test(session) || url !== "/__cam/claude/project?session=" + session) return;
+  if (body === '{"action":"open"}') return { session, action: "open" };
+  if (body === '{"action":"status"}') return { session, action: "status" };
+}
+
 // The panel page for a Claude Code session: the same panel.html as in Codex, with panel-web.js before its own script.
 export const claudePanelPage = () => webPanelPage();
 export const PANEL_PAGE_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";

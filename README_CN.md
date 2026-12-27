@@ -76,6 +76,8 @@ flowchart TB
 
 **桌面交接预览版**　支持 Codex ↔ Gemini（Antigravity App）和 Codex ↔ Claude Code 两组独立交接。共用项目目录和本机 CAM 引擎，开启自动选图后，两端能接续选稿记录、按需取回原图。每组最多 20 张 PNG。对话历史各自独立，音视频和 PDF 不随选稿交接。[条件与关闭方法](INSTALL.md#visual-handoff)
 
+**[本机项目协作 · 源码预览](docs/projects_CN.md)**　周一选了蓝色版，周二又试了红色版。新开对话也能让 Agent 打开当时选中的蓝色版。可将图片、PDF 单页、音视频片段和日志行段按需共享给同机的 Codex、Claude Code、Antigravity 里的 Gemini 和自建 Node.js Agent。各端单独授权，和 PNG 自动交接分开控制。v0.21.3 不含此功能。
+
 <details>
 <summary>技术原理 · 如何保留原图、减少重复上传？</summary>
 

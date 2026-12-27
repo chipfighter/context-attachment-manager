@@ -82,7 +82,7 @@ public static class ProjectWav {
         }
     }
 
-    static Info Inspect(SafeFileHandle handle, string expected, bool directory) {
+    static Info Inspect(SafeFileHandle handle, string expected, bool directory, bool snapshot = false) {
         Info info;
         Check(GetFileInformationByHandle(handle, out info));
         Check((info.Attributes & FileAttributes.ReparsePoint) == 0);
@@ -91,7 +91,8 @@ public static class ProjectWav {
         uint count = GetFinalPathNameByHandle(handle, actual, actual.Capacity, 0);
         Check(count > 0 && count < actual.Capacity &&
             String.Equals(actual.ToString(), @"\\?\" + expected, StringComparison.Ordinal));
-        if (!directory) Check(info.Links == 1 && info.SizeHigh == 0 && info.Size >= 12 && info.Size <= 67108864);
+        if (!directory) Check(info.Links == 1 && info.SizeHigh == 0 &&
+            (snapshot ? info.Size > 0 && info.Size <= 2147483648u : info.Size >= 12 && info.Size <= 67108864));
         return info;
     }
 
@@ -114,6 +115,24 @@ public static class ProjectWav {
     }
 
     public static void Run(string root, string expectedId, string relative) {
+        Capture(root, expectedId, relative, null, null);
+    }
+
+    // Only the project library streams large files. A partial stdout stream
+    // must be discarded unless PowerShell exits successfully.
+    static void Stream(SafeFileHandle handle, string path, uint volume, string expectedFile) {
+        Info before = Inspect(handle, path, false, true);
+        Check(before.Volume == volume && before.Id + ":" + before.Size + ":" +
+            ((before.Modified - 116444736000000000L) * 100L) == expectedFile);
+        using (var file = new FileStream(handle, FileAccess.Read)) {
+            file.CopyTo(Console.OpenStandardOutput(), 262144);
+            Info after = Inspect(handle, path, false, true);
+            Check(before.Id == after.Id && before.Modified == after.Modified && before.Size == after.Size &&
+                file.Position == before.Size);
+        }
+    }
+
+    public static void Capture(string root, string expectedId, string relative, string inbox, string expectedFile) {
         var drive = new DriveInfo(root.Substring(0, 3));
         // BY_HANDLE_FILE_INFORMATION's 64-bit file ID is insufficient on ReFS.
         Check(drive.DriveType == DriveType.Fixed && drive.DriveFormat == "NTFS");
@@ -135,6 +154,16 @@ public static class ProjectWav {
             }
 
             Check(id == expectedId);
+            if (!String.IsNullOrEmpty(expectedFile)) {
+                if (!String.IsNullOrEmpty(inbox)) {
+                    path = Path.Combine(path, "CAM-Inbox");
+                    chain.Push(Child(chain.Peek(), "CAM-Inbox", true));
+                    Check(Inspect(chain.Peek(), path, true).Id == inbox);
+                }
+                using (var capture = Child(chain.Peek(), relative, false))
+                    Stream(capture, Path.Combine(path, relative), volume, expectedFile);
+                return;
+            }
             string[] parts = relative.Split('\\');
             for (int i = 0; i < parts.Length - 1; ++i) {
                 path = Path.Combine(path, parts[i]);

@@ -20,7 +20,7 @@ const root = resolve(import.meta.dirname, "..", "..");
 const option = (name: string, fallback: string) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : fallback);
 const port = Number(option("--port", "17893"));
 const version: string = JSON.parse(readFileSync(join(root, "plugin", ".codex-plugin", "plugin.json"), "utf8")).version;
-const TOOLS = ["cam_panel", "cam_set_selection", "cam_image"];
+const TOOLS = ["cam_panel", "cam_set_selection", "cam_image", "cam_panel_project"];
 
 async function main(): Promise<boolean> {
   const scratch = mkdtempSync(join(tmpdir(), "cam-smoke-"));
@@ -38,6 +38,8 @@ async function main(): Promise<boolean> {
   summary.install = steps;
   const cached = join(home, "plugins", "cache", MARKETPLACE, PLUGIN, version);
   checks.installedIntoCache = steps.every((step) => step.ok) && existsSync(join(cached, ".mcp.json"));
+  checks.projectAssets = ["project.html","project.js","project-preview.js","project.css"].every(file =>
+    existsSync(join(cached,"src","panel",file))) && existsSync(join(cached,"src","project-bridge.ts"));
   // Codex runs ./scripts/launch itself on macOS and Linux, so the copy must keep the executable bit.
   if (process.platform !== "win32") checks.launcherExecutable = existsSync(join(cached, "scripts", "launch")) && (statSync(join(cached, "scripts", "launch")).mode & 0o111) !== 0;
 
@@ -55,6 +57,7 @@ async function main(): Promise<boolean> {
     const status = listed.data.find((entry) => String(entry.name).endsWith(SERVER_NAME));
     summary.server = status ? { name: status.name, pluginId: status.pluginId, serverInfo: status.serverInfo?.name ?? null, tools: Object.keys(status.tools ?? {}), resources: status.resources?.map((r: Json) => r.uri) } : null;
     checks.toolsListed = TOOLS.every((tool) => summary.server?.tools.includes(tool));
+    checks.noProjectToolsByDefault = !summary.server?.tools.some((name: string)=>name.startsWith("cam_project_"));
     checks.panelListed = !!summary.server?.resources?.includes("ui://codex-attachment-manager/panel.html");
 
     // 3. The MCP server starts the engine, which answers on loopback. v0.12: on Windows through WMI, which can take

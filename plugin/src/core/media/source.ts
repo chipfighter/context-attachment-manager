@@ -1,6 +1,8 @@
 // A pin identifies the directory already chosen by the user. It conveys no
 // authority by itself. Only the trusted grant store may supply one to a read.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { open } from "node:fs/promises";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readlinkSync,
   readSync, realpathSync, statfsSync, type BigIntStats } from "node:fs";
 import { join, parse, sep } from "node:path";
@@ -15,7 +17,7 @@ function check(ok: unknown): asserts ok {
   if (!ok) throw Error("Project WAV unavailable or changed");
 }
 
-function validate(part: string) {
+export function validateProjectName(part: string) {
   check(part && part.length <= 255 && !/[\\/:*?"<>|\x00-\x1f]|[. ]$/.test(part) &&
     !/^(con|conin\$|conout\$|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(?:\.|$)/i.test(part));
 }
@@ -25,7 +27,7 @@ function rootPath(work: string) {
   if (windows) check(/^[A-Za-z]:[\\/]/.test(work));
   else check(process.platform === "linux" && work.startsWith("/"));
   const path = windows ? work.replaceAll("/", "\\").replace(/\\$/, "") : work.replace(/\/$/, "");
-  path.slice(windows ? 3 : 1).split(sep).forEach(validate);
+  path.slice(windows ? 3 : 1).split(sep).forEach(validateProjectName);
   return path;
 }
 
@@ -43,7 +45,7 @@ function expected(root: ProjectRoot) {
 
 // Keep script text fixed. Pass names as data, use only system PowerShell,
 // and never substitute a path-only read if system policy blocks Add-Type.
-function windowsSource(path: string, pin?: string, file?: string) {
+function windowsCommand(path: string, pin?: string, file?: string, inbox?: string, revision?: string) {
   const { SystemRoot, TMP, TEMP } = process.env;
   check(SystemRoot && /^[A-Za-z]:[\\/]/.test(SystemRoot));
   const cwd = join(SystemRoot, "System32");
@@ -55,12 +57,19 @@ function windowsSource(path: string, pin?: string, file?: string) {
   if (installed) check(installed.isFile() && realpathSync.native(pwsh).toLowerCase() === pwsh.toLowerCase());
   const shell = installed ? pwsh : join(cwd, "WindowsPowerShell", "v1.0", "powershell.exe");
   const command = "$ErrorActionPreference='Stop'\nAdd-Type -TypeDefinition $env:CAM_READER\n" +
-    "[ProjectWav]::Run($env:CAM_ROOT, $env:CAM_PIN, $env:CAM_WAV)";
-  return execFileSync(shell,
-    ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command], {
-      cwd, windowsHide: true, timeout: 15000, maxBuffer: MAX, stdio: ["ignore", "pipe", "ignore"],
-      env: { SystemRoot, TMP, TEMP, CAM_ROOT: path, CAM_PIN: pin, CAM_WAV: file, CAM_READER: windowsReader },
-    });
+    (revision ? "[ProjectWav]::Capture($env:CAM_ROOT, $env:CAM_PIN, $env:CAM_WAV, $env:CAM_INBOX, $env:CAM_REVISION)"
+      : "[ProjectWav]::Run($env:CAM_ROOT, $env:CAM_PIN, $env:CAM_WAV)");
+  const args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command];
+  const env = { SystemRoot, TMP, TEMP, CAM_ROOT: path, CAM_PIN: pin, CAM_WAV: file, CAM_READER: windowsReader,
+    CAM_INBOX: inbox, CAM_REVISION: revision };
+  return { shell, args, cwd, env };
+}
+
+function windowsSource(path: string, pin?: string, file?: string) {
+  const { shell, args, cwd, env } = windowsCommand(path, pin, file);
+  return execFileSync(shell, args, {
+    cwd, env, windowsHide: true, timeout: 15000, maxBuffer: MAX, stdio: ["ignore", "pipe", "ignore"],
+  });
 }
 
 export function pinProject(work: string): ProjectRoot {
@@ -106,7 +115,7 @@ function readProjectFile(root: ProjectRoot, relative: string, kind: "WAV" | "MP4
     check(typeof relative === "string" && relative.isWellFormed() && relative.length <= 4096 &&
       (kind === "WAV" ? /\.wav$/i : /\.mp4$/i).test(relative));
     const parts = relative.replace(/^\.[\\/]/, "").split(/[\\/]/);
-    parts.forEach(validate);
+    parts.forEach(validateProjectName);
     const data = windows ? windowsSource(root.path, key, parts.join(sep)) : linuxSource(root.path, key, parts);
     if (kind === "WAV") inspectWav(data);
     else check(data.length >= 16 && data.readUInt32BE(4) === 0x66747970); // ftyp
@@ -157,8 +166,8 @@ function linuxSource(path: string, key: string, parts: string[]) {
   });
 }
 
-function version(s: BigIntStats) {
-  check(s.isFile() && s.nlink === 1n && s.size > 0n && s.size <= BigInt(MAX));
+function version(s: BigIntStats, limit = MAX) {
+  check(s.isFile() && s.nlink === 1n && s.size > 0n && s.size <= BigInt(limit));
   return [id(s), s.size, s.mtimeNs, s.ctimeNs].join(":");
 }
 
@@ -188,4 +197,106 @@ function linuxRead(file: string, target: string, device: string): Buffer {
     }
     return bytes;
   } finally { closeSync(fd); }
+}
+
+export const MAX_BLOB_BYTES = 2 * 1024 ** 3;
+
+// A named project snapshot is provisional until this iterator completes.
+// The caller supplies either an explicitly chosen parent or BOTH stored
+// directory pins. A replacement while the native reader starts also fails.
+export function snapshotSource(root: ProjectRoot, name: string, inbox?: ProjectRoot) {
+  const verify = () => {
+    check(typeof name === "string" && name.isWellFormed());
+    validateProjectName(name);
+    if (process.platform === "darwin") {
+      check(!inbox && realpathSync.native(root.path) === root.path &&
+        id(lstatSync(root.path, { bigint: true })) === [root.dev, root.ino, root.born].join(":"));
+    } else {
+      checkProject(root);
+      if (inbox) {
+        check(inbox.path === join(root.path, "CAM-Inbox") && inbox.dev === root.dev);
+        checkProject(inbox);
+      }
+    }
+    return lstatSync(join(inbox?.path ?? root.path, name), { bigint: true });
+  };
+  // Pin the revision before yielding to the event loop, even while the
+  // caller is still opening its private temporary file.
+  try {
+    const before = verify();
+    check(String(before.dev) === root.dev);
+    return streamSnapshot(root, name, inbox, before, version(before, MAX_BLOB_BYTES), verify);
+  } catch { throw Error("Project source unavailable or changed"); }
+}
+
+async function* streamSnapshot(root: ProjectRoot, name: string, inbox: ProjectRoot | undefined,
+    before: BigIntStats, stamp: string, verify: () => BigIntStats) {
+  try {
+    check(version(verify(), MAX_BLOB_BYTES) === stamp);
+    if (windows) {
+      const revision = [id(before), before.size, before.mtimeNs].join(":");
+      const { shell, args, cwd, env } = windowsCommand(root.path, expected(root), name,
+        inbox && expected(inbox), revision);
+      const child = spawn(shell, args, { cwd, env, windowsHide: true, timeout: 300000, stdio: ["ignore", "pipe", "ignore"] });
+      const complete = new Promise<boolean>(resolve => {
+        child.once("error", () => resolve(false));
+        child.once("close", code => resolve(code === 0));
+      });
+      try {
+        let bytes = 0;
+        for await (const chunk of child.stdout) {
+          bytes += chunk.length;
+          check(bytes <= Number(before.size));
+          yield chunk as Buffer;
+        }
+        check(await complete && bytes === Number(before.size));
+      } finally { if (child.exitCode === null) child.kill(); }
+    } else {
+      yield* posixSnapshot(root, inbox, join(inbox?.path ?? root.path, name), name, stamp, Number(before.size));
+    }
+    check(version(verify(), MAX_BLOB_BYTES) === stamp);
+  } catch { throw Error("Project source unavailable or changed"); }
+}
+
+async function* posixSnapshot(root: ProjectRoot, inbox: ProjectRoot | undefined, path: string, name: string,
+    stamp: string, bytes: number) {
+  let parent: number | undefined, device: string | undefined;
+  try {
+    if (process.platform === "linux") {
+      parent = linuxDirectory(root.path, fd => {
+        check(id(fstatSync(fd, { bigint: true })) === expected(root));
+        device = mount(fd);
+        const hold = (dir: number) => openSync(proc(dir), constants.O_RDONLY | constants.O_DIRECTORY);
+        return inbox ? linuxDirectory("CAM-Inbox", dir => {
+          check(id(fstatSync(dir, { bigint: true })) === expected(inbox));
+          return hold(dir);
+        }, fd, device) : hold(fd);
+      });
+    } else check(process.platform === "darwin" && !inbox);
+    const file = await open(parent === undefined ? path : proc(parent) + "/" + name, flags);
+    try {
+      const verify = () => {
+        if (parent !== undefined) check(readlinkSync(proc(file.fd)) === path && mount(file.fd) === device);
+        check(version(fstatSync(file.fd, { bigint: true }), MAX_BLOB_BYTES) === stamp &&
+          version(lstatSync(path, { bigint: true }), MAX_BLOB_BYTES) === stamp);
+      };
+      verify();
+      const block = Buffer.allocUnsafe(Math.min(256 * 1024, bytes));
+      let digest: string | undefined;
+      for (const compare of [false, true]) {
+        const hash = createHash("sha256");
+        for (let pos = 0; pos < bytes;) {
+          const { bytesRead } = await file.read(block, 0, Math.min(bytes - pos, block.length), pos);
+          check(bytesRead > 0);
+          const chunk = block.subarray(0, bytesRead);
+          hash.update(chunk);
+          if (!compare) yield chunk;
+          pos += bytesRead;
+        }
+        verify();
+        if (compare) check(hash.digest("hex") === digest);
+        else digest = hash.digest("hex");
+      }
+    } finally { await file.close(); }
+  } finally { if (parent !== undefined) closeSync(parent); }
 }

@@ -46,6 +46,9 @@ export class GoogleSession {
   #bound?: { account: string; tag: string };
   #epoch = 0;
   get account() { return this.#bound?.account; }
+  // Project tools must observe a fresh model request after every bootstrap,
+  // including a refresh that resolves to the same consumer project.
+  get epoch() { return this.#epoch; }
 
   private tag(route: ForwardRoute, headers: IncomingHttpHeaders) {
     const auth = headers.authorization;

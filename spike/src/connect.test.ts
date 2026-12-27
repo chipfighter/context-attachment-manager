@@ -68,7 +68,10 @@ test("Antigravity connects with eager MCP and a process-only desktop launch, the
   assert.equal(connect.status, 0, connect.stderr);
   const installed = json(settings).mcpServers;
   assert.deepEqual(installed.other, previous.mcpServers.other);
-  assert.deepEqual(installed["context-attachment-manager"].tools, { cam_view_image: { eager: true } });
+  assert.deepEqual(installed["context-attachment-manager"].tools, {
+    cam_view_image: { eager: true }, cam_project_list: { eager: true }, cam_project_read: { eager: true },
+    cam_project_decide: { eager: true }, cam_project_publish: { eager: true },
+  });
   assert.deepEqual(installed["context-attachment-manager"].env, { CAM_HOST: "antigravity", CAM_ENGINE_PORT: "18200", CAM_DATA_DIR: join(dir, "cam-data") });
   assert.match(connect.stdout, /launch antigravity --port 18200/);
   assert.match(connect.stdout, /https:\/\/daily-cloudcode-pa\.googleapis\.com/);

@@ -219,6 +219,10 @@ async function main(): Promise<void> {
   const port = Number(process.argv.includes("--port") ? process.argv[process.argv.indexOf("--port") + 1] : process.env.CAM_ENGINE_PORT ?? DEFAULT_PORT);
 
   if (command === "stats") return stats(process.argv.slice(3));
+  if (command === "project") {
+    const { projectControl } = await import("./project-control.ts");
+    return projectControl(process.argv.slice(3), dataDir(), lang);
+  }
   if (command === "media" || command === "video") {
     const { mediaControl } = await import("./adapters/codex/media-control.ts");
     return mediaControl(process.argv.slice(3), codexHome(), dataDir(), lang, command);
@@ -463,7 +467,7 @@ async function main(): Promise<void> {
     console.log(`Antigravity (CAM): launched via ${record.routeUrl} (engine PID ${engine.health.pid}).`);
     return;
   }
-  if (!command || !threadId) throw new Error("usage: cam.ts install [--port N] | setup [--port N] | uninstall | status | stats [--days 1..30] [--json] | doctor [--port N] | detect | connect|disconnect <platform> [--apply] [--provider NAME] [--base-url URL] | launch antigravity [--port N] [--force] | list|uncheck|check|check-all <thread id> [IMG-…] | (media|video) grant|status|revoke|clear <thread id>");
+  if (!command || !threadId) throw new Error("usage: cam.ts install [--port N] | setup [--port N] | uninstall | status | stats [--days 1..30] [--json] | doctor [--port N] | detect | connect|disconnect <platform> [--apply] [--provider NAME] [--base-url URL] | launch antigravity [--port N] [--force] | list|uncheck|check|check-all <thread id> [IMG-…] | (media|video) grant|status|revoke|clear <thread id> | project [open|status|off]");
   const options = { sessionsDir: join(codexHome(), "sessions") };
   if (command === "list") console.log(table(loadPanelState(threadId, options)));
   else if (command === "uncheck") console.log(table(applySelection(threadId, { uncheck: ids }, options)));

@@ -1,5 +1,7 @@
 # Connecting an agent
 
+For the optional [local project catalog](docs/projects.md), use the [SDK project bridge](sdk/README.md#same-machine-projects) from the same source checkout as CAM. The host binds its own authenticated tenant, project directory and session. A generic proxy adapter alone cannot claim a desktop identity or read the catalog.
+
 If you control the model loop, start with the [Node.js SDK preview](sdk/README.md). It runs in memory, accepts native request bodies and handles ordered image retrieval within a host-authorized task. The [example](sdk/examples/orders.mjs) switches providers without a proxy. For an existing client whose requests go through CAM, use the adapter guide below.
 
 Context Attachment Manager can work with any agent through a thin adapter: earlier turns' images go out as short placeholders, and the model pulls back the one it needs by its id. The plugin has three layers:

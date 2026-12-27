@@ -22,14 +22,18 @@
 
 import http, { type IncomingHttpHeaders } from "node:http";
 import type net from "node:net";
-import { mkdirSync, readFileSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Duplex } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { childOf, recordChild } from "./adapters/codex/children.ts";
 import { claudeHome, loadClaudeIndex } from "./adapters/claude/claude-index.ts";
-import { ClaudeFetchBindings } from "./adapters/claude/fetch-binding.ts";
+import { ProjectIdentities } from "./project-identity.ts";
+import type { AppAppend } from "./project-app-audio.ts";
+import { watchProjects } from "./project-watcher.ts";
+import { codexProject } from "./adapters/codex/media-scope.ts";
+import { Catalog } from "./core/project/database.ts";
 import { CLAUDE_HOST, claudeConversationRequest, claudeIdentity, prepareClaudeImageSizes, claudeNeedsRewrite, LATE_STEP_MS, LATE_WAIT_MS, rewriteClaudeBody, thinkingRejected, type ClaudeAttempt } from "./adapters/claude/engine.ts";
 import { claudePanelApi, claudePanelPage, PANEL_PAGE_CSP } from "./adapters/claude/panel-web.ts";
 import { codexHome } from "./adapters/codex/codexconfig.ts";
@@ -73,7 +77,7 @@ import { corePlatformOf, isPlatform } from "./platforms.ts";
 import { ensureAutoDefault, ensureStableIds, selectionDir, stableIdTimes, THREAD_ID } from "./core/selection.ts";
 import { Handoff } from "./handoff.ts";
 import { profileLimit } from "./adapters/antigravity/handoff-profile.ts";
-import { handoffPeer } from "./handoff-scope.ts";
+import { handoffPeer, projectPeer } from "./handoff-scope.ts";
 import { pruneHandoffs } from "./core/handoff/store.ts";
 
 type Json = Record<string, any>;
@@ -214,9 +218,20 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
   const replayPressure = new ReplayPressure();
   const dumpDir = process.argv.includes("--dump-requests") ? join(dataDir(), "p2", "requests") : null;
   const sessionsDir = join(codexHome(), "sessions");
-  const claudeFetches = new ClaudeFetchBindings();
-  const handoff = new Handoff(root, { codex: codexHome(), claude: claudeHome(),
-    antigravity: resolve(process.env.GEMINI_HOME?.trim() || join(homedir(),".gemini")) });
+  const homes = { codex: codexHome(), claude: claudeHome(),
+    antigravity: resolve(process.env.GEMINI_HOME?.trim() || join(homedir(),".gemini")) };
+  const handoff = new Handoff(root, homes);
+  const projectIdentities = new ProjectIdentities(homes, handoff.google, root, () => retiredAt === null && !previousWriterAlive());
+  // An unmanaged WS tunnel has no verified per-turn identity. Only a thread
+  // in a participating project needs HTTP fallback for these tools.
+  const projectHttp = (thread: string) => {
+    if (!existsSync(join(root,"state","projects","v1"))) return false;
+    try {
+      const c = new Catalog(root,codexProject(homes.codex,thread).project,false);
+      try { return c.config().enabled; } finally { c.db.close(); }
+    } catch { return false; }
+  };
+  const claudeFetches = projectIdentities.claude;
   setPixelCache(pixelCacheDirOf());
   // v0.4: NO_PROXY may name one upstream host and not the other. v0.12: read again after a minute, so turning the
   // system proxy on or off (a VPN app does) reaches a running engine; it used to keep the setting it started with.
@@ -331,10 +346,12 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
   let upgrading = 0;
   const hasWork = () => inFlight > 0 || upgrading > 0 || sockets.size > 0;
   let retiredAt: number | null = null;
+  let stopWatch: (() => void) | undefined;
   const audio = new AudioRelay(root, codexHome(), () => retiredAt === null && !previousWriterAlive());
   const retire = (by: string) => {
     if (retiredAt !== null) return;
     retiredAt = Date.now();
+    stopWatch?.();
     log({ at: new Date().toISOString(), event: "engine-retire", pid: process.pid, build, by: by || null });
     for (const server of servers) { server.close(); server.closeIdleConnections(); }
     setInterval(() => {
@@ -401,6 +418,14 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       void rpc.catch(()=>res.destroy());
       return;
     }
+    if (req.url === "/__cam/project-identity") {
+      if (req.method !== "POST" || !ownRequest(req.headers) || req.headers.origin !== undefined ||
+          retiredAt !== null || previousWriterAlive()) {
+        req.resume(); res.writeHead(403).end(); return;
+      }
+      void projectIdentities.handle(req, res).catch(() => res.destroy());
+      return;
+    }
     if (req.url === "/__cam/handoff") {
       if (req.method !== "POST" || !ownRequest(req.headers) || req.headers.origin !== undefined ||
           req.headers["x-cam-panel"] !== "1" || req.headers["content-type"] !== "application/json") {
@@ -412,7 +437,9 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       req.on("end", () => {
         let accepted = false;
         try {
-          accepted = retiredAt === null && !previousWriterAlive() && body.length <= 1024 && handoff.event(JSON.parse(body));
+          const input = JSON.parse(body);
+          accepted = retiredAt === null && !previousWriterAlive() && body.length <= 1024 && handoff.event(input);
+          if (accepted) projectIdentities.event(input);
         } catch { /* host will skip this turn */ }
         res.writeHead(accepted ? 204 : 400); res.end();
       });
@@ -476,13 +503,21 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       const chunks: Buffer[] = [];
       let size = 0;
       req.on("data", (chunk: Buffer) => { size += chunk.length; if (size <= 64 * 1024) chunks.push(chunk); });
-      req.on("end", () => {
+      req.on("end", async () => {
         const body = size <= 64 * 1024 ? Buffer.concat(chunks).toString("utf8") : null;
         let answer;
         if (fetchCall) {
           if (!body || retiredAt !== null) { res.writeHead(400).end(); return; }
-          try { answer = claudeFetches.handle(JSON.parse(body)); }
+          try {
+            const input = JSON.parse(body);
+            answer = claudeFetches.handle(input);
+            if (answer.status === 200 && input.op === "end")
+              projectIdentities.event({session:input.session,event:"clear"});
+          }
           catch { res.writeHead(400).end(); return; }
+        } else if (req.url?.split("?")[0] === "/__cam/claude/project") {
+          try { answer = await projectIdentities.panel.request(req.method ?? "GET", req.url, req.headers, body); }
+          catch { res.writeHead(403).end(); return; }
         } else {
           answer = claudePanelApi(req.method ?? "GET", req.url ?? "/", req.headers, body, { version });
         }
@@ -509,10 +544,20 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     const platform = route.platform ?? (upstream === CLAUDE_HOST ? "claude" : "codex");
     const identity = requestIdentity(req.headers);
     const peer = req.method === "POST" ? handoffPeer(route, req.headers) : null;
+    if (platform === "codex" && req.method === "POST" && path === CODEX_BASE + "responses" &&
+        identity.threadId && identity.turnId && retiredAt === null && !previousWriterAlive()) {
+      projectIdentities.observe(projectPeer(route,req.headers) ??
+        {host:"codex",session:identity.threadId,turn:identity.turnId},{});
+    }
     const appProfile = req.method === "POST" && platform === "antigravity" ? handoff.google.bootstrap(route,req.headers) : null;
+    let projectAudio: AppAppend | null = null;
+    let appDecoded: Buffer | undefined;
     const prepareHandoff = (json: Json, available: number, bufferedText?: string) => {
       const sender = peer ?? (platform === "antigravity" && req.method === "POST" ? handoff.google.peer(route,req.headers,json,bufferedText) : null);
-      return sender && retiredAt === null && !previousWriterAlive() ? handoff.prepare(sender,json,false,available) : null;
+      if (retiredAt !== null || previousWriterAlive()) return null;
+      if (platform !== "codex") projectIdentities.observe(sender, json);
+      if (sender?.host === "antigravity") projectAudio = projectIdentities.prepareAudio(sender,json);
+      return sender ? handoff.prepare(sender,json,false,available) : null;
     };
     const rewrite = platform === "codex" && req.method === "POST" && /\/responses(\/compact)?$/.test(path) && needsRewrite(identity.threadId, selectionDir, sessionsDir, identity.forkedFrom);
     const native = rewrite && nativeRequest(req.headers, identity);
@@ -699,6 +744,21 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           }
         } catch { /* Optional. Keep the exact prepared request. */ }
         if (res.destroyed) return;
+      }
+      if (projectAudio && (raw || appDecoded) && !report?.skipped && !report?.handoff) {
+        try {
+          const delivery = await projectAudio((raw ?? appDecoded)!,limit);
+          if (delivery) {
+            const encoded = await encodeBodyAsync(delivery.raw,encoding);
+            if (res.destroyed) return;
+            if (encoded.length <= limit && retiredAt === null && !previousWriterAlive() && delivery.valid()) {
+              raw = delivery.raw;
+              body = encoded;
+              edited = true;
+              report = {...report,projectAudio:true,decodedAfter:raw.length,encodedAfter:body.length};
+            }
+          }
+        } catch { /* No delivery. The original tool result says it is pending. */ }
       }
       const outgoing = forwardHeaders(req.headers, upstream, route.platform);
       if (notice) outgoing["accept-encoding"] = "identity";
@@ -1008,6 +1068,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       // Reuse the already-decoded body on retries (late images, below), re-parsing a fresh JSON object without re-decompressing.
       const stage = replayBudget ? await audio.start(peer,parsed.json) : undefined;
       let offer = await prepareHandoff(parsed.json, limit - parsed.decoded.length, parsed.text);
+      if (projectAudio) appDecoded = parsed.decoded;
       if (res.destroyed) return;
       let pre: ParsedBody | undefined = parsed;
       const nextParsed = (): ParsedBody => {
@@ -1104,7 +1165,8 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       } catch { /* no proof */ }
     }
     const managed = !!attempt;
-    if (/\/responses$/.test(path) && (forceHttp || (required && !managed))) {
+    const projectFallback = !managed && !required && thread && projectPeer(route,req.headers,true) && projectHttp(thread);
+    if (/\/responses$/.test(path) && (forceHttp || (required && !managed) || projectFallback)) {
       client.end("HTTP/1.1 426 Upgrade Required\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       log({ at: new Date(started).toISOString(), id, transport: "websocket", path, declined: 426, reason: forceHttp ? "--force-http" : "thread needs its requests rewritten", ...identity });
       return;
@@ -1141,10 +1203,15 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       socket.on("data", (chunk: Buffer) => { down += chunk.length; connection.last = Date.now(); });
       if (attempt && thread) {
         const peer = handoffPeer(route, req.headers, true);
+        const project = projectPeer(route,req.headers,true);
         connection.busy = manageSocket(client, socket, head, {
           key: String(req.headers["sec-websocket-key"]), offer: String(req.headers["sec-websocket-extensions"] ?? ""),
           threadId: thread, sessionsDir, dir: selectionDir, native: nativeRequest(req.headers, identity),
           recovering,
+          projectTurn: turn => {
+            if (retiredAt === null && !previousWriterAlive())
+              projectIdentities.observe({host:"codex",session:thread,account:project?.account,turn},{});
+          },
           audioHttp: peer ? (turn,json) => audio.requiresHttp(peer,turn,json) : undefined,
           audioWs: peer ? audio.websocket(peer) : undefined,
           onUsage: usage => recordUsage(usage, root),
@@ -1220,6 +1287,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     return null;
   };
   const failure = await bindListeners();
+  if (!failure) stopWatch = watchProjects(root,()=>retiredAt === null && !previousWriterAlive());
   if (failure) {
     log({ at: new Date().toISOString(), event: "engine-exit", pid: process.pid, reason: `port ${failure.port} unavailable on ${failure.host}`, code: failure.code });
     // v0.12: an engine started through WMI (engine.ts) has no channel back: the reason goes into a file too.

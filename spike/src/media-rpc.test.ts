@@ -47,7 +47,7 @@ async function serve(t: TestContext, handler: RequestListener) {
 
 test("project audio authorization appends cam_listen independently of conversation audio", () => {
   for (const lang of ["zh", "en"] as const) {
-    assert.equal(toolsFor(lang).length, 10);
+    assert.equal(toolsFor(lang).length, 11);
     assert.equal(toolsFor(lang).at(-1)?.name, "cam_read_audio");
     const d = listenDeclaration(lang);
     assert.deepEqual(toolsFor(lang, true), [...toolsFor(lang), d]);

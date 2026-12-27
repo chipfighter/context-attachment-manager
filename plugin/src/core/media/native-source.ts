@@ -27,29 +27,34 @@ const mpeg2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
 
 // Check the complete Layer III frame chain, including VBR and optional ID3
 // tags. Frame boundaries alone cannot support sample-accurate MP3 seeking.
-function mp3(raw: Buffer) {
+export function isMp3(length: number, read: (offset: number, count: number) => Buffer) {
   let pos = 0, frames = 0, rate = 0;
+  if (length < 10) return false;
+  const raw = read(0, 10);
   if (raw.toString("latin1", 0, 3) === "ID3") {
     const version = raw[3], flags = raw[5];
     if (raw.length < 10 || version < 2 || version > 4 || raw[4] === 255 ||
         flags & (255 >> version) || raw.readUInt32BE(6) & 0x80808080) return false;
     pos = 10 + (raw[6] << 21) + (raw[7] << 14) + (raw[8] << 7) + raw[9];
     if (flags & 16) {
-      if (raw.toString("latin1", pos, pos + 3) !== "3DI" ||
-          !raw.subarray(pos + 3, pos + 10).equals(raw.subarray(3, 10))) return false;
+      if (pos + 10 > length) return false;
+      const footer = read(pos, 10);
+      if (footer.toString("latin1", 0, 3) !== "3DI" || !footer.subarray(3).equals(raw.subarray(3, 10))) return false;
       pos += 10;
     }
   }
-  while (pos < raw.length) {
-    if (raw.length - pos === 128 && raw.toString("latin1", pos, pos + 3) === "TAG") break;
-    if (pos + 4 > raw.length || raw[pos] !== 255 || (raw[pos + 1] & 0xe6) !== 0xe2) return false;
-    const version = raw[pos + 1] >> 3 & 3, info = raw[pos + 2];
+  while (pos < length) {
+    if (pos + 4 > length) return false;
+    const frame = read(pos, 4);
+    if (length - pos === 128 && frame.toString("latin1", 0, 3) === "TAG") break;
+    if (frame[0] !== 255 || (frame[1] & 0xe6) !== 0xe2) return false;
+    const version = frame[1] >> 3 & 3, info = frame[2];
     const hz = [44100, 48000, 32000][info >> 2 & 3] / (version === 3 ? 1 : version === 2 ? 2 : 4);
     const kbps = (version === 3 ? mpeg1 : mpeg2)[info >> 4];
-    if (version === 1 || !kbps || !hz || (rate && hz !== rate) || (raw[pos + 3] & 3) === 2) return false;
+    if (version === 1 || !kbps || !hz || (rate && hz !== rate) || (frame[3] & 3) === 2) return false;
     rate = hz;
     pos += Math.floor((version === 3 ? 144000 : 72000) * kbps / hz) + (info >> 1 & 1);
-    if (pos > raw.length) return false;
+    if (pos > length) return false;
     frames++;
   }
   return frames >= 2;
@@ -118,7 +123,7 @@ function parse(mime: string, base64: string) {
     case "audio/mp3":
     case "audio/mpeg": {
       const raw = decode(base64, NATIVE_PLAYBACK_LIMIT);
-      if (raw && mp3(raw)) return { mime: "audio/mpeg", raw } as const;
+      if (raw && isMp3(raw.length, (pos, n) => raw.subarray(pos, pos + n))) return { mime: "audio/mpeg", raw } as const;
       return;
     }
     case "audio/wav":

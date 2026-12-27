@@ -1,7 +1,7 @@
 {
   "name": "@context-attachment-manager/sdk",
-  "version": "0.1.0",
-  "description": "Manage image history and on-demand retrieval in Node.js agents.",
+  "version": "0.2.0-preview.1",
+  "description": "Manage image history and optionally connect Node.js agents to shared multimodal projects on this computer.",
   "license": "MIT",
   "repository": {
     "type": "git",

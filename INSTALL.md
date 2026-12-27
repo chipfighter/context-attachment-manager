@@ -1,5 +1,7 @@
 # Install
 
+**Using the project preview from source** · See the [same-machine project guide](docs/projects.md) for the local terminal command, per-client approval, media dependencies and revocation. The release installers for v0.21.3 do not include project sharing.
+
 **Using Codex with Antigravity App or Claude Code** · CAM includes a preview of [automatic visual handoff](#visual-handoff). Continuing a design in the same physical folder can send details and requested originals to the other model provider. This can affect confidentiality and model usage.
 
 The easy way: paste this to your agent (Codex, Claude Desktop's Code tab, WorkBuddy, OpenCode, Gemini CLI, pi, DeepSeek Harness, Hermes Agent, Qwen Code, Cline, Kilo Code or goose; for Cherry Studio, see [Other agents](#other-agents)) and let it do the steps below for you.

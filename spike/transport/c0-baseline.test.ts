@@ -9,18 +9,27 @@ const script = fileURLToPath(new URL("./c0-baseline.ts", import.meta.url));
 const report = JSON.parse(execFileSync(process.execPath, [script], { encoding: "utf8", windowsHide: true, timeout: 30000 }));
 const rows = Object.fromEntries(report.rows.map((row: { name: string }) => [row.name, row]));
 
-test("C0 preserves declarations apart from the reader instructions, nonempty image ids and audio tool", () => {
+test("C0 preserves reader declarations and the new project control is app-only", () => {
   assert.equal(report.installed, null);
   const snapshot = (d: any) => [d.lang, d.toolsArrayBytes, d.publicArrayBytes, d.sha256];
   assert.deepEqual(report.baselineDeclarations.map(snapshot), [
     ["en", 4872, 802, "8465f4f5f70f8d741f2c75c14c651c29e3bf1bd562288eda0aa76ddb77bd6336"],
     ["zh", 4975, 811, "4cf014a0b6edf0f968f96e4ee7f5622044c03843e72d97a64d52adc0bbd489ed"],
   ]);
-  assert.deepEqual(report.declarations.map(snapshot), [
+  assert.deepEqual(report.beforeProjectPanel.map(snapshot), [
     ["en", 5841, 1771, "abbbac96e79b978d4e971c0926252110e48b5ffb1320ee058d499bebaad78192"],
     ["zh", 5921, 1757, "273208677f9535c69dfc4e9a86c288401a174e04078c499286f465f0b0654c35"],
   ]);
-  for (const [i, d] of report.declarations.entries()) {
+  assert.deepEqual(report.declarations.map(snapshot), [
+    ["en", 6199, 1771, "d000a0dafc2da9386924af0d8708a575f7f957e7ed3817e0cba25689f213f5ff"],
+    ["zh", 6269, 1757, "a0a2473f15228d19ef64f18844f646b72ff680c11254f2433694bf581752280e"],
+  ]);
+  for (const [i, d] of report.beforeProjectPanel.entries()) {
+    const today = report.declarations[i];
+    assert.deepEqual(today.names.filter((name: string) => name !== "cam_panel_project"), d.names);
+    assert.deepEqual(today.publicNames, d.publicNames);
+    assert.equal(today.publicArrayBytes, d.publicArrayBytes);
+    assert.equal(today.toolsArrayBytes - d.toolsArrayBytes, i === 0 ? 358 : 348);
     const original = report.baselineDeclarations[i];
     assert.deepEqual(d.names, [...original.names, "cam_read_audio"]);
     assert.deepEqual(d.publicNames, ["cam_view_image", "cam_read_log", "cam_read_audio"]);

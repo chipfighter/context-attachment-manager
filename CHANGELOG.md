@@ -2,6 +2,15 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## Unreleased
+
+### Same-machine projects (source preview)
+
+- Save versions in a local project and name the one you chose. A later upload leaves the decision intact. Compare versions in a browser or ask an approved agent to check the choice from a new session.
+- Use `cam project` to open a project. Approve each client, set an expiry and share only the versions, pages, lines or time ranges it needs. Optionally collect stable files from `CAM-Inbox` on Windows and Linux. Use `cam project off` to revoke access and stop collection.
+- Connect Codex, Claude Code, Gemini in Antigravity App or a Node.js host using `connectProject()`. Delivery varies by client. Claude Code can save an audio attachment locally without sending playable audio to the model. [Client setup and limitations](docs/projects.md)
+- Project access starts off. Existing conversation controls and automatic PNG handoff have separate settings. Revoking access cannot recall copies already delivered.
+
 ## [0.21.3] - 2026-12-27
 
 Codex can compare recently replayed clips together. If it gets stuck asking for the same material, CAM can stop sending extra copies and return a short status.

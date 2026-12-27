@@ -39,7 +39,7 @@
 
 仅对已核实的自动模式主对话，在无手动排除、完整输入可安全处理且符合重放预算时跳过自动处理。需要依赖历史省略额度的大包仍走原有校验。提示只加入允许普通文本回复的用户请求副本。一次仅有一个请求携带提示，成功终态和向客户端的完整转发共同确认递送。见[状态和提示](../spike/src/codex-recovery.test.ts)与[代理回归](../spike/src/proxy-recovery.test.ts)。
 
-**依赖方向。** `plugin/src/` 顶层负责组装，`core/` 不依赖平台，`panel/` 只依赖核心，`adapters/protocols/` 可依赖核心与其他协议模块。平台适配器可依赖自己的模块、协议、核心及面板，不能横向导入其他平台。共同行为优先放核心，宿主身份、文件格式和工具能力保留在适配器。边界由[分层测试](../spike/src/layers.test.ts)执行。
+**依赖方向。** `plugin/src/` 顶层负责组装，`core/` 不依赖平台，`panel/` 只依赖核心和同层模块，`adapters/protocols/` 可依赖核心与其他协议模块。平台适配器可依赖自己的模块、协议、核心及面板，不能横向导入其他平台。共同行为优先放核心，宿主身份、文件格式和工具能力保留在适配器。边界由[分层测试](../spike/src/layers.test.ts)执行。
 
 ## 选择、历史与原图
 
@@ -229,6 +229,24 @@ HTTP、完整 WebSocket 请求和 MCP 回听共用[主任务身份检查](../plu
 开关开启后仍要核对两端引擎、身份、实际项目、匹配与回执。现行验证看 `visual-*.test.ts` 和[交接记录](../eval/README_CN.md)。
 
 <a id="updates"></a>
+<a id="project-catalog"></a>
+## 本机项目协作
+
+[使用与撤销](projects_CN.md) · [实际交付记录](../eval/validation/handoff/projects_CN.md)
+
+**先区分三类状态。** 会话只读历史、跨端 PNG 交接和项目库有各自的身份、有效期和存储。项目工具不会读取其他会话的对话历史来补齐素材。没有创建过项目库的安装无需声明四个项目工具。首次建库后，已经缓存工具列表的客户端要重启。
+
+| 核对点 | 实现 | 回归 |
+| --- | --- | --- |
+| 发起者与项目目录从哪里来 | [身份绑定](../plugin/src/project-identity.ts)与[本机 RPC](../plugin/src/project-identity-rpc.ts)核对受支持的官方请求、原生主会话及工作目录。身份、目录和权限都不能由模型传入。[SDK 桥](../plugin/src/project-bridge.ts)只接收可信宿主建立的独立连接。 | [身份](../spike/src/project-identity.test.ts)、[Codex 路由](../spike/src/project-codex-route.test.ts)、[SDK](../spike/src/project-sdk.test.ts) |
+| 谁能查看或更改哪个版本 | [参与者](../plugin/src/core/project/participants.ts)区分待批、已批、到期与撤销。[权限规则](../plugin/src/core/project/policy.ts)取身份授权与该版本可见范围的交集。[版本与决定](../plugin/src/core/project/versions.ts)在事务内检查目标、修订号和限额。 | [授权](../spike/src/project-policy.test.ts)、[四种客户端](../spike/src/project-four-clients.test.ts) |
+| 重启后如何核对原件 | [资料库](../plugin/src/core/project/database.ts)在 CAM 数据目录的 `state/projects/v1` 下按实际项目隔离 SQLite。素材编号跨版本不变，版本编号绑定一份内容。[快照](../plugin/src/core/project/blobs.ts)流式写入、按内容去重，读取前校验。文件与数据库提交分别处理，失去引用的暂存内容可回收。 | [快照](../spike/src/project-blobs.test.ts)、[改选与冲突](../spike/src/project-workflow.test.ts) |
+| 如何收录指定文件 | [扫描器](../plugin/src/core/project/watch-scan.ts)只检查已启用的收件箱。引擎和独立面板复用[工作线程](../plugin/src/project-watcher.ts)，按轮询确认文件稳定，提交时复核收件箱与共享设置。 | [重启与并发](../spike/src/project-watch.test.ts) |
+| 实际发出什么 | [读取](../plugin/src/core/project/views.ts)在渲染前后复核授权，按调用方和用户轮次检查重复。按[类型解码](../plugin/src/core/project/render.ts)后由[工具层](../plugin/src/project-tools.ts)返回有序结果。Claude Code 的本地 WAV 引用与 Antigravity 的[音频回执](../plugin/src/project-app-audio.ts)分别处理。 | [范围与解码](../spike/src/project-render.test.ts)、[App 回放](../spike/src/project-ag-replay.test.ts) |
+| 管理链接是否对模型可见 | [本机入口](../plugin/src/project-control.ts)只在独立终端或经核验的面板打开[回环服务](../plugin/src/project-panel.ts)。链接带管理能力，不能写入模型返回值、常规日志或共享记录。[界面](../plugin/src/panel/project.js)与[预览](../plugin/src/panel/project-preview.js)分开。 | [管理服务](../spike/src/project-web.test.ts)、[宿主面板](../spike/src/project-host-panel.test.ts)、[浏览器](../spike/src/project-panel.test.ts) |
+
+**排障顺序。** 工具未出现时先核对安装副本、数据目录与首次建库后的工具刷新。返回 `identity` 时查主会话和宿主的身份绑定。返回 `access` 时按指纹、到期时间、类型和版本逐层检查。预览失败时再看文件格式、范围与本机解码器。查到版本、收到文件引用、提供商接收音视频和模型答对是不同的检查点。
+
 ## 安装、更新与本机状态
 
 - [Codex 安装](../plugin/src/adapters/codex/install.ts)管理插件缓存，[setup.ts](../plugin/src/adapters/codex/setup.ts)负责路由与配置。启用后切换供应商会触发有限次重接。更新时[Codex 适配器](../plugin/src/adapters/codex/update.ts)将本项目 GitHub 市场的 `ref` 固定到发布提交，失败时先检查该值是否仍由 CAM 管理。[Claude 适配器](../plugin/src/adapters/claude/update.ts)通过 Claude 插件命令更新，市场引用发布标签。不能把两端的规则互换。

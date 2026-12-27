@@ -33,6 +33,13 @@ const PANE = 'cam'
 const ROUTING = { plugin: 'codex-attachment-manager', key: 'routing' }
 // The model's image fetch, as Claude Code names the tool of this plugin's MCP server (.claude-plugin/plugin.json).
 const FETCH_TOOL = 'mcp__plugin_codex-attachment-manager_codex_attachment_manager__cam_view_image'
+const PROJECT_PREFIX = 'mcp__plugin_codex-attachment-manager_codex_attachment_manager__'
+const PROJECT_FIELDS = {
+  cam_project_list: ['query', 'kind', 'offset'],
+  cam_project_read: ['id', 'page', 'firstLine', 'lastLine', 'start', 'end', 'frames', 'sound', 'track'],
+  cam_project_publish: ['file', 'asset', 'title'],
+  cam_project_decide: ['slot', 'id', 'base', 'note'],
+}
 // v0.6: the sessions where the user closed the page ($.store: session id → when), the newest kept.
 const CLOSED = 'closedPanels'
 const CLOSED_KEPT = 200
@@ -261,6 +268,33 @@ const excluded = new Set()
 let pendingPrompt = null
 let activePrompt = null
 
+async function bindProject($, e, current, prompt, tool) {
+  if (!current || !prompt || current !== fetchSession || prompt !== activePrompt || prompt.session !== current.id ||
+      e.tool !== PROJECT_PREFIX + tool || typeof e.tool_use_id !== 'string' || e.agent_id || e.agent_type ||
+      (e.session_id != null && e.session_id !== current.id) || (e.prompt_id != null && e.prompt_id !== prompt.promptId) ||
+      await $.session.id() !== current.id || current !== fetchSession || prompt !== activePrompt) return false
+  // Classic hooks expose the reviewed arguments as fields next to their
+  // own metadata. Never treat any such field as an identity claim.
+  const args = {}
+  for (const key of PROJECT_FIELDS[tool]) if (e[key] !== undefined) args[key] = e[key]
+  current.used = true
+  prompt.project = true
+  const ok = await fetchEvent($, {
+    op: 'project', owner: fetchOwner, session: current.id, call: e.tool_use_id, prompt: prompt.promptId, tool, args,
+  })
+  if (current !== fetchSession || prompt !== activePrompt) {
+    await endProjectTurn($, prompt)
+    return false
+  }
+  return ok
+}
+
+async function endProjectTurn($, prompt) {
+  if (prompt?.project) await fetchEvent($, {
+    op: 'project-end', owner: fetchOwner, session: prompt.session, prompt: prompt.promptId,
+  }).catch(() => {})
+}
+
 async function notifyHandoff($, event, session, promptId) {
   if (!routingState?.active || !routingState.handoff || typeof session !== 'string' || !UUID.test(session)) return
   if (await $.env.get('ANTHROPIC_BASE_URL') !== routingState.managedBaseUrl) return
@@ -469,7 +503,7 @@ async function drawPane($, e) {
 export function register(on) {
   on('session.start', async ($, e, next) => {
     await startFetchSession($).catch(() => {})
-    await $.command.register({ name: 'cam', description: 'Context assets: open the panel to choose which images go to the model (Context Attachment Manager)', immediate: true })
+    await $.command.register({ name: 'cam', description: 'Choose which images go to the model and manage project sharing (Context Attachment Manager)', immediate: true })
     // Before the first request where possible: a resumed session's unchecked images must not go out with it. The
     // engine usually answers at once; one the plugin's MCP server is still starting gets a few seconds here, then the
     // rest of the wait goes on in the background.
@@ -499,6 +533,9 @@ export function register(on) {
       try {
         const session = await $.session.id()
         if (session === e.session_id && !excluded.has(session) && await notifyHandoff($, 'prompt', session, e.prompt_id)) {
+          // Switching sessions must also clear the panel's recent prompt,
+          // even if this session never called a fetch or project tool.
+          if (fetchSession?.id === session) fetchSession.used = true
           pendingPrompt = { session, promptId: e.prompt_id }
         }
       } catch { /* a missing local engine must not block the host */ }
@@ -517,6 +554,7 @@ export function register(on) {
   on('turn.complete', async ($, e, next) => {
     const done = activePrompt?.turnId === e.turnId ? activePrompt : null
     if (done) activePrompt = null
+    await endProjectTurn($, done)
     const result = await next(e)
     if (done) {
       try {
@@ -540,6 +578,19 @@ export function register(on) {
     await openPanel($)
     return {}
   })
+
+  // Project reads and writes always keep Claude's permission decision.
+  // There is no automatic approval, even for a successfully bound call.
+  for (const tool of Object.keys(PROJECT_FIELDS)) {
+    on('classic.PreToolUse', { tool: PROJECT_PREFIX + tool }, async ($, e, next) => {
+      const current = fetchSession
+      const prompt = activePrompt
+      const result = await next(e)
+      if (e.tool !== PROJECT_PREFIX + tool || result?.deny !== undefined) return result
+      const bound = await bindProject($, e, current, prompt, tool).catch(() => false)
+      return bound ? result : { deny: true }
+    }).catch(($, e, next) => (next.called ? undefined : next(e)))
+  }
 
   on('classic.PreToolUse', { tool: FETCH_TOOL }, async ($, e, next) => {
     const current = fetchSession

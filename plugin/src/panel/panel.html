@@ -94,9 +94,39 @@
   .usage-open { display: flex; align-items: center; gap: 5px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--text-2); font-size: 12.5px; font-weight: 550; cursor: pointer; }
   .usage-open:hover { background: var(--bg-soft); color: var(--text); }
   .usage-open svg { width: 16px; height: 16px; }
+  @media (max-width: 550px) {
+    .actions:has(#projectOpen:not([hidden])):has(.plugin:not(:empty)) :is(#videoLabel, #usageLabel) { display: none; }
+  }
+  @media (max-width: 465px) {
+    .actions:has(.plugin:not(:empty)) #projectLabel:lang(ja) { display: none; }
+  }
+  @media (max-width: 400px) {
+    .actions:has(.plugin:not(:empty)) #projectLabel:not(:lang(zh)) { display: none; }
+    header:has(#projectOpen:not([hidden])) { padding-inline: 10px; }
+    #projectOpen:not([hidden]) ~ .plugin button { padding-inline: 6px; }
+    .actions:has(#projectOpen:not([hidden])) { gap: 2px; }
+  }
   @media (max-width: 350px) { .usage-open span { display: none; } }
+  #projectCard {
+    inset: 48px 12px auto auto; margin: 0; width: min(350px, 100% - 24px); max-height: calc(100% - 60px);
+    border-radius: 14px; overflow-wrap: anywhere;
+  }
+  #projectCard .usage-top { padding: 10px 10px 6px 14px; }
+  #projectCard h2 { font-size: 14px; }
+  #projectCard .usage-content { padding: 0 14px 14px; display: grid; gap: 10px; }
+  #projectName { display: block; font-weight: 600; }
+  #projectStatus { color: var(--text-2); font-variant-numeric: tabular-nums; }
+  #projectHint, #projectFallback { margin: 0; border-radius: 9px; background: var(--bg-soft); padding: 9px 11px; }
+  #projectFallback { background: var(--warn-bg); }
+  #projectFallback code { display: block; margin-top: 4px; user-select: all; }
+  #projectManage { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px;
+    background: var(--accent); color: var(--accent-text); border: none; border-radius: 9px; font-weight: 550; cursor: pointer; }
+  #projectManage svg { width: 14px; height: 14px; flex: none; }
+  #projectManage:hover { opacity: .85; }
+  #projectManage:disabled, #projectReload:disabled { opacity: .6; cursor: wait; }
   .usage { width: min(100% - 20px, 430px); max-width: none; max-height: calc(100% - 20px); padding: 0; color: var(--text); background: var(--bg); border-radius: 18px; border: 1px solid var(--border); box-shadow: 0 8px 36px rgb(0 0 0 / 14%); font: inherit; font-variant-numeric: tabular-nums; overscroll-behavior: contain; }
   .usage::backdrop { background: rgb(0 0 0 / 26%); }
+  #projectCard::backdrop { background: transparent; }
   .usage-top, .usage-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .usage-top { position: sticky; top: 0; z-index: 1; background: var(--bg); padding: 14px 14px 10px 18px; }
   .usage-top h2 { margin: 0; font-size: 16px; font-weight: 620; }
@@ -381,6 +411,7 @@
 <body>
 <header>
   <div class="title"><h1 id="title">上下文素材</h1><div class="actions">
+    <button id="projectOpen" class="usage-open" type="button" popovertarget="projectCard" aria-controls="projectCard" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M2 6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z M2 10h20"/></svg><span id="projectLabel"></span></button>
     <button id="videoOpen" class="usage-open" type="button" aria-haspopup="dialog" aria-controls="videoDialog" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="m10 9 5 3-5 3Z"/></svg><span id="videoLabel"></span></button>
     <button id="usageOpen" class="usage-open" type="button" aria-haspopup="dialog" aria-controls="usageDialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M12 20V4M20 20v-7"/></svg><span id="usageLabel"></span></button><button class="icon-quiet" id="refresh" type="button" title="刷新" aria-label="刷新"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button><span class="plugin" id="plugin"></span></div></div>
   <div class="needs" id="needs" hidden></div>
@@ -405,6 +436,22 @@
     <label class="switch" id="auto" hidden><span class="auto-label"></span><input type="checkbox" role="switch"><span class="sw"></span></label>
   </div>
 </footer>
+<section id="projectCard" class="usage" popover aria-labelledby="projectTitle" hidden>
+  <div class="usage-top">
+    <h2 id="projectTitle"></h2>
+    <div class="actions">
+      <button type="button" class="icon-quiet" id="projectReload"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8M21 3v5h-5"/></svg></button>
+      <button type="button" class="icon-quiet" id="projectClose" popovertarget="projectCard" popovertargetaction="hide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+  </div>
+  <div class="usage-content">
+    <div role="status"><bdi id="projectName"></bdi><span id="projectStatus"></span></div>
+    <p id="projectHint"></p>
+    <p id="projectScope" class="usage-note"></p>
+    <button type="button" id="projectManage"><span id="projectAction"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3h7v7M21 3 10 14M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg></button>
+    <p id="projectFallback" hidden><span id="projectTerminal"></span><code>cam project</code></p>
+  </div>
+</section>
 <dialog id="videoDialog" class="usage video" aria-labelledby="videoTitle">
   <div class="usage-top">
     <div><h2 id="videoTitle"></h2><span id="videoSize"></span></div>
@@ -501,6 +548,25 @@
 <script type="application/json" id="messages">
   {
     "zh": {
+      "project.label": "项目",
+      "project.title": "项目协作",
+      "project.close": "关闭项目协作卡片",
+      "project.loading": "正在查询项目权限…",
+      "project.available": "当前对话还没有项目访问权限。",
+      "project.active": "当前可见 · {versions} 个版本 · {decisions} 项定稿",
+      "project.pending": "访问申请待审批。请在项目管理中核对身份。",
+      "project.disabled": "项目协作已关闭。可在项目管理中开启。",
+      "project.confirm": "打开管理页前，请在系统提示中确认项目目录。",
+      "project.hint": "首次建库后请重启客户端，再让 Agent 调用 cam_project_list 并显示指纹。核对后授权。",
+      "project.ask": "直接在对话里问“这个项目选了哪一版？”",
+      "project.scope": "项目共享与图片交接分开授权。勾选或预览图片不会把它加入项目。",
+      "project.manage": "在浏览器中管理项目",
+      "project.opening": "正在打开，请留意系统确认提示…",
+      "project.opened": "已请求在系统浏览器中打开项目管理。",
+      "project.denied": "无法核实当前对话所属的项目。",
+      "project.unavailable": "无法读取项目状态。",
+      "project.failed": "未打开项目管理。请稍后重试并留意系统确认提示。",
+      "project.terminal": "也可在项目目录的独立终端运行以下命令。找不到 cam 时，请换成启动器的完整路径。",
       "video.label": "视频",
       "video.title": "视频版本",
       "video.close": "关闭视频版本",
@@ -715,6 +781,25 @@
       "error.call": "调用失败"
     },
     "en": {
+      "project.label": "Project",
+      "project.title": "Project sharing",
+      "project.close": "Close project sharing details",
+      "project.loading": "Checking project access…",
+      "project.available": "This chat doesn’t have project access yet.",
+      "project.active": "Visible here · Versions {versions} · Decisions {decisions}",
+      "project.pending": "Access requested. Verify the agent’s identity in project settings.",
+      "project.disabled": "Project sharing is off. Turn it on in project settings.",
+      "project.confirm": "Check the project folder in the system prompt before opening project settings.",
+      "project.hint": "After first setup, restart the client. Ask the agent to call cam_project_list and show its fingerprint. Verify it before granting access.",
+      "project.ask": "Ask in chat, “Which version did we choose for this project?”",
+      "project.scope": "Project sharing and image handoff have separate permissions. Selecting or previewing an image won’t add it to the project.",
+      "project.manage": "Manage project in browser",
+      "project.opening": "Opening… Check for a system prompt.",
+      "project.opened": "Sent a request to open project settings in your browser.",
+      "project.denied": "Couldn’t verify the project for this chat.",
+      "project.unavailable": "Couldn’t check project access.",
+      "project.failed": "Project settings didn’t open. Wait a moment, then try again and check for a system prompt.",
+      "project.terminal": "Or run this in a separate terminal in the project folder. If cam is unavailable, use the full path to the launcher.",
       "video.label": "Video",
       "video.title": "Video versions",
       "video.close": "Close video versions",
@@ -939,6 +1024,25 @@
       "error.call": "The call failed"
     },
     "ja": {
+      "project.label": "プロジェクト",
+      "project.title": "プロジェクト共有",
+      "project.close": "プロジェクト共有の詳細を閉じる",
+      "project.loading": "アクセス権を確認中…",
+      "project.available": "このチャットにはまだプロジェクトへのアクセス権がありません。",
+      "project.active": "表示可能なバージョン {versions} 件 · 決定事項 {decisions} 件",
+      "project.pending": "承認待ちです。管理画面で申請元のエージェントを確認してください。",
+      "project.disabled": "共有はオフです。管理画面で有効にできます。",
+      "project.confirm": "管理画面を開く前に、システムの確認画面でプロジェクトの場所を確認してください。",
+      "project.hint": "初回設定後にアプリを再起動し、エージェントに cam_project_list で指紋を表示させてください。指紋を確認してから承認します。",
+      "project.ask": "チャットで「このプロジェクトではどのバージョンを選んだ？」と聞けます。",
+      "project.scope": "プロジェクト共有と画像の引き継ぎには別々の許可が必要です。画像の選択やプレビューではプロジェクトに追加されません。",
+      "project.manage": "ブラウザーでプロジェクトを管理",
+      "project.opening": "起動中… システムの確認画面をご覧ください。",
+      "project.opened": "ブラウザーに管理画面を開くようリクエストしました。",
+      "project.denied": "このチャットのプロジェクトを確認できません。",
+      "project.unavailable": "アクセス権を確認できません。",
+      "project.failed": "管理画面が開きませんでした。少し待ってから再試行し、システムの確認画面をご覧ください。",
+      "project.terminal": "別のターミナルでプロジェクトのフォルダーを開き、次を実行できます。cam が見つからない場合は起動スクリプトのフルパスを指定してください。",
       "video.label": "動画",
       "video.title": "動画のバージョン",
       "video.close": "動画のバージョンを閉じる",
@@ -1194,6 +1298,7 @@
     document.documentElement.lang = lang === "zh" ? "zh-CN" : lang === "ja" ? "ja" : "en";
     document.title = t("page.title");
     usageText();
+    projectEntry?.translate();
     videoPanel?.translate();
     $("refresh").setAttribute("aria-label", t("refresh"));
     $("search").placeholder = t("search.placeholder");
@@ -1230,7 +1335,7 @@
   async function callTool(name, args) {
     // The local video worker times out at 45 s. Let it finish before offering a retry.
     const result = await request("tools/call", { name, arguments: { ...(args ?? {}), lang, ...(name === "cam_panel" ? { langSource } : {}) } },
-      name === "cam_video_panel" ? 50000 : undefined);
+      name === "cam_video_panel" ? 50000 : name === "cam_panel_project" && args.action === "open" ? 90000 : undefined);
     if (result?.isError) throw Object.assign(new Error(textOf(result) || t("error.call")), { reason: result._meta?.video?.reason });
     return result;
   }
@@ -1331,6 +1436,7 @@
     }
     if (state.videoPanel === true && !window.camHost) videoPanel ??= initVideoPanel();
     videoPanel?.bind(state);
+    projectEntry?.bind(state);
     S.threadId = state.threadId;
     S.data = state;
     S.error = null;
@@ -2351,6 +2457,76 @@
   });
   $("auto").querySelector("input").addEventListener("change", (event) => setAuto(event.target.checked));
   $("refresh").addEventListener("click", () => refresh(true));
+
+  // The regular attachment poll never checks project access or initiates a
+  // binding. Only a user opening the popover asks for Codex's read-only summary.
+  const projectEntry = $("projectCard")?.showPopover ? initProjectEntry() : null;
+  function initProjectEntry() {
+    const el = id => $("project" + id);
+    const card = el("Card"), manage = el("Manage"), reload = el("Reload");
+    let generation = 0, status = "", summary;
+    card.hidden = false;
+    reload.hidden = underClaude();
+    function translate() {
+      for (const [id, key] of [["Open", "project.title"], ["Reload", "refresh"], ["Close", "project.close"]]) {
+        el(id).title = t(key);
+        el(id).setAttribute("aria-label", t(key));
+      }
+      for (const id of ["Label", "Title", "Scope", "Terminal"]) el(id).textContent = t("project." + id.toLowerCase());
+      const busy = status === "loading" || status === "opening";
+      const fallback = ["denied", "unavailable", "failed"].includes(status);
+      el("Name").textContent = summary?.name ?? "";
+      el("Status").textContent = status ? t("project." + status, summary) : "";
+      el("Hint").hidden = fallback || busy;
+      el("Hint").textContent = t(summary ? "project.ask" : "project.hint");
+      el("Fallback").hidden = !fallback;
+      el("Action").textContent = t("project.manage");
+      manage.hidden = status === "denied" || status === "unavailable";
+      manage.disabled = reload.disabled = busy;
+    }
+    async function invoke(action) {
+      if (status === "opening") return;
+      const seq = ++generation;
+      const opening = action === "open";
+      status = opening ? "opening" : underClaude() ? "confirm" : "loading";
+      if (!opening) summary = undefined;
+      translate();
+      if (status === "confirm") return;
+      let result;
+      try { result = (await callTool("cam_panel_project", { action }))._meta.project; }
+      catch { /* Show the local fallback without exposing host errors. */ }
+      if (seq !== generation) return;
+      status = result?.status;
+      if (opening) {
+        if (!["opened", "denied"].includes(status)) status = "failed";
+      } else if (status === "active" && [result.versions, result.decisions].every(Number.isSafeInteger)) {
+        summary = result;
+      } else if (!["available", "pending", "disabled", "denied"].includes(status)) status = "unavailable";
+      if (status === "denied") summary = undefined;
+      translate();
+    }
+    card.addEventListener("beforetoggle", event => {
+      if (event.newState === "open") invoke("status");
+      // A local confirmation can outlive the popover. Keep its button locked
+      // on reopen, but never let a late response follow a new task.
+      else if (status !== "opening") reset();
+    });
+    function reset() {
+      generation++;
+      summary = undefined;
+      status = "";
+      translate();
+    }
+    reload.onclick = () => invoke("status");
+    manage.onclick = () => invoke("open");
+    return { translate, bind(state) {
+      el("Open").hidden = !state.threadId || state.started !== true || !!state.switchedFrom;
+      if (el("Open").hidden || state.threadId !== S.threadId) {
+        card.hidePopover();
+        reset();
+      }
+    } };
+  }
 
   // Only an opted-in Codex panel can open a local video library. No video data
   // goes in image state, the selection tool, or a model-facing message.

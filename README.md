@@ -76,6 +76,8 @@ Yes. Pick version 7 in Codex, then open the same project in Antigravity App. Wit
 
 **Desktop handoff preview** · Codex ↔ Gemini in Antigravity App and Codex ↔ Claude Code share design decisions and requested originals. Use the same project folder and local CAM engine with Auto-select on. Each eligible set supports up to 20 PNGs. Chat histories stay separate. Audio, video and PDFs stay outside the handoff. [Setup, limits and opt-out](INSTALL.md#visual-handoff)
 
+**[Same-machine projects · source preview](docs/projects.md)** · You picked the blue design on Monday and tried a red one on Tuesday. Ask a new session to open the version you picked. Share specific images, PDF pages, audio or video excerpts and log lines with approved Codex, Claude Code, Gemini in Antigravity or Node.js agents. Each client needs access. This opt-in feature is separate from automatic PNG handoff and requires a checkout newer than v0.21.3.
+
 <details>
 <summary>How CAM keeps originals available and reduces repeat uploads</summary>
 
