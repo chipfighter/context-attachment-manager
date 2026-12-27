@@ -1,0 +1,221 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" id="still" viewBox="0 0 1160 604" width="1160" height="604" xml:lang="zh-CN" role="img" aria-labelledby="title desc">
+  <title id="title">换个 Agent，接着做同一个项目</title>
+  <desc id="desc">选稿记录跨端接续，原图按需取回。自建 Agent 通过 CAM SDK 接入。 Claude Code · 核对图片和 PDF / Codex · 回听配音，查日志 / Antigravity · 用 Gemini 重读音视频 / Your Agent · 用 Node.js 取回原图.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; text-anchor: middle; fill: #172c47; }
+    .title { font-size: 45px; font-weight: 680; letter-spacing: -.6px; }
+    .sub { font-size: 22px; fill: #49637f; }
+    .name { font-size: 33px; font-weight: 650; letter-spacing: -.7px; }
+    .detail { font-size: 19.5px; fill: #425e80; }
+    .media { font-size: 24px; font-weight: 620; }
+    .sdk { font-size: 20px; font-weight: 650; letter-spacing: .8px; fill: #6044ac; }
+    .base { fill: #fff; stroke: #d6e2f0; }
+    .ring { stroke-width: 1.5; }
+    .n0 { fill: #fff3ec; stroke: #ffc7a9; }
+    .n1 { fill: #e0f1ff; stroke: #a1cbfc; }
+    .n2 { fill: #e3faf6; stroke: #92d8dc; }
+    .n3 { fill: #f0eaff; stroke: #c6b6f7; }
+    .rail { stroke: #5481b3; stroke-width: 2.8; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    .branch { stroke: #896bc7; stroke-width: 2.8; stroke-dasharray: 2 9; stroke-linecap: round; }
+    .plate { fill: #fff; }
+    .core { fill: #ecf3ff; }
+    .accent { fill:#ebebff; }
+    .shelf { fill: #eff5fd; }
+    .codex { stroke: #2564aa; }
+    .claude { fill: #df6c38; }
+    .agent { stroke: #7251be; }
+    .frame { fill:#fff; stroke:#c6d6ea; stroke-width:1.2; }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #f2f6ff; }
+      .sub, .detail { fill: #bad0e9; }
+      .base { fill: #0d1829; stroke:#2c405a; }
+      .core { fill: #1b385e; }
+      .accent { fill: #28294e; }
+      .shelf { fill: #14243a; }
+      .plate { fill: #152841; }
+      .rail { stroke: #91bbec; }
+      .branch { stroke: #b59fe5; }
+      .sdk { fill: #d3c5ff; }
+      .n0 { fill: #502e32; stroke:#985d51; }
+      .n1 { fill: #183b67; stroke:#437cba; }
+      .n2 { fill: #174256; stroke:#39868e; }
+      .n3 { fill: #35356b; stroke:#7471bb; }
+      .codex { stroke: #91d6ff; }
+      .claude { fill: #ffa47e; }
+      .agent { stroke: #c2acff; }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .transfer { animation: carry 6.4s cubic-bezier(.45,0,.25,1) infinite; }
+      .second { animation-delay: 1.05s; }
+      .cursor { animation: listen 6.4s ease-in-out infinite; }
+    }
+    :root:target .transfer, :root:target .cursor { animation: none; }
+    @keyframes carry {
+       0%,100% { transform: translateX(-27px); }
+       45%,55% { transform: translateX(27px); }
+    }
+    @keyframes listen {
+       0%,100% { transform:translateX(-99px);opacity:0 }
+       8%,82% { opacity:1 }
+       90%,99% { transform:translateX(110px);opacity:0 }
+    }
+  </style>
+  <defs>
+    <filter id="soft" x="-.5" y="-.6" width="2" height="2.2"><feDropShadow dx="0" dy="5" stdDeviation="7" flood-color="#142b56" flood-opacity=".14"/></filter>
+    <clipPath id="stage"><rect x="1" y="1" width="1158" height="602" rx="26"/></clipPath>
+    <linearGradient id="level"><stop stop-color="#caafff"/><stop offset=".44" stop-color="#8faeff"/><stop offset="1" stop-color="#58ecde"/></linearGradient>
+    <linearGradient id="playback" x2=".83" y2="1"><stop stop-color="#423578"/><stop offset=".55" stop-color="#262a59"/><stop offset="1" stop-color="#0d455e"/></linearGradient>
+    <linearGradient id="fade" x1="0" x2="0" y1="0" y2="1"><stop stop-color="white" stop-opacity="0"/><stop offset=".6" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient>
+    <mask id="tint"><rect width="1160" height="399" fill="url(#fade)"/></mask>
+    <filter id="blur" x="-.7" y="-.9" width="2.4" height="2.8"><feGaussianBlur stdDeviation="45"/></filter>
+    <linearGradient id="sky" x1=".2" y1="0" x2=".65" y2=".8"><stop stop-color="#465398"/><stop offset=".28" stop-color="#ad82c2"/><stop offset=".55" stop-color="#fc9e8d"/><stop offset=".9" stop-color="#ffda98"/></linearGradient>
+    <linearGradient id="water" x2="0" y2="1"><stop stop-color="#d9858c"/><stop offset=".15" stop-color="#825a88"/><stop offset="1" stop-color="#2b3e69"/></linearGradient>
+    <radialGradient id="dawn"><stop stop-color="#ffebae" stop-opacity=".96"/><stop offset="1" stop-color="#ff9c62" stop-opacity="0"/></radialGradient>
+    <linearGradient id="prism" x1=".1" y1=".7" x2=".92" y2=".08"><stop stop-color="#24c3af"/><stop offset=".4" stop-color="#6bc5ff"/><stop offset=".66" stop-color="#9980fc"/><stop offset="1" stop-color="#ffc4cb"/></linearGradient>
+    <clipPath id="crop"><rect width="222" height="168" rx="10"/></clipPath>
+    <g id="pine" fill="currentColor"><path d="M0 0L-2 6H-1L-4 10H-2L-6 16H-1V20H1V16H6L2 10H4L1 6H2Z"/></g>
+    <g id="scene" clip-path="url(#crop)">
+      <rect width="222" height="168" fill="url(#sky)"/>
+      <circle cx="152" cy="69" r="78" fill="url(#dawn)"/>
+      <circle cx="152" cy="69" r="24" fill="#fff0bf"/>
+      <path d="M2 40L33 38 47 40 80 42H0 M127 25H176L159 23 141 24Z M88 54L115 52 142 54Z" fill="#ffdfd1" opacity=".48"/>
+      <path d="M0 82L18 71 43 78 78 55 90 61 107 58 137 83 156 88 174 80 187 83 208 66 222 74V122H0" fill="#b77591"/>
+      <path d="M0 69L44 38 80 75 94 72 121 93 144 103 177 93 201 78 222 61V119H0" fill="#6e5484"/>
+      <path d="M44 38L41 56 53 53 59 66 69 65 80 75Z M0 69L26 57 44 38 18 55Z" fill="#ffe4ce" opacity=".8"/>
+      <path d="M0 79L33 84 70 96 88 95 126 109H0 M222 72L189 96 159 105 148 113H222Z" fill="#3b426f"/>
+      <rect x="0" y="107" width="222" height="61" fill="url(#water)"/>
+      <path d="M123 110H172 M145 114H169 M137 118H164 M148 122H173 M135 127H152 M146 131H174 M141 136H166 M136 145H146 M19 119H52 M81 129H107 M76 135H94" stroke="#ffca96" stroke-width="1.6" opacity=".86"/>
+      <path d="M0 77Q28 103 62 110T119 121L28 129H0 M222 79L206 94 170 108 222 111Z" fill="#23355a"/>
+      <g color="#192947">
+        <use xlink:href="#pine" transform="translate(5 56) scale(2.9)"/><use xlink:href="#pine" transform="translate(22 70) scale(2.2)"/>
+        <use xlink:href="#pine" transform="translate(38 83) scale(1.7)"/><use xlink:href="#pine" transform="translate(53 96) scale(1.1)"/>
+        <use xlink:href="#pine" transform="translate(69 101) scale(.86)"/>
+      </g>
+      <path d="M0 111Q40 119 60 133L112 143 155 147 222 123V168H0Z" fill="#142443"/>
+      <g color="#13213e"><use xlink:href="#pine" transform="translate(215 69) scale(4)"/><use xlink:href="#pine" transform="translate(190 106) scale(2.2)"/></g>
+      <path d="M89 39q4 -1 6 2q2 -4 7 -4 M103 31q3 0 4 2q2 -3 5 -3 M80 48q3 0 4 2q1 -3 4 -3" stroke="#493b62" fill="none" stroke-width="1.3"/>
+    </g>
+    <g id="codex" class="codex" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <path d="M22 2Q25 1 28 3L43 12Q46 14 46 18V32Q46 36 43 38L28 47Q25 49 21 47L6 39Q2 37 2 32V17Q2 14 6 12Z"/>
+      <path d="M14 18L21 25 14 32 M26 32H35"/>
+    </g>
+    <g id="claude" class="claude" transform="translate(24 24)">
+      <path d="M0 0L25 -2 25 2 6 2ZM0 0L19 8 18 11 4 4ZM0 0L16 19 12 22 2 6ZM0 0L4 21 1 21 -1 6ZM0 0L-7 24 -11 22 -4 5ZM0 0L-14 15 -17 12 -5 2ZM0 0L-24 8 -25 4 -6 0ZM0 0L-21 -3 -20 -7 -5 -3ZM0 0L-20 -15 -17 -18 -3 -5ZM0 0L-9 -19 -6 -20 0 -6ZM0 0L1 -25 5 -24 2 -5ZM0 0L10 -18 13 -16 5 -4ZM0 0L21 -14 23 -10 6 -1Z"/>
+    </g>
+    <g id="gemini" fill="url(#prism)"><path d="M25 0C27 13 36 22 50 25 36 27 27 36 25 50 22 36 13 27 0 25 13 22 22 13 25 0Z"/></g>
+    <g id="agent" fill="none" class="agent" stroke-width="3.7" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M12 14L2 25 12 36M37 14L47 25 37 36M29 7L20 43"/>
+    </g>
+    <g id="link" class="rail"><path d="M-77 0H77M-66 -8L-77 0 -66 8M66 -8L77 0 66 8"/></g>
+    <g id="draft">
+      <rect x="-29" y="-23.5" width="58" height="47" rx="6" class="frame"/>
+      <use xlink:href="#scene" transform="translate(-25.5 -19.5) scale(.23)"/>
+      <circle cx="23" cy="-17" r="9" fill="#00856f" stroke="#fff" stroke-width="2"/>
+      <path d="M19 -17L22 -14 27 -20" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <pattern id="perfs" width="12" height="7" patternUnits="userSpaceOnUse"><rect x="3" y="1" width="6" height="4" fill="#b3c9e2" rx="1"/></pattern>
+    <clipPath id="strip"><rect width="159" height="100" rx="11"/></clipPath>
+  </defs>
+  <rect x="1" y="1" width="1158" height="602" rx="26" class="base" stroke-width="1.5"/>
+  <g clip-path="url(#stage)">
+    <g mask="url(#tint)">
+      <ellipse cx="413" cy="205" rx="626" ry="178" class="core" filter="url(#blur)"/>
+      <ellipse cx="1111" cy="175" rx="346" ry="145" class="accent" filter="url(#blur)"/>
+    </g>
+    <rect x="0" y="390" width="1160" height="214" class="shelf"/>
+  </g>
+  <text x="580" y="69" class="title">换个 Agent，接着做同一个项目</text>
+  <text x="580" y="111" class="sub">选稿记录跨端接续，原图按需取回。自建 Agent 通过 CAM SDK 接入。</text>
+  <!-- Only the two desktop pairs exchange the selected draft. -->
+  <g transform="translate(292 209)">
+    <use xlink:href="#link"/>
+    <g class="transfer"><use xlink:href="#draft" filter="url(#soft)"/></g>
+  </g>
+  <g transform="translate(580 209)">
+    <use xlink:href="#link"/>
+    <g class="transfer second"><use xlink:href="#draft" filter="url(#soft)"/></g>
+  </g>
+  <g transform="translate(868 209)">
+    <path class="branch" d="M-77 0H-35M35 0H77"/>
+    <text x="0" y="7" class="sdk">SDK</text>
+  </g>
+  <g transform="translate(148 209)">
+    <circle r="58" class="ring n0"/>
+    <circle r="49" class="plate" filter="url(#soft)"/>
+    <use xlink:href="#claude" transform="translate(-31 -31) scale(1.26)"/>
+    <text x="0" y="103" class="name">Claude Code</text>
+    <text x="0" y="138" class="detail">核对图片和 PDF</text>
+  </g>
+  <g transform="translate(436 209)">
+    <circle r="58" class="ring n1"/>
+    <circle r="49" class="plate" filter="url(#soft)"/>
+    <use xlink:href="#codex" transform="translate(-31 -31) scale(1.26)"/>
+    <text x="0" y="103" class="name">Codex</text>
+    <text x="0" y="138" class="detail">回听配音，查日志</text>
+  </g>
+  <g transform="translate(724 209)">
+    <circle r="58" class="ring n2"/>
+    <circle r="49" class="plate" filter="url(#soft)"/>
+    <use xlink:href="#gemini" transform="translate(-31 -31) scale(1.26)"/>
+    <text x="0" y="103" class="name">Antigravity</text>
+    <text x="0" y="138" class="detail">用 Gemini 重读音视频</text>
+  </g>
+  <g transform="translate(1012 209)">
+    <circle r="58" class="ring n3"/>
+    <circle r="49" class="plate" filter="url(#soft)"/>
+    <use xlink:href="#agent" transform="translate(-31 -31) scale(1.26)"/>
+    <text x="0" y="103" class="name">Your Agent</text>
+    <text x="0" y="138" class="detail">用 Node.js 取回原图</text>
+  </g>
+  <!-- File examples. Access depends on the client and project grants. -->
+  <g transform="translate(140 462)" filter="url(#soft)">
+    <rect x="-68" y="-50" width="134" height="102" rx="11" transform="rotate(-10)" fill="#a4c6ee"/>
+    <g transform="rotate(5)">
+      <rect x="-66" y="-50" width="132" height="104" rx="10" class="frame"/>
+      <use xlink:href="#scene" transform="translate(-60 -44) scale(.54)"/>
+    </g>
+  </g>
+  <g transform="translate(277 418)" filter="url(#soft)">
+    <rect width="166" height="89" rx="17" fill="url(#playback)"/>
+    <g transform="translate(-1 -3) scale(.61 1.2)">
+      <path d="M25.0 37v4M28.6 28v22M32.2 35v8M35.8 29v20M39.4 34v10M43.0 32v14M46.6 34v10M50.2 33v12M53.8 31v16M57.4 29v20M61.0 23v32M64.6 26v26M68.2 18v42M71.8 30v18M75.4 24v30M79.0 36v6M82.6 31v16M86.2 36v6M89.8 32v14M93.4 35v8M97.0 30v18M100.6 32v14M104.2 30v18M107.8 32v14M111.4 33v12M115.0 33v12M118.6 35v8M122.2 32v14M125.8 34v10M129.4 25v28M133.0 32v14M136.6 16v46M140.2 34v10M143.8 20v38M147.4 33v12M151.0 29v20M154.6 35v8M158.2 33v12M161.8 34v10M165.4 32v14M169.0 31v16M172.6 31v16M176.2 30v18M179.8 34v10M183.4 32v14M187.0 36v6M190.6 33v12M194.2 37v4M197.8 28v22M201.4 34v10M205.0 19v40M208.6 28v22M212.2 19v40M215.8 28v22M219.4 28v22M223.0 32v14M226.6 33v12M230.2 32v14M233.8 34v10M237.4 30v18M241.0 34v10M244.6 28v22M248.2 35v8M251.8 30v18" stroke="url(#level)" stroke-width="2.4" stroke-linecap="round"/>
+      <g class="cursor"><path d="M136 10V68" stroke="white" stroke-width="2"/><circle cx="136" cy="10" r="3" fill="white"/></g>
+    </g>
+  </g>
+  <g transform="translate(500.5 412)" filter="url(#soft)">
+    <g clip-path="url(#strip)">
+      <rect width="159" height="100" fill="#172743"/>
+      <rect y="7" width="159" height="7" fill="url(#perfs)"/>
+      <rect y="88" width="159" height="8" fill="url(#perfs)"/>
+      <use xlink:href="#scene" transform="translate(-81 16) scale(.45 .41)"/>
+      <use xlink:href="#scene" transform="translate(24 16) scale(.5 .41)"/>
+      <use xlink:href="#scene" transform="translate(140 16) scale(.45 .41)"/>
+      <circle cx="79.5" cy="50" r="19" fill="#111d30" fill-opacity=".78" stroke="#fff" stroke-width="2"/>
+      <path d="M75 41V59L89 50Z" fill="#fff"/>
+    </g>
+  </g>
+  <g transform="translate(800 462)" filter="url(#soft)">
+    <rect x="-37" y="-53" width="84" height="108" rx="6" fill="#e0a49d" transform="rotate(8)"/>
+    <g transform="rotate(-4)">
+      <rect x="-45" y="-54" width="88" height="108" rx="6" class="frame"/>
+      <path d="M-32 -38H4M-32 -23H27M-32 -13H19M-32 39H20" fill="none" stroke="#aabbd2" stroke-linecap="round" stroke-width="4"/>
+      <path d="M-31 26L-11 12 4 17 26 -2V29H-31Z" fill="#fce3df"/>
+      <path d="M-31 26L-11 12 4 17 26 -2" fill="none" stroke="#e86c5b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="12" y="-46" width="21" height="15" rx="3" fill="#ea6b5b"/>
+    </g>
+  </g>
+  <g transform="translate(947 415)" filter="url(#soft)">
+    <rect width="146" height="94" rx="13" fill="#1e324d"/>
+    <circle cx="15" cy="14" r="3.5" fill="#fe9981"/><circle cx="27" cy="14" r="3.5" fill="#ffe09d"/><circle cx="39" cy="14" r="3.5" fill="#82d5be"/>
+    <g stroke-linecap="round" stroke-width="4.5" fill="none">
+      <path d="M17 34L25 42 17 50M34 50H51" stroke="#8fedcb"/>
+      <path d="M17 65H50M17 77H76" stroke="#9dafdb"/>
+      <path d="M58 65H111M85 77H122" stroke="#6d8bb5"/>
+    </g>
+  </g>
+  <text x="140" y="566" class="media">图片</text>
+  <text x="360" y="566" class="media">音频</text>
+  <text x="580" y="566" class="media">视频</text>
+  <text x="800" y="566" class="media">PDF</text>
+  <text x="1020" y="566" class="media">工具日志</text>
+</svg>

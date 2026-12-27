@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>De longues conversations pleines d’images dans vos agents IA, sans ralentissement.</b><br>Fonctionne avec Codex, Claude Code, Google Antigravity App, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent et bien d’autres. Les images précédentes deviennent un texte d’une ligne avec un identifiant ; quand le modèle en a de nouveau besoin, il récupère l’original grâce à son identifiant, même après la compression de la conversation.</p>
+<p align="center"><b>Context Attachment Manager (CAM) gère le contexte multimodal des agents IA.</b><br>Pour limiter les envois répétés des images originales, CAM remplace les anciennes captures d’écran, images clés et maquettes par de courts identifiants. Même après la compression du contexte, Codex et Claude Code peuvent retrouver les originaux dont ils ont besoin.</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="Version"></a>
@@ -24,6 +24,10 @@
     <img src="docs/images/hero.gif" alt="Animation en boucle en trois temps. Un : chaque message renvoie toutes les images précédentes ; 24 images clés s’accumulent et la requête grimpe à 15,6 Mo, en rouge. Deux : avec le plugin, les images précédentes deviennent des textes d’une ligne avec identifiant, comme « IMG-004 Street » ; seule la planche du personnage épinglée part encore, et la requête tombe à 1,3 Mo. Trois : le modèle récupère IMG-007 grâce à son identifiant ; l’original est ajouté à la fin du tour en cours, le texte de remplacement reste à sa place et tout ce qui précède est lu depuis le cache." width="100%">
   </picture>
 </p>
+
+**Codex** peut [réécouter un extrait audio de la conversation](INSTALL.md#conversation-audio). Avec une autorisation distincte pour chaque format, Codex peut [écouter les fichiers WAV du projet](INSTALL.md#project-wav-files) et vous pouvez [comparer les versions d’une vidéo MP4](INSTALL.md#local-mp4-versions) dans le panneau local. **Claude Code** peut consulter des pages précises d’un PDF déjà lu.
+
+Sur ordinateur, le [passage de relais entre agents](INSTALL.md#visual-handoff) est disponible en avant-première uniquement pour **Codex ↔ Claude Code** et **Codex ↔ Gemini (Antigravity App)**. Dans le même dossier de travail, avec le même moteur CAM, l’autre agent peut retrouver votre choix et récupérer le PNG de la maquette à la demande. Cette version ne reconnaît que certaines demandes en anglais ou en chinois. Les historiques restent séparés. Aucun fichier audio ou vidéo n’est transféré entre agents.
 
 ## Démarrer en trois étapes
 
@@ -96,7 +100,7 @@ La compression de l’agent lui-même, et l’effacement d’anciens résultats 
 
 Codex et Claude Code ont été testés, et le panneau est disponible dans Codex et Claude Desktop. WorkBuddy, Gemini CLI, DeepSeek Harness et Hermes Agent ont également été testés en conditions réelles avec la sélection automatique. [Google Antigravity App](INSTALL.md#google-antigravity-app) prend en charge la sélection automatique des images sous Windows, macOS et Linux avec votre compte Google, sans clé API. Les autres agents du tableau sont pris en charge par des adaptateurs écrits à partir de leur code et de leur documentation, dont le fonctionnement reste à vérifier en conditions réelles. Si vous utilisez l’un de ces agents, [dites-nous comment cela s’est passé](https://github.com/chipfighter/context-attachment-manager/issues). Tous les retours sont les bienvenus.
 
-Dans Antigravity, Gemini garde accès aux fichiers MP4 et MP3 ouverts avec `read_file` jusqu’à la fin du tour. Si vous posez une autre question, CAM évite de les renvoyer et Gemini peut rouvrir uniquement le fichier dont il a besoin. Gardez les originaux au même endroit, sans les renommer. Les fichiers audio et vidéo envoyés directement restent inchangés.
+Dans **Antigravity App**, Gemini garde accès aux fichiers MP3 et MP4 locaux ouverts avec `read_file` jusqu’à la fin du tour. À la question suivante, CAM peut remplacer les fichiers compatibles par leur chemin d’origine. Gemini peut alors rouvrir uniquement le fichier dont il a besoin. Gardez les originaux au même endroit, sans les renommer. Les fichiers audio et vidéo envoyés directement restent inchangés.
 
 | Agent | Description | Prise en charge |
 |---|---|---|

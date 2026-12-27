@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>Conversas longas e cheias de imagens em agentes de IA, sem ficarem lentas.</b><br>Funciona com Codex, Claude Code, Google Antigravity App, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent e mais. As imagens anteriores viram uma referência de uma linha com um ID; quando o modelo precisa de uma delas de novo, recupera a original pelo ID, mesmo depois de a conversa ser compactada.</p>
+<p align="center"><b>O Context Attachment Manager (CAM) gerencia o contexto multimodal dos agentes de IA.</b><br>Para reduzir o reenvio das imagens originais, o CAM substitui capturas de tela, quadros-chave e esboços de mensagens anteriores por IDs curtos. Mesmo após a compactação do contexto, o Codex e o Claude Code podem recuperar os originais de que precisam.</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="Versão"></a>
@@ -24,6 +24,10 @@
     <img src="docs/images/hero.gif" alt="Animação em loop em três partes. Primeira: cada mensagem reenvia todas as imagens anteriores; 24 quadros-chave se acumulam e a solicitação cresce até 15,6 MB e fica vermelha. Segunda: com o plugin, as imagens anteriores viram referências de uma linha com ID, como “IMG-004 Street”; só o design de personagem fixado continua sendo enviado e a solicitação cai para 1,3 MB. Terceira: o modelo busca IMG-007 pelo ID; a original é adicionada ao final do turno atual, a referência fica onde estava e tudo o que vem antes é lido do cache." width="100%">
   </picture>
 </p>
+
+O **Codex** pode [ouvir de novo um áudio da conversa](INSTALL.md#conversation-audio). Com autorizações separadas para cada formato, o Codex pode [ouvir arquivos WAV do projeto](INSTALL.md#project-wav-files) e você pode [comparar versões de um vídeo MP4](INSTALL.md#local-mp4-versions) no painel local. O **Claude Code** pode consultar páginas específicas de um PDF que já leu.
+
+No desktop, o recurso de [retomar um design em outro agente](INSTALL.md#visual-handoff) está em fase de testes e só funciona nas combinações **Codex ↔ Claude Code** e **Codex ↔ Gemini (Antigravity App)**. Se você usar a mesma pasta de trabalho e o mesmo motor do CAM, o outro agente poderá consultar sua decisão e recuperar o PNG escolhido quando precisar. Esta versão só reconhece alguns pedidos em inglês ou chinês. Os históricos ficam separados e os agentes não compartilham áudio nem vídeo entre si.
 
 ## Comece em três passos
 
@@ -96,7 +100,7 @@ A compactação do próprio agente, e a remoção de resultados antigos de ferra
 
 Testamos o Codex e o Claude Code; o painel está disponível no Codex e no Claude Desktop. WorkBuddy, Gemini CLI, DeepSeek Harness e Hermes Agent também foram testados na prática com seleção automática. O [Google Antigravity App](INSTALL.md#google-antigravity-app) permite selecionar imagens automaticamente no Windows, macOS e Linux com sua conta do Google, sem chave de API. Os demais agentes da tabela são compatíveis por meio de adaptadores desenvolvidos com base no código e na documentação de cada um, ainda não testados nos próprios agentes. Se você usa algum deles, [conte como foi](https://github.com/chipfighter/context-attachment-manager/issues), tanto se deu certo quanto se encontrou algum problema.
 
-No Antigravity, o Gemini mantém o acesso aos arquivos MP4 e MP3 abertos com `read_file` durante todo o turno. Se você fizer outra pergunta, o CAM evita reenviar esses arquivos e o Gemini pode reabrir só o que precisar. Não mova nem renomeie os originais. Os arquivos de áudio e vídeo enviados diretamente permanecem inalterados.
+No **Antigravity App**, o Gemini mantém o acesso aos arquivos MP3 e MP4 locais abertos com `read_file` durante todo o turno. Se você fizer outra pergunta, o CAM pode substituir os arquivos compatíveis pelos caminhos originais. Assim, o Gemini pode reabrir só o arquivo de que precisar. Não mova nem renomeie os originais. Os arquivos de áudio e vídeo enviados diretamente permanecem inalterados.
 
 | Agente | O que é | Compatibilidade |
 |---|---|---|

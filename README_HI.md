@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>AI एजेंटों में ढेरों तस्वीरों वाली लंबी चैट भी तेज़ रहती है।</b><br>Codex, Claude Code, Google Antigravity App, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent और अन्य के साथ काम करता है। पिछले चरणों की तस्वीरों की जगह ID वाली एक छोटी पंक्ति रहती है; मॉडल को किसी तस्वीर की फिर से ज़रूरत हो, तो वह उसी ID से मूल तस्वीर पा सकता है, चैट का इतिहास संक्षिप्त होने के बाद भी।</p>
+<p align="center"><b>Context Attachment Manager (CAM) AI एजेंटों के लिए मल्टीमॉडल कॉन्टेक्स्ट संभालता है।</b><br>लंबी चैट में CAM पुराने स्क्रीनशॉट और डिज़ाइन ड्राफ़्ट की जगह छोटे ID रखता है, जिससे मूल तस्वीरें बार-बार भेजने की ज़रूरत कम पड़ती है। चैट का इतिहास संक्षिप्त होने के बाद भी Codex और Claude Code मूल तस्वीरें दोबारा मँगा सकते हैं।</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="GitHub Releases"></a>
@@ -45,6 +45,8 @@ For the original, call cam_view_image with "IMG-004".
 
 **3. मॉडल ID से मूल तस्वीर लेता है।** पुरानी तस्वीर फिर से देखने के लिए मॉडल उसे ID से मँगा सकता है, इतिहास संक्षिप्त होने के बाद भी। मूल तस्वीरें और चैट का इतिहास आपके कंप्यूटर पर रहते हैं।
 
+डेस्कटॉप पर [चुने हुए डिज़ाइन को दूसरे एजेंट के साथ आगे बढ़ाने की सुविधा](INSTALL.md#visual-handoff) फ़िलहाल प्रीव्यू में है। यह सिर्फ़ Codex ↔ Claude Code और Codex ↔ Gemini (Antigravity App) के बीच काम करती है। दोनों ऐप एक ही प्रोजेक्ट फ़ोल्डर और एक ही CAM इंजन इस्तेमाल करें तो दूसरा एजेंट देख सकता है कि आपने कौन सा ड्राफ़्ट चुना था और ज़रूरत पड़ने पर उसकी मूल PNG फ़ाइल मँगा सकता है। दोनों चैट का इतिहास अलग रहता है और ऑडियो या वीडियो साझा नहीं होता।
+
 ## किरदार और जगह के हिसाब से तस्वीरें देखने का पैनल
 
 <p align="center">
@@ -81,7 +83,9 @@ Codex में टास्क के साइड पैनल से **Contex
 
 Codex और Claude Code का परीक्षण हुआ है और पैनल Codex व Claude के डेस्कटॉप ऐप में मिलता है। WorkBuddy, Gemini CLI, DeepSeek Harness और Hermes Agent पर भी ऑटो-सेलेक्शन का सीधे परीक्षण हो चुका है। [Google Antigravity App](INSTALL.md#google-antigravity-app) Windows, macOS और Linux पर उपलब्ध है। Google खाते से साइन इन करने पर अपने आप तस्वीरें चुनी जाती हैं। API कुंजी की ज़रूरत नहीं है। बाकी एजेंट अडैप्टर के ज़रिए ऑटो-सेलेक्शन का समर्थन करते हैं, जिनका सीधे परीक्षण अभी नहीं हुआ है।
 
-Antigravity में Gemini जिन MP4 और MP3 फ़ाइलों को `read_file` से खोलता है, वे जवाब पूरा होने तक उसके लिए उपलब्ध रहती हैं। आगे के सवालों पर CAM इन्हें दोबारा अपलोड नहीं करता और Gemini सिर्फ़ ज़रूरी फ़ाइल फिर से खोल सकता है। मूल फ़ाइलों के नाम और जगह न बदलें। सीधे अपलोड की गई ऑडियो और वीडियो फ़ाइलों पर इसका असर नहीं पड़ता।
+Codex [चैट में मौजूद ऑडियो फिर से सुन सकता है](INSTALL.md#conversation-audio)। प्रोजेक्ट के ऑडियो और वीडियो के लिए अलग-अलग अनुमति देने पर Codex [WAV फ़ाइलें सुन सकता है](INSTALL.md#project-wav-files) और आप [स्थानीय पैनल में MP4 के सहेजे गए संस्करणों की तुलना कर सकते हैं](INSTALL.md#local-mp4-versions)। Claude Code पहले पढ़ी गई PDF के ज़रूरी पन्ने दोबारा खोल सकता है।
+
+Antigravity App में Gemini स्थानीय MP3 और MP4 फ़ाइलें उनके पाथ से दोबारा पढ़ सकता है। अगर Gemini ने `read_file` से पूरी फ़ाइल पढ़ी थी और उसे अब भी इस टूल के इस्तेमाल की अनुमति है, तो अगले सवाल पर CAM उस फ़ाइल को फिर से अपलोड करने से बच सकता है। मूल फ़ाइलों के नाम और जगह न बदलें। सीधे अपलोड की गई ऑडियो और वीडियो फ़ाइलों पर इसका असर नहीं पड़ता।
 
 [Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Google Antigravity App](https://antigravity.google/) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
 

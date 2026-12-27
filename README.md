@@ -1,14 +1,29 @@
 <h1 align="center"><img src="plugin/assets/logo.png" width="36" height="36" align="absmiddle" alt=""> Context Attachment Manager (CAM)</h1>
 
-<p align="center"><b>Dozens of messages later, your agent can still find the right image.</b></p>
+<p align="center"><b>Find the original screenshot. Replay an earlier take. Pick up the same project in another AI agent.</b></p>
 
-**CAM** helps AI agents work through long tasks without repeatedly sending every screenshot, video keyframe or design draft. Codex and Claude Code can retrieve originals even after context compaction. Codex can also look up exact lines from earlier tool logs. [Switch agents](#handoff) and keep the draft you chose.
+**Context Attachment Manager (CAM)** manages multimodal context for AI agents. It keeps a local index so long conversations can refer back to earlier material without sending every attachment on every turn.
 
-<p align="center"><b><a href="#install">Install</a></b> · <a href="#platforms">14 platforms</a> · <a href="#sdk">SDK</a> · <a href="#developers">Architecture</a> · <a href="#handoff">Handoff demo</a> · <a href="#use-cases">Use cases</a> · <a href="#results">Tests</a></p>
+Codex and Claude Code can retrieve original images after context compaction. [Review audio, video, PDFs and logs](#media) in supported clients. In the same project folder, [hand off selected designs](#handoff) between Codex and Claude Code or Gemini in Antigravity App.
+
+<p align="center"><b><a href="#install">Install</a></b> · <a href="#media">File support</a> · <a href="#platforms">14 platforms</a> · <a href="#sdk">SDK</a> · <a href="#developers">Architecture</a> · <a href="#handoff">Handoff demo</a> · <a href="#use-cases">Use cases</a> · <a href="#results">Tests</a></p>
 
 <p align="center">
   <b>English</b> &nbsp; <a href="README_CN.md">简体中文</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_TW.md">繁體中文</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_JA.md">日本語</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_KO.md">한국어</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_VI.md">Tiếng&nbsp;Việt</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_ES.md">Español</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_PT_BR.md">Português&nbsp;(Brasil)</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_FR.md">Français</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_DE.md">Deutsch</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_IT.md">Italiano</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_PL.md">Polski</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_RU.md">Русский</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_TR.md">Türkçe</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_AR.md">العربية</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_HI.md">हिन्दी</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_ID.md">Bahasa&nbsp;Indonesia</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_TH.md">ไทย</a>
 </p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/project-media.svg#still">
+    <img src="docs/images/project-media.svg" width="100%" alt="A selected design moves between Claude Code, Codex and Gemini in Antigravity App. Your Agent connects via the CAM SDK. File support includes images, audio, video, PDFs and tool logs, depending on the client.">
+  </picture>
+</p>
+
+<a name="developers"></a>
+
+## How does CAM retrieve screenshots after context compaction?
+
+CAM indexes images locally and replaces older ones with short IDs. After compaction, Codex and Claude Code can use that index to fetch one or more originals from local chat history. Just describe the image you want.
 
 <p align="center">
   <picture>
@@ -19,11 +34,8 @@
 
 <p align="center"><sub>“Keep the new layout. Put the heart back where it was in the first draft.” Codex fetched one of six screenshots.</sub></p>
 
-<a name="developers"></a>
-
-## How does CAM retrieve screenshots after context compaction?
-
-CAM indexes images locally and replaces older ones with short IDs. After compaction, Codex and Claude Code can use that index to fetch one or more originals from local chat history. Just describe the image you want.
+<details>
+<summary>See how client adapters and the SDK connect to CAM</summary>
 
 ```mermaid
 flowchart TB
@@ -45,6 +57,8 @@ flowchart TB
     class I,O,R,H task
 ```
 
+</details>
+
 <a name="handoff"></a>
 
 ### Can Gemini open a draft I picked in Codex?
@@ -60,7 +74,7 @@ Yes. Pick version 7 in Codex, then open the same project in Antigravity App. Wit
 
 <p align="center"><sub>SDK example · After you switch to version 1 in Gemini, Claude Code checks the updated style and your own agent exports the original.</sub></p>
 
-**Desktop handoff preview** · Codex ↔ Gemini in Antigravity App and Codex ↔ Claude Code keep separate histories. Use the same project folder and local CAM engine with Auto-select on. Each eligible set supports up to 20 PNGs. [Setup, limits and opt-out](INSTALL.md#visual-handoff)
+**Desktop handoff preview** · Codex ↔ Gemini in Antigravity App and Codex ↔ Claude Code share design decisions and requested originals. Use the same project folder and local CAM engine with Auto-select on. Each eligible set supports up to 20 PNGs. Chat histories stay separate. Audio, video and PDFs stay outside the handoff. [Setup, limits and opt-out](INSTALL.md#visual-handoff)
 
 <details>
 <summary>How CAM keeps originals available and reduces repeat uploads</summary>
@@ -98,14 +112,25 @@ https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
 
 **Other agents** · [See all 14 platforms](#platforms) · [Find setup instructions](INSTALL.md#other-agents)
 
+<a name="media"></a>
+
+**Which files can my agent use?**
+
+| Client | What you can ask for |
+| --- | --- |
+| **Codex** | Retrieve screenshots or [exact lines from tool logs](INSTALL.md#long-screenshot-sessions). [Replay conversation audio](INSTALL.md#conversation-audio) after compaction, including a WAV excerpt or a whole MP3. |
+| **Codex project files** | Compare [PCM16 WAV takes](INSTALL.md#project-wav-files) with a supported Astra model. Save and compare [MP4 versions](INSTALL.md#local-mp4-versions) in the local panel. WAV and MP4 need separate grants. Sending video clips to the model is experimental and off by default. |
+| **Claude Code** | Fetch an original image or check a specific page of a PDF the agent has already read in full. |
+| **Gemini in Antigravity App** | Reopen eligible [local MP3 and MP4 files](INSTALL.md#google-antigravity-app) by path after a full `read_file`. Direct uploads are unchanged. |
+| **Your Agent** | Use the [Node.js SDK](#sdk) to share an image catalog and selected originals across agents working on one authorized task in the same process. |
+
 <a name="controls"></a>
 
 <details>
-<summary>Panel, manual selection, audio and video</summary>
+<summary>Panel, manual selection and project permissions</summary>
 
-- In Codex, [replay earlier conversation audio](INSTALL.md#conversation-audio) by ID, even after compaction. Project WAV and MP4 files require separate permission.
 - Open **Context Assets** in Codex desktop or enter `/cam` in Claude Desktop’s Code tab. Pin a reference to send it on every turn.
-- In Antigravity App, Gemini can reread eligible local MP4 and MP3 files after reading them in full with `read_file`. Direct uploads are unchanged.
+- Codex project media access is opt-in on Windows and experimental on Linux. It is unavailable on macOS. Replaying conversation audio needs no project grant.
 - [Large requests and reconnects](INSTALL.md#long-screenshot-sessions)
 
 </details>
@@ -144,11 +169,9 @@ Install the generated `.tgz` in your project. Register `cam_view_image`, pass re
 
 ## Use cases for multimodal AI agents
 
-**CAM provides multimodal context infrastructure for AI agents.** Your agent generates, reviews and revises content. CAM manages which assets it sends with each request.
-
 1. **Automated short dramas and video production** · An agent creates storyboards with an image model and renders shots with a video model. If it spots a red scarf turning blue in shot 8, it can use CAM to retrieve the character sheet and the last frame of shot 7 together, check continuity and regenerate just shot 8.
 2. **Computer use with continuous screenshots** · When a checkout test fails after dozens of steps, Codex can fetch the original screens from before and after the failure in one call. If CAM shortened a test log, Codex can [look up the exact lines](INSTALL.md#long-screenshot-sessions) without rerunning the test.
-3. **Video and audio review** · After [Gemini in Antigravity App](INSTALL.md#google-antigravity-app) reads a local MP4 or MP3 with `read_file`, CAM can skip sending it again while you edit captions. To check a line of dialogue or a visual detail, Gemini can reopen the file at its original path.
+3. **Video and audio review** · Ask Codex to compare three voice takes. During consecutive replays, CAM can keep all three in the same request when space permits. In Antigravity App, Gemini can leave a previously read MP4 out while you edit captions and reopen it to check a line of dialogue.
 
 ### More ways to use CAM
 
@@ -163,6 +186,8 @@ Install the generated `.tgz` in your project. Register `cam_view_image`, pass re
 <a name="results"></a>
 
 ## How does CAM handle long Codex tasks?
+
+In [two controlled audio comparisons](eval/validation/retrieval/native-audio_CN.md), Codex with Astra replayed three synthetic recordings once each. It correctly counted the tones in all three in both English and Chinese. The test allowed one recording per call.
 
 In a [live ten-turn review](eval/validation/retrieval/v20-pilot.md), Codex independently retrieved the exact log line and original screenshot. The test controller stopped the CAM session after answer nine. We resumed it for the final handoff. Stock Codex finished in one run. CAM used 2.69% less input but cost 19.69% more at the published rates.
 

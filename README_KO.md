@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>AI 에이전트에서 이미지가 많은 긴 대화도 느려지지 않게.</b><br>Codex, Claude Code, Google Antigravity App, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent 등을 지원합니다. 이전 이미지는 번호가 붙은 한 줄짜리 텍스트로 바뀌며, 모델이 다시 봐야 할 때는 번호로 원본을 불러옵니다. 대화가 압축된 뒤에도 마찬가지입니다.</p>
+<p align="center"><b>대화를 수십 번 주고받아도 AI 에이전트가 그때 그 이미지를 다시 찾을 수 있습니다.</b><br>Context Attachment Manager (CAM)는 AI 에이전트의 멀티모달 컨텍스트를 관리합니다. 이전 스크린샷, 동영상 키프레임, 디자인 시안을 짧은 ID로 바꿔 원본을 반복해서 보내는 횟수를 줄입니다. Codex와 Claude Code는 컨텍스트가 압축된 뒤에도 필요한 원본을 불러올 수 있습니다.</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="릴리스"></a>
@@ -96,7 +96,11 @@ For the original, call cam_view_image with "IMG-004".
 
 Codex와 Claude Code는 실제로 테스트했고, Codex와 Claude Desktop에서는 패널도 사용할 수 있습니다. WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent도 실제 환경에서 자동 선택 동작을 테스트했습니다. [Google Antigravity App](INSTALL.md#google-antigravity-app)은 Windows, macOS, Linux를 지원합니다. Google 계정으로 로그인하면 API 키 없이 이미지를 자동으로 선택할 수 있습니다. 나머지 에이전트는 각 플랫폼의 코드와 문서를 바탕으로 만든 어댑터를 통해 지원하며, 실제 환경에서는 아직 테스트하지 않았습니다. 아래 에이전트 중 하나를 사용 중이라면 잘 작동했는지 여부와 관계없이 [사용 결과를 알려 주세요](https://github.com/chipfighter/context-attachment-manager/issues).
 
-Antigravity에서 Gemini는 `read_file`로 연 MP4와 MP3 파일을 해당 턴이 끝날 때까지 사용할 수 있습니다. 이어서 질문하면 CAM이 중복 업로드를 건너뛰고 Gemini는 필요한 파일만 다시 읽을 수 있습니다. 원본 파일은 같은 경로에 두세요. 직접 업로드한 동영상과 오디오는 기존과 동일하게 처리됩니다.
+**Codex**는 [대화에 포함된 오디오](INSTALL.md#conversation-audio)를 다시 들을 수 있습니다. 오디오와 동영상에 각각 접근 권한을 부여하면 Codex에 [프로젝트의 WAV 파일](INSTALL.md#project-wav-files)을 들어 보라고 요청하거나 로컬 패널에서 [저장한 MP4 버전](INSTALL.md#local-mp4-versions)을 비교할 수 있습니다. **Claude Code**는 이미 읽은 PDF에서 필요한 페이지만 다시 불러올 수 있습니다.
+
+**Antigravity App**에서 Gemini가 `read_file`로 끝까지 읽은 로컬 MP3와 MP4 파일은 조건에 따라 후속 질문에서 재전송을 생략할 수 있습니다. Gemini가 필요한 파일만 다시 읽을 수 있도록 원본은 같은 경로에 두세요. 직접 업로드한 오디오와 동영상은 기존과 동일하게 처리됩니다.
+
+데스크톱의 [시안 선택 결과 공유(미리 보기)](INSTALL.md#visual-handoff)는 **Codex ↔ Claude Code**와 **Codex ↔ Gemini(Antigravity App)** 조합에서만 지원합니다. 양쪽에서 같은 작업 폴더와 CAM 엔진을 사용하고 **Auto-select**를 켜야 합니다. 현재는 일부 영어 및 중국어 요청만 인식합니다. 필요에 따라 선택 결과와 해당 시안의 PNG 원본이 다른 모델 제공업체로 전송될 수 있습니다. 대화 기록은 별도로 유지되며 오디오와 동영상은 공유되지 않습니다.
 
 | 에이전트 | 소개 | 지원 범위 |
 |---|---|---|

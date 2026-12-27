@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>Długie rozmowy pełne obrazów w agentach AI pozostają szybkie.</b><br>Działa z Codex, Claude Code, Google Antigravity App, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent i innymi. Obrazy z poprzednich tur zastępuje krótki wpis z identyfikatorem; gdy model znów potrzebuje obrazu, pobiera oryginał po ID, nawet po skróceniu historii rozmowy.</p>
+<p align="center"><b>Context Attachment Manager (CAM) zarządza multimodalnym kontekstem agentów AI.</b><br>CAM zastępuje wcześniejsze zrzuty ekranu, klatki kluczowe z filmów i szkice krótkimi identyfikatorami. Dzięki temu rzadziej wysyła ponownie oryginały. Codex i Claude Code mogą pobrać potrzebne obrazy nawet po skróceniu historii rozmowy.</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="GitHub Releases"></a>
@@ -43,7 +43,11 @@ Features: place: Street | Qinghe | medium shot, umbrella, lanterns
 For the original, call cam_view_image with "IMG-004".
 ```
 
-**3. Model pobiera oryginał po ID.** Gdy potrzebuje ponownie obejrzeć wcześniejszy obraz, może go pobrać również po skróceniu historii. Oryginały i historia rozmów pozostają na komputerze.
+**3. Model pobiera oryginał po ID.** Gdy potrzebuje ponownie obejrzeć wcześniejszy obraz, może go pobrać również po skróceniu historii. CAM nie zmienia oryginałów ani lokalnej historii rozmów.
+
+Codex może ponownie odsłuchać [nagrania z tej samej rozmowy](INSTALL.md#conversation-audio). Po udzieleniu osobnych uprawnień Codex może też odsłuchać [pliki WAV z projektu](INSTALL.md#project-wav-files), a Ty możesz [porównać zapisane wersje pliku MP4](INSTALL.md#local-mp4-versions) w lokalnym panelu. Claude Code może pobrać wybrane strony z wcześniej odczytanych plików PDF.
+
+**[Przekazywanie wybranego szkicu](INSTALL.md#visual-handoff) (wersja testowa).** Na komputerze obsługiwane są tylko dwie pary — Codex ↔ Claude Code oraz Codex ↔ Gemini (Antigravity App). W obu aplikacjach włącz Auto-select i użyj tego samego katalogu roboczego i silnika CAM. Przy niektórych poleceniach po angielsku lub chińsku CAM może przekazać drugiemu dostawcy modelu Twoją decyzję i w razie potrzeby wybrane pliki PNG. Historie rozmów pozostają oddzielne. CAM nie przekazuje w ten sposób nagrań audio ani wideo.
 
 ## Panel z postaciami i miejscami
 
@@ -81,7 +85,7 @@ Po turze z obrazami trzeba raz przetworzyć ponownie jej pozostałą część. M
 
 Codex i Claude Code przeszły testy, a panel jest dostępny w aplikacjach Codex i Claude Desktop. WorkBuddy, Gemini CLI, DeepSeek Harness i Hermes Agent zostały również sprawdzone w praktyce z automatycznym wyborem. [Google Antigravity App](INSTALL.md#google-antigravity-app) obsługuje automatyczny wybór obrazów w systemach Windows, macOS i Linux po zalogowaniu na konto Google, bez klucza API. Pozostali agenci obsługują automatyczny wybór przez adaptery, których jeszcze nie sprawdziliśmy w praktyce.
 
-W Antigravity Gemini ma dostęp do plików MP4 i MP3 otwartych za pomocą `read_file` przez całą turę. Przy kolejnych pytaniach CAM pomija ponowne przesyłanie plików, a Gemini może ponownie otworzyć tylko ten, którego potrzebuje. Nie zmieniaj nazw ani lokalizacji oryginałów. Obsługa plików audio i wideo przesłanych bezpośrednio pozostaje bez zmian.
+W Antigravity App Gemini może w razie potrzeby ponownie otworzyć lokalny plik MP3 lub MP4 pod tą samą ścieżką. Jeśli plik spełnia wymagania i Gemini odczytał go w całości za pomocą `read_file`, CAM może pominąć ponowne przesyłanie go przy kolejnych pytaniach. Nie zmieniaj nazw ani lokalizacji oryginałów. Obsługa plików audio i wideo przesłanych bezpośrednio pozostaje bez zmian.
 
 [Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Google Antigravity App](https://antigravity.google/) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
 

@@ -4,7 +4,7 @@
 
 <h1 align="center">Context Attachment Manager</h1>
 
-<p align="center"><b>Yapay zekâ ajanlarında bol görselli uzun sohbetler hızlı kalsın.</b><br>Codex, Claude Code, Google Antigravity App, WorkBuddy, Gemini CLI, DeepSeek Harness, Hermes Agent ve daha fazlasıyla çalışır. Önceki turlardaki görsellerin yerine kimlik numarası içeren tek satırlık yer tutucular kullanılır; model bir görsele yeniden ihtiyaç duyduğunda, sohbet sıkıştırılmış olsa bile orijinalini bu numarayla getirir.</p>
+<p align="center"><b>Context Attachment Manager (CAM), yapay zekâ ajanlarının çok modlu bağlamını yönetir.</b><br>CAM, önceki ekran görüntülerini, videolardaki anahtar kareleri ve taslakları kısa kimliklerle temsil ederek orijinal görsellerin tekrar gönderilmesini azaltır. Codex ve Claude Code, bağlam sıkıştırıldıktan sonra bile ihtiyaç duydukları orijinalleri getirebilir.</p>
 
 <p align="center">
   <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="GitHub Releases"></a>
@@ -43,7 +43,11 @@ Features: place: Street | Qinghe | medium shot, umbrella, lanterns
 For the original, call cam_view_image with "IMG-004".
 ```
 
-**3. Model orijinali kimlik numarasıyla getirir.** Model eski bir görsele yeniden bakmak isterse sohbet sıkıştırıldıktan sonra da orijinaline erişebilir. Görseller ve sohbet geçmişi bilgisayarınızda kalır.
+**3. Model orijinali kimlik numarasıyla getirir.** Model eski bir görsele yeniden bakmak isterse sohbet sıkıştırıldıktan sonra da orijinaline erişebilir. CAM, orijinal dosyaları ve yerel sohbet geçmişini değiştirmez.
+
+Codex [aynı sohbetteki ses kayıtlarını](INSTALL.md#conversation-audio) yeniden dinleyebilir. Ses ve video için ayrı ayrı izin verdiğinizde Codex [projedeki WAV dosyalarını](INSTALL.md#project-wav-files) dinleyebilir, siz de yerel panelde [kaydettiğiniz MP4 sürümlerini karşılaştırabilirsiniz](INSTALL.md#local-mp4-versions). Claude Code daha önce okuduğu PDF dosyalarından istediği sayfaları getirebilir.
+
+**[Seçilen taslağı aktarma](INSTALL.md#visual-handoff) (önizleme).** Masaüstünde yalnızca iki eşleşme desteklenir — Codex ↔ Claude Code ve Codex ↔ Gemini (Antigravity App). Her iki uygulamada da Auto-select’i açın ve aynı çalışma klasörüyle aynı CAM motorunu kullanın. CAM, İngilizce veya Çince yazılmış bazı isteklerde kararınızı ve gerekirse seçtiğiniz PNG dosyalarını diğer model sağlayıcısına iletebilir. Sohbet geçmişleri ayrı kalır. Bu aktarım ses ve video dosyalarını kapsamaz.
 
 ## Karakter ve konuma göre göz atma paneli
 
@@ -81,7 +85,7 @@ Görselli bir turun kalan kısmı bir kez yeniden işlenir. Model her yeni görs
 
 Codex ve Claude Code test edildi; panel, Codex ve Claude’un masaüstü uygulamalarında kullanılabilir. WorkBuddy, Gemini CLI, DeepSeek Harness ve Hermes Agent de otomatik seçimle gerçek kullanımda test edildi. [Google Antigravity App](INSTALL.md#google-antigravity-app), Windows, macOS ve Linux üzerinde Google hesabınızla oturum açtığınızda API anahtarı gerektirmeden otomatik görsel seçimini destekler. Kalan diğer ajanlar henüz gerçek kullanımda denenmemiş adaptörler üzerinden otomatik seçimi destekler.
 
-Antigravity’de Gemini, `read_file` ile açtığı MP4 ve MP3 dosyalarına tur boyunca erişebilir. Sonraki sorularda CAM bu dosyaları tekrar yüklemez. Gemini yalnızca ihtiyaç duyduğu dosyayı yeniden açabilir. Orijinal dosyaların adlarını ve konumlarını değiştirmeyin. Doğrudan yüklediğiniz ses ve video dosyaları eskisi gibi işlenir.
+Antigravity App’te Gemini, yerel MP3 ve MP4 dosyalarını gerektiğinde aynı dosya yolundan yeniden okuyabilir. Gemini dosyayı `read_file` ile tamamen okuduysa ve dosya koşulları karşılıyorsa CAM sonraki sorularda dosyayı tekrar yüklemeyebilir. Orijinal dosyaların adlarını ve konumlarını değiştirmeyin. Doğrudan yüklediğiniz ses ve video dosyaları eskisi gibi işlenir.
 
 [Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Google Antigravity App](https://antigravity.google/) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
 
