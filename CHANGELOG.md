@@ -2,6 +2,27 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.21.2] - 2026-12-27
+
+Large uploads can now share a connection with short messages and model list requests without filling the HTTP/2 write queue.
+
+### Fixes
+
+- CAM sends large uploads in small chunks and accepts an early rejection even when the service stops reading the upload. This addresses a cause of repeated local 502 errors.
+- After three consecutive forwarding failures in a Codex chat, CAM temporarily uses a separate connection for that chat. It pauses automatic attachment processing when the full input fits and there are no manual exclusions. During the pause, the service may receive more of the original attachments.
+- CAM can ask the model to mention the interruption once in a normal reply. Other chats keep their settings. CAM does not replay a model request when its delivery is uncertain.
+
+### After updating
+
+[Update CAM](https://github.com/chipfighter/context-attachment-manager/blob/v0.21.2/INSTALL.md#update) and restart Codex. If you disabled CAM in the panel, enable it there before restarting to use the fix.
+
+<details>
+<summary>Verification</summary>
+
+Loopback tests cover concurrent uploads exceeding the session memory budget, small requests on the same connection, early rejection, cancellation, recovery on a fresh connection, manual exclusions and notification delivery. They use synthetic requests and a local model service substitute.
+
+</details>
+
 ## [0.21.1] - 2026-12-26
 
 Resuming an interrupted Codex task could resend earlier audio clips on every request, making uploads unnecessarily large.

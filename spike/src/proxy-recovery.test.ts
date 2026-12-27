@@ -1,0 +1,220 @@
+// Exercise the production proxy across client retries. Only the TLS handshake is replaced.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempDisposableSync } from "node:fs";
+import http from "node:http";
+import http2 from "node:http2";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buffer } from "node:stream/consumers";
+import test, { type TestContext } from "node:test";
+import { writeSelection } from "../../plugin/src/core/selection.ts";
+import { engineTestPort } from "./proxy-test-ports.ts";
+import { assistant, line, red, startThread, THREAD, turn, upload } from "./testfixtures.ts";
+
+const path = "/backend-api/codex/responses";
+const done = JSON.stringify({ object: "response", status: "completed", id: "r" });
+const { NGHTTP2_INTERNAL_ERROR, NGHTTP2_ENHANCE_YOUR_CALM, NGHTTP2_CANCEL } = http2.constants;
+const resets = { internal: NGHTTP2_INTERNAL_ERROR, calm: NGHTTP2_ENHANCE_YOUR_CALM, cancel: NGHTTP2_CANCEL };
+type Outcome = keyof typeof resets | 200 | 413 | 503;
+type Item = Record<string, any>;
+type Sent = { version: string; input: Item[] };
+const notices = (sent: Sent) => sent.input.filter(item => item.role === "developer");
+const image = red.toString("base64");
+
+async function fixture(t: TestContext) {
+  const tmp = mkdtempDisposableSync(join(tmpdir(), "cam-recovery-"));
+  const root = tmp.path;
+  const seen: Sent[] = [];
+  let outcome: Outcome | ((stream: http2.ServerHttp2Stream) => void) = 200;
+  const h1 = http.createServer();
+  const h2 = http2.createServer();
+  h2.on("session", session => {
+    session.on("error", () => {});
+    session.on("stream", async (stream, headers) => {
+      stream.on("error", () => {});
+      assert.equal(headers[":method"], "POST");
+      assert.equal(headers[":authority"], "chatgpt.com");
+      assert.equal(headers[":path"], path);
+      seen.push({ version: "2", input: JSON.parse((await buffer(stream)).toString()).input });
+      if (typeof outcome === "function") return outcome(stream);
+      if (typeof outcome === "string") return stream.close(resets[outcome]);
+      stream.respond({ ":status": outcome, "content-type": "application/json" });
+      stream.end(outcome === 200 ? done : "{}");
+    });
+  });
+  let upgrades = 0;
+  h1.on("upgrade", (_, socket) => {
+    upgrades++;
+    socket.end("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n");
+  });
+  const connections = new WeakSet();
+  h1.on("request", async (request, response) => {
+    assert.equal(request.method, "POST");
+    assert.equal(request.headers.host, "chatgpt.com");
+    assert.equal(request.url, path);
+    assert(!connections.has(request.socket), "recovery reused an HTTP/1.1 connection");
+    connections.add(request.socket);
+    seen.push({ version: request.httpVersion, input: JSON.parse((await buffer(request)).toString()).input });
+    response.writeHead(typeof outcome === "number" ? outcome : 500, { "content-type": "application/json" });
+    response.end(outcome === 200 ? done : "{}");
+  });
+  for (const server of [h1, h2]) {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+  }
+  const port = await engineTestPort("h2");
+  const child = spawn(process.execPath, [join(import.meta.dirname, "proxy-http-fixture.ts")], {
+    cwd: root, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, PATH: root, HOME: root, USERPROFILE: root,
+      LOCALAPPDATA: root, APPDATA: root, TMP: root, TEMP: root, TMPDIR: root, NO_PROXY: "*",
+      CAM_DATA_DIR: root, CODEX_HOME: root, CODEX_SQLITE_HOME: root, CLAUDE_CONFIG_DIR: root, GEMINI_HOME: root,
+      CAM_AUTO_UPDATE: "0", CAM_TEST_PROXY_PORT: String(port), CAM_TEST_UPSTREAM_H2: "1",
+      CAM_TEST_UPSTREAM_PORT: String((h2.address() as { port: number }).port),
+      CAM_TEST_UPSTREAM_H1_PORT: String((h1.address() as { port: number }).port),
+    },
+  });
+  const exit = once(child, "exit");
+  t.after(async () => {
+    child.kill();
+    await exit;
+    await Promise.all([h1, h2].map(server => new Promise<void>(resolve => server.close(() => resolve()))));
+    tmp.remove();
+  });
+  let output = "";
+  await new Promise<void>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", () => reject(new Error("test proxy exited: " + output)));
+    child.stderr.on("data", data => { output += data; });
+    child.stdout.on("data", data => {
+      output += data;
+      if (output.includes(`http://127.0.0.1:${port}/`)) resolve();
+    });
+  });
+
+  let sequence = 0;
+  return function thread(unchecked = false) {
+    const threadId = THREAD.slice(0, -4) + String(++sequence).padStart(4, "0");
+    const previous = "01a0d301-0000-7000-8000-00000000aaaa";
+    const id = "01a0d301-0000-7000-8000-00000000bbbb";
+    const begin = (turn_id: string) => turn(turn_id) + line("turn_context", { turn_id, disabled_plugin_ids: [] });
+    const picture = upload("msg_1", previous, [["a.png", red]]);
+    const reply = assistant("Reviewed.", previous);
+    const prompt = line("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: "Summarize." }],
+      internal_chat_message_metadata_passthrough: { turn_id: id, content_item_kinds: ["user.text"] } });
+    startThread(join(root, "sessions"), threadId, { source: "cli" }, 0, begin(previous) + picture + reply + begin(id) + prompt);
+    const at = "2026-01-01T00:00:00Z";
+    writeSelection(unchecked
+      ? { threadId, auto: false, unchecked: { "msg_1#0": { id: "IMG-001", at } } }
+      : { threadId, auto: true, autoSince: at, unchecked: {} }, join(root, "selection"));
+    const input = [picture, reply, prompt].map(record => JSON.parse(record).payload);
+    const body = JSON.stringify({ model: "offline", stream: false, input });
+    const metadata = JSON.stringify({ thread_id: threadId, turn_id: id, turn_trigger: "composer" });
+    async function upgrade() {
+      const before = upgrades;
+      const request = http.get({ host: "127.0.0.1", port, path, agent: false, headers: {
+        "x-codex-turn-metadata": metadata, connection: "Upgrade", upgrade: "websocket",
+        "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+      } });
+      const [response] = await once(request, "response") as [http.IncomingMessage];
+      await buffer(response);
+      assert.equal(response.statusCode, 426);
+      assert.equal(upgrades, before, "recovery must decline the upgrade locally");
+    }
+    async function post(result: Outcome | "abort") {
+      const before = seen.length;
+      const request = http.request({ host: "127.0.0.1", port, path, method: "POST", agent: false, headers: {
+        "content-type": "application/json", "chatgpt-account-id": "synthetic",
+        "x-codex-turn-metadata": metadata,
+      } });
+      if (result === "abort") {
+        request.once("error", () => {});
+        const closed = new Promise<number>(resolve => {
+          outcome = stream => {
+            stream.once("close", () => resolve(stream.rstCode));
+            request.destroy();
+          };
+        });
+        request.end(body);
+        assert.equal(await closed, NGHTTP2_CANCEL);
+        assert.equal(seen.length, before + 1);
+        return seen[before];
+      }
+      outcome = result;
+      const receive = once(request, "response");
+      request.end(body);
+      const [response] = await receive as [http.IncomingMessage];
+      const bytes = await buffer(response);
+      assert.equal(seen.length, before + 1, "one upstream POST per client attempt");
+      assert.equal(response.statusCode, typeof result === "number" ? result : 502);
+      if (result === 200) assert.equal(bytes.toString(), done);
+      return seen[before];
+    }
+    return { post, upgrade, input };
+  };
+}
+
+function automatic(sent: Sent) {
+  assert.equal(sent.version, "2");
+  assert(!JSON.stringify(sent.input).includes(image), "previous image should be omitted");
+  assert.match(JSON.stringify(sent.input), /IMG-001/);
+  assert.doesNotMatch(JSON.stringify(notices(sent)), /CAM status update|CAM 状态通知/);
+}
+
+function recovery(sent: Sent, original: Item[]) {
+  assert.equal(sent.version, "1.1");
+  assert.deepEqual(sent.input.filter(item => item.role !== "developer"), original, "automatic rewriting should be suspended");
+  const notes = notices(sent);
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].type, "message");
+  assert.match(notes[0].content[0].text, /CAM/);
+  return notes[0];
+}
+
+test("Codex HTTP recovery across fresh client attempts", { timeout: 30000 }, async t => {
+  const thread = await fixture(t);
+  await t.test("three pre-header resets switch only this thread and notify once after completion", async () => {
+    const { post, upgrade, input } = thread();
+    for (let i = 0; i < 3; i++) automatic(await post("internal"));
+    await upgrade();
+    automatic(await thread().post(200));
+    recovery(await post(200), input);
+    assert.equal(notices(await post(200)).length, 0);
+  });
+  await t.test("ENHANCE_YOUR_CALM also qualifies and a failed recovery keeps the notice pending", async () => {
+    const { post, input } = thread();
+    for (let i = 0; i < 3; i++) automatic(await post("calm"));
+    const first = recovery(await post(503), input);
+    assert.deepEqual(recovery(await post(200), input), first);
+    assert.equal(notices(await post(200)).length, 0);
+  });
+  await t.test("upstream 503 responses, cancelled streams and interrupted streaks do not trigger recovery", async () => {
+    const { post } = thread();
+    for (const result of [503, "abort", "cancel"] as const) {
+      for (let i = 0; i < 3; i++) automatic(await post(result));
+      automatic(await post(200));
+    }
+    for (const status of [200, 503] as const) {
+      for (const result of ["internal", "internal", status, "calm", 200] as const) automatic(await post(result));
+    }
+  });
+  await t.test("manual omissions stay private even after transport failures", async () => {
+    const { post } = thread(true);
+    for (const result of ["internal", "calm", "internal", 200] as const) {
+      const input = JSON.stringify((await post(result)).input);
+      assert(!input.includes(image));
+      assert.match(input, /IMG-001/);
+    }
+  });
+  await t.test("a 413 during the pause restores size reductions on the next client request", async () => {
+    const { post, input } = thread();
+    for (let i = 0; i < 3; i++) automatic(await post("calm"));
+    recovery(await post(413), input);
+    const smaller = await post(200);
+    assert.equal(smaller.version, "1.1");
+    assert(!JSON.stringify(smaller.input).includes(image));
+    assert.match(JSON.stringify(smaller.input), /IMG-001/);
+  });
+});
