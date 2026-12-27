@@ -132,8 +132,10 @@ test("streamed zstd HTTP keeps the first native WAV on retry and folds only repl
     const expected = input.with(2, result("first", marker, text("take A")));
     assert.ok(JSON.stringify(sent) === JSON.stringify(expected), "only the earlier audio part may change");
 
-    const resumed = await post({}, "resume_interrupted_task");
-    assert.ok(resumed.decoded.equals(replay.decoded), "resuming the main task should not re-upload old audio");
+    for (const trigger of ["resume_interrupted_task", "edit_user_message"]) {
+      const resumed = await post({}, trigger);
+      assert.ok(resumed.decoded.equals(replay.decoded), trigger + " should not re-upload old audio");
+    }
     const prediction = await post({}, "composer_predictions");
     assert.ok(prediction.decoded.equals(prediction.raw), "a prediction cannot borrow the main task's reader");
 
@@ -143,9 +145,45 @@ test("streamed zstd HTTP keeps the first native WAV on retry and folds only repl
     }
     const image = { type: "input_image", image_url: "data:image/png;base64," + red.toString("base64") };
     record(...replay.reply.output, result("picture", image));
-    output = [];
+    output = [exec("solo", "audio(d)")];
     const mixed = await post();
     assert.ok(mixed.decoded.includes(image.image_url) && !mixed.decoded.includes(old.audio_url));
+
+    await t.test("alternating replays send each short WAV once at its newest position", async () => {
+      const solo = [sound(2, 4)];
+      record(...mixed.reply.output, result("solo", ...solo));
+      output = [exec("notes", "text(notes)")];
+      const initial = await post();
+      record(...initial.reply.output, result("notes", text("Compare the short takes again.")));
+
+      // The wrapper need not reveal which tool supplied these exact WAVs.
+      const replays = [latest, solo, latest, solo].map((clips, i) =>
+        ({ clips, call: exec("again" + i, `play(takes[${i % 2}])`) }));
+      const originals = [...latest, ...solo];
+      output = [replays[0].call];
+      let response = await post();
+      for (const [i, { call, clips }] of replays.entries()) {
+        record(...response.reply.output, result(call.call_id, ...clips));
+        output = replays[i + 1] ? [replays[i + 1].call] : [];
+        response = await post();
+        assert.ok(!response.decoded.includes(old.audio_url), "the long WAV returned");
+        const items: Item[] = JSON.parse(response.decoded.toString()).input;
+        const heard = items.flatMap(item => (item.output ?? item.content ?? [])
+          .filter((part: Item) => part.type === "input_audio")
+          .map((part: Item) => [item.call_id, originals.findIndex(wav => wav.audio_url === part.audio_url)]));
+        const expected = replays.slice(0, i + 1).slice(-2).flatMap(({ call, clips }) =>
+          clips.map(wav => [call.call_id, originals.indexOf(wav)]));
+        assert.deepEqual(heard, expected, "audio on replay " + (i + 1));
+      }
+      assert.ok((await post()).wire.equals(response.wire), "retry changed the replay request");
+      status = 413;
+      assert.ok((await post()).wire.equals(response.wire));
+      status = 200;
+      const reduced = await post();
+      assert.ok(reduced.decoded.includes(solo[0].audio_url), "lost the newest replay after a 413");
+      assert.ok(latest.every(wav => !reduced.decoded.includes(wav.audio_url)), "failed to release earlier replays");
+      assert.ok(/避免交替重复回听|avoid alternating replays/.test(reduced.decoded.toString()));
+    });
   } finally {
     child.kill();
     await closed;

@@ -155,6 +155,9 @@ test("main-thread audio returns a native MCP block without a grant and refuses i
   assert.deepEqual(read(), { isError: false, content: [{ type: "audio", data, mimeType: "audio/wav" }] });
   const resumed = { ...context, turn_trigger: "resume_interrupted_task" };
   assert.deepEqual(read({}, { ...meta, [turnKey]: resumed }), read());
+  const edited = { ...context, turn_trigger: "edit_user_message" };
+  assert.deepEqual(read({}, { ...meta, [turnKey]: edited }), read());
+  assert(read({}, { ...meta, [turnKey]: { ...edited, agent_path: "/root/worker" } }).isError);
   assert(read({}, { ...meta, [turnKey]: { ...resumed, root_turn_id: "other" } }).isError);
   assert(read({}, { ...meta, [turnKey]: { ...resumed, parent_thread_id: THREAD } }).isError);
   assert.equal(Buffer.from(read({ startMs: 1, endMs: 11 }).content[0].data, "base64").length, 44 + 320);

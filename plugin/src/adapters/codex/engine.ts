@@ -33,7 +33,7 @@ import type { CheckOmissions } from "./request-reader.ts";
 import { applyHandoff, type Offer } from "../protocols/handoff.ts";
 import { generatedOmissions, type Access } from "./generated.ts";
 import { earlierReplayNotes, fitReplay, replayTurn, type ReplayBudget } from "./replay.ts";
-import { fitHistory } from "./history-budget.ts";
+import { fitHistory, historyBytes } from "./history-budget.ts";
 import { hasLogReader } from "./tool-logs.ts";
 import { isUserThread } from "./binding.ts";
 
@@ -237,36 +237,51 @@ type RenderContext={
   index:ThreadIndex; selection:Selection; sessionsDir:string; turnId:string|null; origin:string|null;
   requestImages:ImageRef[];
 };
+const audioNote = (text: string) => ({ type: "message", role: "developer", content: [{ type: "input_text", text }] });
 export function rewriteIndexedInput(json: Json, index: ThreadIndex, saved: Selection, sessionsDir: string,
   turnId: string | null, origin: string | null, options: RewriteOptions = {}) {
   // Price the smaller input before deciding whether images and logs fit.
   // Insert any missing-audio list only after position-sensitive operations.
   let audio: ReturnType<typeof nativeReplay>;
   if (options.nativeDir && !origin && turnId && !options.access && !options.checkOmissions && !json.previous_response_id) {
-    try { audio = nativeReplay(json, index, sessionsDir, options.nativeDir, saved, turnId, currentLang()); }
+    try { audio = nativeReplay(json, index, sessionsDir, options.nativeDir, saved, turnId, currentLang(), !!options.budget); }
     catch { /* Unverifiable inputs keep the original sound. */ }
   }
   if (!audio) return rewriteVisualInput(json, index, saved, sessionsDir, turnId, origin, options);
   const body = { ...json, input: audio.input };
-  // The manifest is a fixed part of every candidate. Reserve its serialized
-  // size without shifting any request positions used for matching originals.
-  const note = audio.manifest
-    ? { type: "message", role: "developer", content: [{ type: "input_text", text: audio.manifest }] }
-    : undefined;
-  if (note) {
+  // Reserve the base manifest without shifting original request positions.
+  const budget = options.budget;
+  let note = audio.manifest ? audioNote(audio.manifest) : undefined;
+  if (note && budget) {
     const reservedBytes = Buffer.byteLength(JSON.stringify(note)) + Number(body.input.length > 0);
-    audio.report.savedBytes -= reservedBytes;
-    if (options.budget) options = { ...options, budget: { ...options.budget, reservedBytes } };
+    options = { ...options, budget: { ...budget, reservedBytes } };
   }
   const result = rewriteVisualInput(body, index, saved, sessionsDir, turnId, origin, options);
   if (result.report.skipped) return result;
+  let report = audio.report;
+  if (audio.comparisons && budget && turnId) {
+    try {
+      const pressure = budget.pressure?.bind(index, turnId, canonicalSelection(index, saved));
+      const limit = Math.min(budget.limit, pressure?.limit ?? Infinity);
+      for (const trial of audio.comparisons(body.input)) {
+        const notice = trial.manifest ? audioNote(trial.manifest) : undefined;
+        const input = notice ? [...trial.input, notice] : trial.input;
+        if (historyBytes({ ...json, input }, budget, limit) > limit) continue;
+        body.input = trial.input;
+        report = trial.report;
+        note = notice;
+        break;
+      }
+    } catch { /* An unpriceable comparison leaves the verified base intact. */ }
+  }
   if (note) {
+    report.savedBytes -= Buffer.byteLength(JSON.stringify(note)) + Number(body.input.length > 0);
     let at = lastCompaction(body.input, index.compaction?.marker) + 1;
     while (body.input[at]?.type === "additional_tools") at++;
     body.input = [...body.input.slice(0, at), note, ...body.input.slice(at)];
   }
   json.input = body.input;
-  return { changed: true, report: { ...result.report, nativeAudio: audio.report } };
+  return { changed: true, report: { ...result.report, nativeAudio: report } };
 }
 
 function rewriteVisualInput(json: Json, index: ThreadIndex, saved: Selection, sessionsDir: string,

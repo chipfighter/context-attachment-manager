@@ -11,7 +11,7 @@ import { nativeToolFor } from "../../plugin/src/adapters/codex/native-reader.ts"
 import { readNativeAudio } from "../../plugin/src/adapters/codex/native-audio.ts";
 import { rewriteWsInput } from "../../plugin/src/adapters/codex/ws-input.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
-import { line, startThread, THREAD, turn } from "./testfixtures.ts";
+import { line, red, startThread, THREAD, turn } from "./testfixtures.ts";
 
 type Row = Record<string, any>;
 const text = (text: string) => ({ type: "input_text", text });
@@ -36,17 +36,104 @@ function session(t: TestContext, history: string, meta = {}) {
   const sessions = join(temp.path, "sessions"), dir = join(temp.path, "selection");
   const file = startThread(sessions, THREAD, meta, 0, setup("first") + history);
   writeSelection(selection, dir);
-  const send = (input: Row[], turnId = "first", more = {}) => {
+  const send = (input: Row[], turnId = "first", more = {}, limit?: number) => {
     const before = readFileSync(file), raw = Buffer.from(JSON.stringify({ model: "synthetic-audio", input, tools, ...more }));
-    const { body, report } = rewriteBody(raw, undefined, THREAD, sessions, dir, turnId);
+    const { body, report } = rewriteBody(raw, undefined, THREAD, sessions, dir, turnId, null, undefined,
+      limit === undefined ? {} : { replayBudget: { dir, limit, stage() {} } });
     assert.ok(before.equals(readFileSync(file)));
-    if (report.nativeAudio) assert.equal(report.nativeAudio.savedBytes, raw.length - body.length);
+    if (report.nativeAudio && !report.images) assert.equal(report.nativeAudio.savedBytes, raw.length - body.length);
     return { input: JSON.parse(body.toString()).input as Row[], report, raw, body };
   };
   const read = (id: string, which = "fetch", turn = "first", saved = selection) =>
     readNativeAudio(sessions, dir, saved, turn, { id }, "ctc_" + which, "nested");
   return { file, sessions, dir, send, read };
 }
+
+const play = (id: string, ...samples: number[]) => [action(id), result(id, ...samples.map(audio))];
+const heard = (input: Row[]) => input.flatMap(item => Array.isArray(item.output)
+  ? item.output.filter((part: Row) => part.type === "input_audio").map((part: Row) => part.audio_url) : []);
+const sounds = (...samples: number[]) => samples.map(n => audio(n).audio_url);
+const source = [ask("q"), ...play("original", 1, 2, 3, 4), action("pause"), result("pause", text("notes"))];
+
+test("alternating replay prefixes keep one copy per clip without advertising another read", t => {
+  const sequence = Array.from({ length: 12 }, (_, i) => play("r" + i, ...(i % 2 ? [1] : [2, 3])));
+  const all = [...source, ...sequence.flat()];
+  const { send, read } = session(t, entries(...all, action("fetch")));
+  const originals = ids(send(source).input);
+  for (let i = 0; i < sequence.length; i++) {
+    const prefix = all.slice(0, source.length + 2 * (i + 1));
+    const out = send(prefix);
+    assert.deepEqual(heard(out.input), i === 0 ? sounds(2, 3) : i % 2 ? sounds(2, 3, 1) : sounds(1, 2, 3));
+    assert.deepEqual(out.input.at(-1), prefix.at(-1));
+    assert.deepEqual(ids(out.input).slice(0, 4), originals);
+    assert.equal(JSON.stringify(out.input).match(/cam_read_audio/g)?.length, i ? 1 : 2); // absent originals only
+    assert.ok(send(prefix, "first", {}, 1_000_000).body.equals(out.body));
+  }
+  assert.equal(read(originals[1])?.data, sounds(2)[0].split(",")[1]);
+});
+
+test("three-way comparisons expire on the next non-audio result, user input or turn", t => {
+  const run = [...source, ...play("one", 1), ...play("two", 2), ...play("three", 3), ...play("four", 4)];
+  const textOnly = [action("later"), result("later", text("done"))];
+  const restart = [...play("new", 1), ask("steer"), ...play("again", 2)];
+  const next = [ask("next"), ...play("last", 3)];
+  const { send } = session(t, entries(...run, ...textOnly, ...restart) + setup("later") + entries(...next));
+  assert.deepEqual(heard(send(run).input), sounds(2, 3, 4));
+  const done = send([...run, ...textOnly]);
+  assert.deepEqual(heard(done.input), []);
+  assert.equal(JSON.stringify(done.input).match(/cam_read_audio/g)?.length, 4); // one per distinct clip
+  assert.deepEqual(heard(send([...run, ...textOnly, ...restart]).input), sounds(2));
+  assert.deepEqual(heard(send([...run, ...textOnly, ...restart, ...next], "later").input), sounds(3));
+});
+
+test("no partial group, false duplicate, failed call or invalid result can extend a comparison", t => {
+  const prior = [...source, ...play("pair", 1, 2)];
+  for (const [tail, expected] of [
+    [play("overlap", 2, 3), sounds(2, 3)],
+    [play("same", 1, 2), sounds(1, 2)],
+    [play("different", 5), sounds(5)],
+    [[{ ...action("bad"), isError: true }, result("bad", audio(3)), ...play("last", 4)], sounds(3, 4)],
+  ] as const) {
+    const input = [...prior, ...tail];
+    const { send } = session(t, entries(...input));
+    assert.deepEqual(heard(send(input).input), expected);
+  }
+  const input = [...prior, ...play("last", 3)];
+  const { send } = session(t, entries(...input));
+  const altered = input.with(-1, result("last", audio(6)));
+  const sent = send(altered);
+  assert.deepEqual(heard(sent.input), sounds(6));
+  assert.doesNotMatch(sent.body.toString(), /相同原声|same audio/);
+});
+
+test("comparison headroom includes the manifest, drops whole groups, and corrects copy labels", t => {
+  const cut = { type: "compaction", id: "cut" };
+  const replay = [...play("pair", 1, 2), ...play("last", 3)];
+  const input = [cut, ...replay];
+  const { send } = session(t, entries(...source) + compact(cut) + entries(...replay));
+  const full = send(input);
+  assert.deepEqual(heard(full.input), sounds(1, 2, 3));
+  assert.equal(full.report.nativeAudio.listed, 4);
+  assert.equal(full.body.toString().match(/本次已附相同原声|same audio attached/g)?.length, 3);
+  assert.deepEqual(send(input, "first", {}, full.body.length).body, full.body);
+  const tight = send(input, "first", {}, full.body.length - 1);
+  assert.deepEqual(heard(tight.input), sounds(3));
+  assert.equal(tight.body.toString().match(/本次已附相同原声|same audio attached/g)?.length, 1);
+  assert.match(tight.body.toString(), /避免交替重复回听|avoid alternating replays/);
+  assert.ok(tight.body.length < full.body.length);
+});
+
+test("extra audio only uses space left after image labels", t => {
+  const image = { type: "input_image", image_url: "data:image/png;base64," + red.toString("base64") };
+  const input = [...source, action("pic"), result("pic", image), ...play("pair", 1, 2), ...play("last", 3)];
+  const { send } = session(t, entries(...input));
+  const full = send(input, "first", {}, 1_000_000);
+  assert.ok(full.body.length > full.raw.length - full.report.nativeAudio.savedBytes);
+  const tight = send(input, "first", {}, full.body.length - 1);
+  assert.deepEqual(heard(tight.input), sounds(3));
+  assert.deepEqual(heard(full.input), sounds(1, 2, 3));
+  assert.ok(tight.body.includes(image.image_url));
+});
 
 test("a retry uses its own cutoff, and a replay is a fresh audio occurrence even for identical samples", t => {
   const first = [ask("q"), action("a"), result("a", text("A"), audio(1), text("B"), audio(2))];
@@ -127,6 +214,9 @@ test("a full socket frame cannot expose the audio list under a conflicting owner
   assert.equal((await list({}, {})).length, 1);
   const resumed = { turn_trigger: "resume_interrupted_task" };
   assert.deepEqual(await list(resumed, resumed), await list({}, {}));
+  const edited = { turn_trigger: "edit_user_message" };
+  assert.deepEqual(await list(edited, edited), await list({}, {}));
+  assert.deepEqual(await list(edited, { ...edited, root_turn_id: "other" }), []);
   assert.deepEqual(await list(resumed, { ...resumed, agent_path: "/root/child" }), []);
   for (const conflict of [{ agent_path: "/root/child" }, { root_turn_id: "other" }, { turn_trigger: "composer_predictions" }]) {
     assert.deepEqual(await list(conflict, {}), []);
@@ -239,6 +329,66 @@ test("stale audio IDs cannot read replacement content, a different task or a lat
   assert.equal(read(id + "a"), undefined);
   writeFileSync(file, readFileSync(file, "utf8").replace(audio(1).audio_url, audio(2).audio_url));
   assert.equal(read(id), undefined);
+});
+
+const resume = { turn_id: "resume", root_turn_id: "resume" };
+const resumedTask = (extra = {}) => line("event_msg", { type: "task_started", ...resume,
+  turn_attribution: { ...resume, turn_trigger: "resume_interrupted_task", ...extra } });
+const resumeContext = (extra = {}) => line("turn_context", { ...resume, disabled_plugin_ids: [], ...extra });
+const notice = { type: "message", role: "developer", id: "startup", internal_chat_message_metadata_passthrough: resume,
+  content: [text("<tools>\nDeferred tool namespaces:\n- mcp__codex_attachment_manager\n</tools>")] };
+const update = { type: "configuration_update", reasoning: { effort: "high" } };
+
+test("resuming after trims with no user input verifies startup without retiring the latest audio", t => {
+  const first = [ask("q"), action("a"), result("a", audio(1))];
+  const latest = [action("b"), result("b", audio(2))];
+  const retained = [...first, ...latest];
+  const interrupted = { type: "message", role: "developer", content: [text("Interrupted")] };
+  const { send, read, dir } = session(t, entries(...first) + compact(...first) + entries(...latest) +
+    compact(...retained) + entries(interrupted) + resumedTask() + entries(notice) + line("world_state", {}) +
+    resumeContext() + line("event_msg", { type: "item_completed" }) + entries(update, action("fetch")));
+  mkdirSync(join(dir, "readers"));
+  writeFileSync(join(dir, "readers", String(process.pid)), "cam_read_log/1\ncam_read_audio/1");
+  const wire = [...retained, interrupted, notice, update];
+  const before = ids(send(retained).input);
+  const sent = send(wire, "resume", { tools: [{ type: "custom", name: "exec", description: "audio(item) ALL_TOOLS" }] });
+  assert.equal(sent.report.nativeAudio.omitted, 1);
+  assert.deepEqual(ids(sent.input), before);
+  assert.deepEqual(sent.input.slice(3), wire.slice(3));
+  assert.equal(read(before[0], "fetch", "resume")?.data, audio(1).audio_url.split(",")[1]);
+  assert.deepEqual(send(wire, "resume").input, sent.input);
+  assert.deepEqual(send(wire, "resume", { tools: [] }).input, wire);
+});
+
+test("a resume requires its own matching startup and enabled context before any later action", t => {
+  const prior = [ask("q"), action("a"), result("a", audio(1)), reply("done")];
+  const start = resumedTask() + entries(notice);
+  const wire: Row[] = [...prior, notice, update];
+  for (const prefix of [
+    start, start + resumeContext({ turn_id: "other" }), start + resumeContext({ root_turn_id: "other" }),
+    start + resumeContext({ disabled_plugin_ids: ["codex-attachment-manager@test"] }) + resumeContext(),
+    start + resumeContext() + line("event_msg", { type: "item_completed" }) +
+      resumeContext({ disabled_plugin_ids: ["codex-attachment-manager"] }),
+    start + entries(action("later")) + resumeContext(), start + turn("other") + resumeContext(),
+    start + compact({ type: "compaction", id: "late" }) + resumeContext(),
+    ...[{ parent_turn_id: "parent" }, { turn_trigger: "composer_predictions" }, { turn_id: "other" }]
+      .map(extra => resumedTask(extra) + entries(notice) + resumeContext()),
+  ]) {
+    const { send } = session(t, entries(...prior) + prefix + entries(update));
+    assert.deepEqual(send(wire, "resume").input, wire);
+  }
+  const { send } = session(t, entries(...prior) + start + resumeContext() + entries(update));
+  const stripped = wire.with(-2, { type: notice.type, role: notice.role, content: notice.content });
+  assert.equal(send(stripped, "resume").report.nativeAudio.omitted, 1);
+  for (const input of [wire.slice(0, -1), wire.with(-1, { ...update, reasoning: { effort: "low" } }),
+    wire.with(-2, { ...notice, id: "other" }), wire.with(-2, { ...notice, content: [text("different")] }),
+    wire.with(-2, { ...notice, internal_chat_message_metadata_passthrough: { turn_id: "other" } })])
+    assert.deepEqual(send(input, "resume").input, input);
+  for (const items of [[notice], [update]]) {
+    const { send } = session(t, entries(...prior) + resumedTask() +
+      (items[0] === notice ? entries(notice) + resumeContext() : resumeContext() + entries(update)));
+    assert.equal(send([...prior, ...items], "resume").report.nativeAudio.omitted, 1);
+  }
 });
 
 test("a dedicated compaction retires a completed exchange, never a failed or disabled one", t => {

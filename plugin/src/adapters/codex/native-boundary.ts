@@ -1,10 +1,24 @@
 // A media trim can retain an older summary marker or have none. Only the
 // audio view uses this boundary. Original response items keep their indices.
+import { isDeepStrictEqual } from "node:util";
 import { isCompactionItem as marker } from "../protocols/openai-responses/compaction.ts";
 import { requestIndex } from "./request-index.ts";
 import { readVerifiedThreadHistory, type Parsed, type ThreadIndex } from "./thread-index.ts";
 
 type Json = Record<string, any>;
+
+// Apply the same main-task checks to the request, rollout and MCP playback.
+export function nativeOwner(thread: string, source: Json, turn?: string) {
+  const trigger = source.turn_trigger;
+  return (!turn || ["turnId", "turn_id", "root_turn_id"].every(k => source[k] == null || source[k] === turn)) &&
+    ["threadId", "thread_id", "sessionId", "session_id"].every(k => source[k] == null || source[k] === thread) &&
+    ["forked_from_thread_id", "parent_thread_id", "subagent_kind", "x-codex-parent-thread-id", "x-openai-subagent",
+      "forked_from_id", "parent_turn_id", "agent_id"].every(k => source[k] == null) &&
+    ["agent_path", "initiating_agent_path"].every(k => source[k] == null || source[k] === "/root") &&
+    (source.history_base == null || source.history_base.thread_id === thread) &&
+    (trigger == null || trigger === "composer" || trigger === "edit_user_message" || trigger === "resume_interrupted_task");
+}
+
 function sameMarker(a: Json, b: Json) {
   const fields = ["id", "encrypted_content"];
   return a?.type === b?.type && fields.some(k => typeof a[k] === "string" && a[k] && a[k] === b[k]) &&
@@ -79,19 +93,64 @@ function completedTurn(history: Parsed[], turn: string) {
 const enabled = (ids: unknown) => Array.isArray(ids) &&
   ids.every(id => typeof id === "string" && id.split("@")[0] !== "codex-attachment-manager");
 
+// A resumed task can start without a user message. The normal index then
+// stops at task_started. Verify only its startup records against the wire,
+// without advancing the audio timeline to a later call or a later context.
+function resumedNotices(history: Parsed[], thread: string, input: Json[], turn: string) {
+  let i = history.findIndex(r => r.type === "event_msg" && r.payload.type === "task_started" && r.payload.turn_id === turn);
+  const task = history[i++]?.payload, origin = task?.turn_attribution;
+  if (origin?.turn_trigger !== "resume_interrupted_task" || origin.turn_id !== turn ||
+      !nativeOwner(thread, task, turn) || !nativeOwner(thread, origin, turn)) return;
+  const notices: Json[] = [];
+  while (history[i]?.type === "response_item") {
+    const item = history[i++].payload;
+    if (item.type !== "message" || item.role !== "developer" ||
+        item.internal_chat_message_metadata_passthrough?.turn_id !== turn ||
+        !Array.isArray(item.content) || !item.content.every((p: Json) => p?.type === "input_text" && typeof p.text === "string")) return;
+    notices.push(item);
+  }
+  if (history[i]?.type === "world_state") i++;
+  const context = history[i++];
+  if (context?.type !== "turn_context" || context.payload.turn_id !== turn ||
+      !nativeOwner(thread, context.payload, turn) || !enabled(context.payload.disabled_plugin_ids)) return;
+  while (history[i]?.type === "event_msg" && ["item_completed", "token_count"].includes(history[i].payload.type)) i++;
+  const next = history[i];
+  if (next?.type === "turn_context") return;
+  const update = next?.type === "response_item" && next.payload.type === "configuration_update";
+  if (update && !isDeepStrictEqual(input.at(-1), next.payload)) return;
+  if (!notices.length && !update) return;
+  const first = input.length - notices.length - Number(update);
+  for (const [j, local] of notices.entries()) {
+    const sent = input[first + j];
+    const meta = sent?.internal_chat_message_metadata_passthrough;
+    if (sent?.type !== "message" || sent.role !== "developer" || (sent.id != null && sent.id !== local.id) ||
+        (meta != null && meta.turn_id !== turn) || !isDeepStrictEqual(sent.content, local.content)) return;
+  }
+  return notices;
+}
+
 export function audioSnapshot(dir: string, original: ThreadIndex, input: Json[], turn: string) {
   const history = readVerifiedThreadHistory(dir, original.threadId);
   const index = audioIndex(history, original, input, turn);
   if (!index?.items || !index.requestTurn || index.requestAmbiguous || index.turnNumbers.get(turn) !== index.turns) return;
   const { disabled, start } = index.requestTurn;
-  if (!enabled(disabled) && !(disabled === null && input.at(-1)?.type === "compaction_trigger" &&
-      start === index.items.length && completedTurn(history, turn))) return;
+  let startup: Json[] = [];
+  if (!enabled(disabled)) {
+    if (disabled !== null || start !== index.items.length) return;
+    if (input.at(-1)?.type === "compaction_trigger") {
+      if (!completedTurn(history, turn)) return;
+    } else {
+      const notices = resumedNotices(history, index.threadId, input, turn);
+      if (!notices) return;
+      startup = notices;
+    }
+  }
   // A remote summary can regenerate the developer messages with new IDs.
   // Validate its own declarations exactly, keeping the original audio sources.
   const through = index.requestTurn?.compactionThrough;
-  if (!through || !index.compaction) return { index, reader: index };
+  if (!through || !index.compaction) return { index, reader: startup.length ? { ...index, items: [...index.items, ...startup] } : index };
   const record = history[through - 1];
   if (record.type !== "compacted") throw Error("compaction changed");
   const notices = record.payload.replacement_history.filter((r: Json) => r?.role === "developer");
-  return { index, reader: { ...index, items: [...notices, ...index.items.slice(index.compaction.before)] } };
+  return { index, reader: { ...index, items: [...notices, ...index.items.slice(index.compaction.before), ...startup] } };
 }

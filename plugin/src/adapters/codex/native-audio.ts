@@ -2,15 +2,18 @@
 // that exact occurrence, never a project file or a path from tool arguments.
 import type { Lang } from "../../core/lang.ts";
 import type { Selection } from "../../core/selection.ts";
-import { nativeClip, nativeManifest, nativePosition, planNativeGroup } from "../../core/media/native-replay.ts";
+import { nativeClip, nativePosition, type NativeGroup } from "../../core/media/native-replay.ts";
 import { nativePlayback } from "../../core/media/native-source.ts";
 import { isUserThread } from "./binding.ts";
-import { audioSnapshot } from "./native-boundary.ts";
+import { audioSnapshot, nativeOwner } from "./native-boundary.ts";
 import { hasNativeReader } from "./native-reader.ts";
+import { nativeWire } from "./native-wire.ts";
 import { loadFetchIndex } from "./request-index.ts";
 import { sessionMetaOf, verifiedAudioParts, type ThreadIndex } from "./thread-index.ts";
 import { historyScope } from "./history-readers.ts";
 import { nativeVideoPositions } from "./video-native.ts";
+
+export { nativeOwner };
 
 type Json = Record<string, any>;
 const upload = (item: Json) => item?.type === "message" && item.role === "user";
@@ -21,22 +24,9 @@ const parts = (item: Json): Json[] | undefined => {
   return Array.isArray(data) ? data : undefined;
 };
 const audio = (part: Json) => part?.type === "input_audio";
-const complete = (item: Json) => item && (item.status == null || item.status === "completed") && !item.is_error && !item.error;
+const complete = (item: Json) => item && (item.status == null || item.status === "completed") && !item.is_error && !item.isError && !item.error;
 const turnOf = (item: Json) => item.internal_chat_message_metadata_passthrough?.turn_id;
 const owner = (item: Json) => JSON.stringify([item.type, item.id, item.call_id, turnOf(item)]);
-
-export function nativeOwner(thread: string, source: Json, turn?: string) {
-  // Resuming an interrupted main task is interactive too. The same guard
-  // applies to the outbound rewrite and to subsequent MCP playback.
-  const trigger = source.turn_trigger;
-  return (!turn || ["turnId", "turn_id", "root_turn_id"].every(k => source[k] == null || source[k] === turn)) &&
-    ["threadId", "thread_id", "sessionId", "session_id"].every(k => source[k] == null || source[k] === thread) &&
-    ["forked_from_thread_id", "parent_thread_id", "subagent_kind", "x-codex-parent-thread-id", "x-openai-subagent",
-      "forked_from_id", "parent_turn_id", "agent_id"].every(k => source[k] == null) &&
-    ["agent_path", "initiating_agent_path"].every(k => source[k] == null || source[k] === "/root") &&
-    (source.history_base == null || source.history_base.thread_id === thread) &&
-    (trigger == null || trigger === "composer" || trigger === "resume_interrupted_task");
-}
 
 function sourceOf(scope: string, item: Json, row: number, pos: number, url: string) {
   const prefix = /^data:(audio\/[\w.+-]+);base64,/i.exec(url);
@@ -120,7 +110,7 @@ function surviving(stored: Json[], urls: Map<number, string>, incoming: Json[]) 
 }
 
 export function nativeReplay(json: Json, original: ThreadIndex, sessions: string, dir: string,
-    selection: Selection, turn: string, lang: Lang) {
+    selection: Selection, turn: string, lang: Lang, deferComparison = false) {
   if (!selection.auto || selection.inheritedFrom || selection.threadId !== original.threadId) return;
   const wire: Json[] = json.input;
   if (!wire.some(item => item.type === "context_compaction" || parts(item)?.some(audio)) && !original.compaction && !original.requestAmbiguous &&
@@ -134,13 +124,18 @@ export function nativeReplay(json: Json, original: ThreadIndex, sessions: string
   const video = nativeVideoPositions(items), protectedWire = nativeVideoPositions(wire);
   const scope = historyScope(selection);
   const batch = {};
-  let next = wire, omitted = 0, savedBytes = 0;
-  const absent: string[] = [];
+  const groups: (NativeGroup & { at?: number })[] = [];
+  const start = Math.max(index.requestTurn!.start, index.compaction?.before ?? 0);
+  let consecutive = true;
   // Compare the original and request timelines. A retry ending at the same
   // output cannot use actions appended later on disk to retire that output.
   let later = -1;
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i], id = key(item);
+    // Crossing a non-audio result, an unverified pair, or a message ends
+    // the comparison. Never guess a tool's behavior from Code Mode source.
+    const recent: boolean = consecutive && i >= start && output(item);
+    if (output(item) || upload(item) || item.role === "assistant") consecutive = false;
     if (!id || local.get(id) !== i) continue;
     const at = position(item, id, local, remote, wire);
     const incoming = at === undefined ? undefined : wire[at];
@@ -162,7 +157,7 @@ export function nativeReplay(json: Json, original: ThreadIndex, sessions: string
           (incoming && (b == null || b < 0 || b >= at! || !sameCall(items[a], wire[b])))) continue;
     }
     const progressed = at !== undefined && later > at;
-    if (!archived && !progressed) continue;
+    if (!archived && !progressed && !recent) continue;
     const urls = verifiedAudioParts(item, batch);
     if (!urls) continue;
     const live = incoming ? surviving(source, urls, parts(incoming)!) : new Map<number, number>();
@@ -171,24 +166,13 @@ export function nativeReplay(json: Json, original: ThreadIndex, sessions: string
     for (const [pos, url] of urls) {
       const value = sourceOf(scope, item, i, pos, url);
       if (!value) break;
-      clips.push({ clip: value.clip, present: live.has(pos), part: live.get(pos) });
+      clips.push({ clip: value.clip, part: live.get(pos) });
     }
     if (clips.length !== urls.size) continue;
-    const plan = planNativeGroup(clips, progressed, lang);
-    absent.unshift(...plan.absent);
-    if (!incoming || !plan.omitted.size) continue;
-    const replacement = parts(incoming)!.slice();
-    for (const { clip, part } of clips) if (part !== undefined) {
-      savedBytes += Buffer.byteLength(JSON.stringify(replacement[part]));
-      replacement[part] = { type: "input_text", text: plan.omitted.get(clip.id) };
-      savedBytes -= Buffer.byteLength(JSON.stringify(replacement[part]));
-    }
-    if (next === wire) next = wire.slice();
-    next[at!] = { ...incoming, [upload(item) ? "content" : "output"]: replacement };
-    omitted += plan.omitted.size;
+    consecutive = recent;
+    groups.push({ at, clips, progressed, recent });
   }
-  if (!omitted && !absent.length) return;
-  return { input: next, report: { omitted, listed: absent.length, savedBytes }, manifest: absent.length ? nativeManifest(absent, lang) : undefined };
+  return nativeWire(wire, groups.reverse(), lang, deferComparison);
 }
 
 export function readNativeAudio(sessions: string, _dir: string, selection: Selection, turn: string,

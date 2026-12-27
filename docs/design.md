@@ -140,11 +140,17 @@ Codex HTTP 主任务只在没有显式上限时多给一份 256 MiB 的历史预
 
 ## 对话音频的省略和回听
 
-HTTP、完整 WebSocket 请求和 MCP 回听共用[主任务身份检查](../plugin/src/adapters/codex/native-audio.ts)。普通输入和恢复中断任务分别对应 `composer` 与 `resume_interrupted_task`。旧客户端缺少该字段时仍按其余身份信息核验，其他明确的触发类型不启用。见 [HTTP 回放](../spike/src/native-audio-http.test.ts)、[压缩后恢复](../spike/src/native-audio.test.ts)和[回听权限](../spike/src/native-reader.test.ts)。
+HTTP、完整 WebSocket 请求和 MCP 回听共用[主任务身份检查](../plugin/src/adapters/codex/native-boundary.ts)。普通输入、编辑消息和恢复中断任务分别对应 `composer`、`edit_user_message` 与 `resume_interrupted_task`。旧客户端缺少该字段时仍按其余身份信息核验，其他明确的触发类型不启用。见 [HTTP 回放](../spike/src/native-audio-http.test.ts)、[压缩后恢复](../spike/src/native-audio.test.ts)和[回听权限](../spike/src/native-reader.test.ts)。
+
+恢复首个请求可能没有用户消息。此时用本轮启动时的开发者消息和配置更新核对请求末尾，确认该轮已启用 CAM。工具声明只补入回听能力核验所用的临时视图。启动记录不推进音频位置，也不能证明最新结果已经发过。缺少匹配记录时保留原声。
 
 [原件校验与按帧截取](../plugin/src/core/media/native-source.ts)和[引用规划](../plugin/src/core/media/native-replay.ts)不依赖供应商、模型名或缓存价格。适配器负责说明本次工具能力、哪些片段仍在输入里，以及是否已推进到下一次模型动作。首次出现、同一输入重试和重新回听保留声音。有可靠回读来源后才允许退出。原件不另建副本。WAV 支持 PCM 和浮点，允许管道写出的双未知长度标记。完整返回保留原始字节，区间按采样时间取左闭右开范围。MP3 校验帧链，仅整段返回。
 
 [Codex 适配器](../plugin/src/adapters/codex/native-audio.ts)按原始消息、工具调用和结果位置对齐同一组的文字与音频。完整请求先核对同一任务内的后续模型动作，才替换仍在请求中的旧音频。历史继续不保证模型听懂。签名、混合组、重复调用键或无法核对的内容不拆分。编号绑定自动选择时期、原始行位置、片段位置、所属记录、类型及内容摘要。取回时限制到当前调用之前，按原始行重新核验，不从输入参数取路径。
+
+同轮末尾连续返回的音频按工具结果分组。每段都能按规范化 MIME 和原始字节摘要匹配到此前核验过的音频，才算整组重复回听。内容匹配不合并编号，也不授予回读权限。新片段、非音频结果、无法核验的调用或结果、用户或助手消息都会中断比较。比较不跨轮或跨压缩边界。
+
+从最新结果向前选，较早组只要有一段与已选内容相同就整组跳过。[音频请求改写](../plugin/src/adapters/codex/native-wire.ts)先给出只保留必需原声的输入。[引擎](../plugin/src/adapters/codex/engine.ts)计入音频清单、图片和日志后，只用剩余预算额外保留最多两组，合计不超过 8 MiB 原始音频字节。空间不足时先放弃较早组。只在请求原位置保留音频，不补回已移出的片段。占位和清单按最终输入标注是否附有相同原声，重复回听时提示模型直接使用原声或沿用已有判断。
 
 [压缩位置](../plugin/src/adapters/protocols/openai-responses/compaction.ts)由两类显式标记或请求索引核实的本地摘要确定。音频清单的 JSON 字节和分隔符在试算图片、日志前预留，实际清单在完成位置核验后插入。[音频历史](../plugin/src/adapters/codex/native-boundary.ts)区分摘要标记和宿主仅裁掉部分音频的历史。后者核对保留序列和原始记录末项。压缩重建的工具声明与对应的替换历史核对，编号始终沿用原始记录。单独的压缩任务缺少本轮设置时，只在可验证上一轮已完成且允许回读、当前工具仍然可用时缩短输入。原生音频进入受管 WS 时沿用完整 HTTP 回退。已只剩清单的完整 WS 请求可以附上编号，增量不重发清单。
 

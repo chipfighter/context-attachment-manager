@@ -144,14 +144,14 @@ function candidates(index:ThreadIndex,input:Json[],selection:Selection,scope:str
   return {logs,copies};
 }
 
-function length(json:Json,budget:ReplayBudget) {
+export function historyBytes(json:Json,budget:ReplayBudget,stopAfter=Infinity) {
   let input=json.input;
   if(budget.group) {
     const grouping=groupOriginals(input,findImages(input),budget.group);
     if("input" in grouping)input=grouping.input;
     else return Infinity;
   }
-  return replayBytes(json,input,budget);
+  return replayBytes(json,input,budget,stopAfter);
 }
 
 export function fitHistory(json:Json,index:ReplayIndex,
@@ -184,7 +184,7 @@ export function fitHistory(json:Json,index:ReplayIndex,
     const body={...json,input};
     const result=render(body,{...budget,stage:fn=>{commit=fn;}},hidden);
     const valid=!result.report.unknown&&!result.report.skipped&&!result.report.locked?.length;
-    const bytes=valid&&(!budget.confirmedOnly||pressure)?length(body,budget):Infinity;
+    const bytes=valid&&(!budget.confirmedOnly||pressure)?historyBytes(body,budget):Infinity;
     return {result,bytes,body,commit,extra,expired};
   }
   function accept(p:ReturnType<typeof measure>):Result {
