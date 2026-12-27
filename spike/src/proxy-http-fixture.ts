@@ -10,12 +10,15 @@ if (!upstreamPort) throw new Error("missing synthetic upstream port");
 // lifecycle; only the TLS handshake is replaced, in this isolated child process.
 // v0.12: CAM_TEST_UPSTREAM_H2=1, the handshake agrees on HTTP/2 (ALPN "h2"), for an HTTP/2 upstream speaking it in
 // the clear; otherwise no protocol is agreed and the engine uses HTTP/1.1, as with a service that offers no HTTP/2.
-tls.connect = ((_options: unknown, callback: () => void) => {
-  const socket = net.connect(upstreamPort, "127.0.0.1", () => {
+// A second listener lets a single engine exercise both ALPN offers during recovery.
+const http1Port = Number(process.env.CAM_TEST_UPSTREAM_H1_PORT);
+tls.connect = ((options: tls.ConnectionOptions, callback: () => void) => {
+  const http1Only = http1Port && !(Array.isArray(options.ALPNProtocols) && options.ALPNProtocols.includes("h2"));
+  const socket = net.connect(http1Only ? http1Port : upstreamPort, "127.0.0.1", () => {
     const delay = Number(process.env.CAM_TEST_CONNECT_DELAY ?? 0);
     if (delay) setTimeout(callback, delay).unref(); else callback();
   });
-  if (process.env.CAM_TEST_UPSTREAM_H2 === "1") Object.assign(socket, { alpnProtocol: "h2" });
+  if (!http1Only && process.env.CAM_TEST_UPSTREAM_H2 === "1") Object.assign(socket, { alpnProtocol: "h2" });
   return socket;
 }) as typeof tls.connect;
 const scriptUrl = new URL("../../plugin/src/proxy.ts", import.meta.url);

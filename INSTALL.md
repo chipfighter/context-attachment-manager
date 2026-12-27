@@ -316,6 +316,14 @@ Stats are local and best effort. Only dates and counters are kept under `state/u
 
 `doctor` checks the local engine and Codex connection settings and suggests recovery steps. It does not change settings or contact your model provider. With a custom engine port, use `./cam doctor --port 17891` with your own port number.
 
+### If a Codex chat repeatedly gets a local 502
+
+When Codex uses ChatGPT, CAM counts failures that occur before it receives response headers. Three consecutive failures within five minutes put that managed chat on a separate connection for two minutes. Cancellations and HTTP error responses from the service do not count. Other chats keep their settings.
+
+During recovery, CAM pauses automatic processing for full requests within the replay budget when there are no manual exclusions. The original input may include older attachments and use more tokens. Manual exclusions and size checks remain in force. CAM may ask the model to mention the interruption once in a regular reply.
+
+This requires a running engine and a working network. To connect directly if errors persist, disable CAM in the panel and restart Codex.
+
 ## Update
 
 From version 0.13 on, the plugin keeps itself up to date in Codex and Claude Code when it was installed from GitHub (the one command, the Plugins page, or the `claude plugin` commands above). About once a day it asks GitHub for the latest release and, when it is new, installs it in the background with the agent's own command line. Codex uses it after it restarts; in Claude Desktop, new sessions use it. Running tasks and sessions are not interrupted. The check carries nothing about you. An install from a local folder is not updated this way.

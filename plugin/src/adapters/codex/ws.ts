@@ -33,6 +33,7 @@ export type WsPreview = (body: Json, generated: WeakSet<object>, previous?: Tool
 type Context = Omit<WsContext, "turnId" | "calls" | "generated" | "featureAfterTools"> & Omit<WsAttempt, "fallback"> & {
   // Only isolated benchmarks override the normal grouping policy.
   transportTrial?: boolean;
+  recovering?: () => boolean;
   onUsage?: (usage: RequestUsage) => void;
   audioHttp?: (turnId: string, request: Json) => boolean | Promise<boolean>;
   audioWs?: WsAudio;
@@ -433,7 +434,7 @@ export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: 
           stream.push(frame);
           continue;
         }
-        if (cannotExtend || closePending) throw new Refusal("full restart required");
+        if (cannotExtend || closePending || ctx.recovering?.()) throw new Refusal("full restart required");
         if (m.opcode !== 1) throw Error("not text");
         const { data, stats } = await turn.prepare(m.data);
         if (ended || client.destroyed || socket.destroyed) return;
@@ -447,7 +448,7 @@ export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: 
           if (out.length - header > negotiated.client.maxBytes) throw new Refusal("audio frame exceeds limit");
         }
         if (ended || client.destroyed || socket.destroyed) return;
-        if (cannotExtend || closePending) throw new Refusal("full restart required");
+        if (cannotExtend || closePending || ctx.recovering?.()) throw new Refusal("full restart required");
         // Selection can change while a large image waits in the zlib queue.
         turn.checkSelection();
         if (stats.frame === "input") ctx.observeInput?.(data.toString("utf8"));
