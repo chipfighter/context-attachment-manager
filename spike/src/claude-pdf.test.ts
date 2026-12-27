@@ -192,11 +192,15 @@ test("Claude PDFs: the fetch tool marks a PDF's pages for the engine, in either 
     assert.equal(out.isError, false);
     assert.equal(out.content[0].text, "[PDF PDF-001 取回的页面｜合同.pdf｜第 3 页]");
     assert.equal(out.content[1].text, "这个任务里没有 PDF-009。");
+    const empty = callClaudeTool("cam_view_image", { sessionId: session, ids: [], pages: "3", lang: "zh" }, options);
+    assert.equal(empty.isError, true);
+    assert.match(empty.content[0].text, /ids.*至少一个编号/);
     assert.equal(readUsage(options.dataRoot).totals.fetched, 0);
     if (!auto) assert.equal(callClaudeTool("cam_view_image", { sessionId: session, ids: ["IMG-001"], lang: "zh" }, options).isError, true);
   }
   // Under Claude Code the tool takes pages; on other platforms it does not.
   assert.ok(claudeToolsFor("zh")[0].inputSchema.properties.pages);
+  assert.equal(claudeToolsFor("zh")[0].inputSchema.properties.ids.minItems, 1);
   assert.match(claudeToolsFor("en")[0].description, /PDF-xxx omitted/);
   const otherTool: Json = platformToolsFor("zh")[0];
   assert.equal(otherTool.inputSchema.properties.pages, undefined);

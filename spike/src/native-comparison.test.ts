@@ -38,7 +38,7 @@ test("both languages distinguish attached copies from a comparison which no long
     for (const plan of [full, tight]) {
       const labels = [...plan.omitted.values()].join("\n");
       assert.doesNotMatch(labels, /cam_read_audio/);
-      assert.equal(labels.match(lang === "zh" ? /避免/g : /avoid/g)?.length, 1);
+      assert.doesNotMatch(labels, /避免|沿用|已听|回听|avoid|prior observations|heard|replay/i);
     }
   }
 });

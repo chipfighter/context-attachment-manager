@@ -182,7 +182,13 @@ test("streamed zstd HTTP keeps the first native WAV on retry and folds only repl
       const reduced = await post();
       assert.ok(reduced.decoded.includes(solo[0].audio_url), "lost the newest replay after a 413");
       assert.ok(latest.every(wav => !reduced.decoded.includes(wav.audio_url)), "failed to release earlier replays");
-      assert.ok(/避免交替重复回听|avoid alternating replays/.test(reduced.decoded.toString()));
+      const after: Item[] = JSON.parse(reduced.decoded.toString()).input;
+      const pair = after.find(item => item.call_id === "again2" && item.output)!.output.slice(1);
+      assert.equal(pair.length, 2);
+      for (const marker of pair) {
+        assert.match(marker.text, /此前已附，本次未附|previously attached, not attached now/);
+        assert.doesNotMatch(marker.text, /回听|避免|replay|avoid/i);
+      }
     });
   } finally {
     child.kill();

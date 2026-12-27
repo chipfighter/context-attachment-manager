@@ -22,6 +22,7 @@ import { fetchCalls, pdfBlocks, rewritePdfs, type PdfReport } from "../protocols
 import { chainOf, fitThinking, type ThinkingRecord } from "../protocols/anthropic-messages/thinking.ts";
 import { claudeHome, claudeImageData, claudeStartedAt, loadClaudeIndex, namedBefore, type ClaudeIndex } from "./claude-index.ts";
 import { claudePdfSource } from "./claude-pdfs.ts";
+import { foldClaudeReads } from "./read-loop.ts";
 import { findRequestImages, imageSizeRefs, matchUploads, requestHistory, rewriteMessages } from "./claude-rewrite.ts";
 import { applyHandoff, type Offer } from "../protocols/handoff.ts";
 
@@ -237,7 +238,12 @@ export function rewriteClaudeBody(original: Buffer, encoding: string | undefined
   // With automatic selection an earlier PDF read becomes a placeholder. In both modes, requested pages
   // stay at the fetch result on every replay of that call and marker (docs/design.md#pdf).
   const pdfs = rewritePdfs(messages, claudePdfSource(index, messages, current, !!selection.auto), lang);
-  messages = pdfs.messages;
+  const reads = foldClaudeReads(json.messages, pdfs.messages, index, current, pdfs.report, lang);
+  messages = reads.messages;
+  if (reads.removed.size) {
+    report.copies.push(...reads.removed.values());
+    report.sentContentIds = imageBlocks(rewrote.messages).filter(ref => !reads.removed.has(ref.block)).map(ref => ref.contentId);
+  }
   const transfer = handoff && selection.auto && index.lastBoundary < 0 && !report.unknown
     ? applyHandoff("claude", messages, handoff) : null;
   if (transfer) messages = transfer.list;

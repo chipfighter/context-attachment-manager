@@ -1,4 +1,4 @@
-// Frozen against both the working tree and the installed 0.20.0 (1343c5a484b3).
+// Freeze both the original 0.20.0 (1343c5a484b3) and the current wire format.
 // The offline suite needs no installation. A child process owns the synthetic homes.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -9,11 +9,16 @@ const script = fileURLToPath(new URL("./c0-baseline.ts", import.meta.url));
 const report = JSON.parse(execFileSync(process.execPath, [script], { encoding: "utf8", windowsHide: true, timeout: 30000 }));
 const rows = Object.fromEntries(report.rows.map((row: { name: string }) => [row.name, row]));
 
-test("C0 retains every original declaration and adds only the public conversation audio reader", () => {
+test("C0 preserves declarations apart from the reader instructions, nonempty image ids and audio tool", () => {
   assert.equal(report.installed, null);
-  assert.deepEqual(report.baselineDeclarations.map((d: any) => [d.lang, d.toolsArrayBytes, d.publicArrayBytes, d.sha256]), [
+  const snapshot = (d: any) => [d.lang, d.toolsArrayBytes, d.publicArrayBytes, d.sha256];
+  assert.deepEqual(report.baselineDeclarations.map(snapshot), [
     ["en", 4872, 802, "8465f4f5f70f8d741f2c75c14c651c29e3bf1bd562288eda0aa76ddb77bd6336"],
     ["zh", 4975, 811, "4cf014a0b6edf0f968f96e4ee7f5622044c03843e72d97a64d52adc0bbd489ed"],
+  ]);
+  assert.deepEqual(report.declarations.map(snapshot), [
+    ["en", 5841, 1771, "abbbac96e79b978d4e971c0926252110e48b5ffb1320ee058d499bebaad78192"],
+    ["zh", 5921, 1757, "273208677f9535c69dfc4e9a86c288401a174e04078c499286f465f0b0654c35"],
   ]);
   for (const [i, d] of report.declarations.entries()) {
     const original = report.baselineDeclarations[i];
@@ -26,7 +31,7 @@ test("C0 retains every original declaration and adds only the public conversatio
 
 test("C0 HTTP content including every label, tool item, image and audio byte", () => {
   // Compare decoded bodies. The replay independently checks zstd round trips.
-  assert.deepEqual(report.rows.map((row: any) => [row.name, row.sha256]), [
+  assert.deepEqual(report.rows.map((row: any) => [row.name, row.baselineSha256]), [
     ["empty", "2e9f3051b6bc1c12a5711b7c73d9557fe833813761ec0cfb795d04666409bb21"],
     ["text", "8a03101c07bc74830d12b05c0fcc1ce12751cdcbb0951d7323d26b24a4095168"],
     ["upload", "58e4afaaffa919bf13541be2ec4e1333b4ec70c5cab34f21343a73de12a486e4"],
@@ -39,6 +44,15 @@ test("C0 HTTP content including every label, tool item, image and audio byte", (
     ["wav", "bf52cc7a74c8153dfe3ef63446957cb432e0a679fcde6a8cf9c8267624d02827"],
     ["mixed", "7172b390c8795f7e5037e75b204c34d3a415ba8d94d43eb8697414368c965858"],
     ["mixed-later", "589e2f047ee14af2c8d15613e0bb91f2ddd025a0f54efdca92917c3fc7fb4d45"],
+  ]);
+  const changed = report.rows.filter((row: any) => row.sha256 !== row.baselineSha256);
+  assert.deepEqual(changed.map((row: any) => [row.name, row.sha256]), [
+    ["upload", "14ea3dadd159ef3832882d2395c4051540f3e5bcbf46ce79de85f3f11152f189"],
+    ["auto", "8d95638f411385fd2cf114b868fe359884d2dcb816044e069ec9e8a01cc4076e"],
+    ["pin", "08b28bdf0ce49829c0356d1407133c94601bac163c7e95a3b553d08f843c2aa1"],
+    ["unpin", "8d95638f411385fd2cf114b868fe359884d2dcb816044e069ec9e8a01cc4076e"],
+    ["mixed", "f1d15051e29b3a4910604c9a5f2fc09890d34b2aca21bb82e7c49a48db958933"],
+    ["mixed-later", "9f804758af55ddba456cafb2e03f96dae4800dda755aced240704f4d0d189fcf"],
   ]);
   assert.deepEqual(report.rows.filter((row: any) => row.unchanged).map((row: any) => row.name), ["empty", "text", "wav"]);
 });

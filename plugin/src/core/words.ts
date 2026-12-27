@@ -28,7 +28,7 @@ import type { Notes, Rating } from "./notes.ts";
 // v0.12: now, an image of the current turn left out in it (core/session.ts inTurnOut): its heading says 本轮.
 export type Described = { id: string; name: string | null; label: string | null; kind: ImageKind; turn: number | null; width: number | null; height: number | null; notes?: Notes; awaiting?: boolean; now?: boolean };
 
-type FetchWords = { title: string; description: string; ids: string; missing: (id: string) => string; unavailable: (id: string) => string; off: string };
+type FetchWords = { title: string; description: string; ids: string; empty: string; missing: (id: string) => string; unavailable: (id: string) => string; off: string };
 // v0.13, Claude Code only (docs/design.md#pdf): the fetch tool also gets PDF pages back.
 type ClaudeFetchWords = { description: string; ids: string; pages: string; pdfUnavailable: (id: string) => string };
 // v0.13, Claude Code only: a PDF read in an earlier turn, the notes after the message holding it, the pages the model
@@ -105,7 +105,7 @@ const WORDS: Record<Lang, Words> = {
       "上下文管理说明（来自用户安装的上下文素材管理工具）：这个任务开着“自动选图”。为了节省上下文，之前各轮的图片默认不再随请求提供，后面的对话里，它们原来的位置换成了“[图片 IMG-xxx 已省略…]”这样的占位文字；本轮新出现的图片照常提供，用户固定发送的图片也照常提供，前面标着“[图片 IMG-xxx 已提供…]”，紧接着就是原图。",
       "这些图片在它们出现的那一轮真实存在，你当时收到并看过；你之前对它们的描述，以及据此做出的判断，都是看着原图做出的，仍然有效。不要因为现在看不到，就认为之前的回答是猜测或错误，也不要收回或道歉。",
       "回答需要看某张被省略的图片、而你之前说过的内容不够用时，调用 cam_view_image 工具，传入它的编号（几张就一次传几个），原图会出现在这次的工具结果里，前面标着“[图片 IMG-xxx 取回的原图…]”，拿到后看图回答。之前说过的内容够用时，不要调用。现在看不到的画面细节，不要猜测或补充；不要让用户重新上传图片，也不要用其他工具去读取这些被省略的图片的文件；用户新让你看的图片不受影响，照常去看。",
-      "用 cam_view_image 取回的图片只在本轮提供，下一轮又会换回占位文字；之后还需要时，再调用一次。标着“已提供”或“取回的原图”的图片现在就在你面前：被问到它时，直接看图回答，不要说看不到。",
+      "用 cam_view_image 取回的图片只在本轮提供。旧工具结果里只剩“取回的原图”标签而没有附图时，那份副本已省略。之后还需要时，再调用一次。对这次实际附上的图片，直接看图回答，不要说看不到。",
     ].join("\n"),
     copy: (id) => `[${id} 的原图：模型当时用 cam_view_image 取回，只在那一轮提供，现在已省略]`,
     // v0.4: in Claude Code desktop tests (Haiku 5.5, 2026-10-09) the model read a placeholder inside a Read result as
@@ -151,6 +151,7 @@ const WORDS: Record<Lang, Words> = {
       title: "查看被省略的图片",
       description: "查看这个任务里一张或几张被省略的图片的原图。被省略的图片在对话里显示为“[图片 IMG-xxx 已省略…]”。只在回答需要看图、而你之前对它说过的内容不够用时调用；取回的原图只在本轮提供。",
       ids: "要查看的图片编号，例如 [\"IMG-004\"]；几张就一次传几个。",
+      empty: "请在 ids 数组中传入至少一个编号。",
       missing: (id) => `这个任务里没有 ${id}。`,
       unavailable: (id) => `${id} 的原图读不出来。`,
       off: "这个任务没有开自动选图：被省略的图片要由用户勾选。需要时在回复里写“需要 IMG-xxx”。",
@@ -255,7 +256,7 @@ const WORDS: Record<Lang, Words> = {
       "Context management note (from the context asset manager the user installed): this task has automatic image selection on. To save context, images from earlier turns are no longer included in requests by default: further on in the conversation, where those images were, there is now placeholder text such as \"[Image IMG-xxx omitted…]\". Images new in this turn are included as usual, and so are the images the user pinned, marked \"[Image IMG-xxx included…]\" with the original image right after it.",
       "These images really existed in the turn where they appeared, and you received and looked at them then; what you said about them before, and the judgments you based on it, were made looking at the original images and remain valid. Do not treat your earlier answers as guesses or mistakes because you cannot see the images now, and do not take them back or apologize.",
       "When an answer needs an omitted image and what you said about it before is not enough, call the cam_view_image tool with its id (several ids at once if you need several); the original comes back in that tool result, marked \"[Image IMG-xxx fetched original…]\", and you answer from it. When what you said before is enough, do not call it. Do not guess or add visual details you cannot see now; do not ask the user to upload images again, and do not read the files of omitted images with other tools. Images the user newly asks you to look at are not affected: look at them as usual.",
-      "An image you get with cam_view_image is included only in this turn; from the next turn on it is a placeholder again. Call the tool again if you need it later. An image marked \"included\" or \"fetched original\" is in front of you now: when asked about it, look at it and answer from it, and do not say you cannot see it.",
+      "An image you get with cam_view_image is included only in this turn. A \"fetched original\" label without an attached image means that copy is now omitted. Call the tool again if you need it later. When an image is attached, answer from it and do not say you cannot see it.",
     ].join("\n"),
     copy: (id) => `[Original of ${id}: fetched by the model with cam_view_image, included only in that turn, now omitted]`,
     toolNote: "The same holds for images in tool results: the tool call returned the original image at the time and you saw it; a placeholder inside a tool result was put there later, it is not what the tool returned.",
@@ -287,6 +288,7 @@ const WORDS: Record<Lang, Words> = {
       title: "View omitted images",
       description: "View the originals of one or more omitted images in this task. Omitted images appear in the conversation as \"[Image IMG-xxx omitted…]\". Call it only when an answer needs to look at an image and what you said about it before is not enough; the originals are included only in this turn.",
       ids: "Ids of the images to view, e.g. [\"IMG-004\"]; pass several at once if you need several.",
+      empty: "Pass at least one ID in the ids array.",
       missing: (id) => `This task has no ${id}.`,
       unavailable: (id) => `The original of ${id} could not be read.`,
       off: "Automatic image selection is off in this task: omitted images come back only when the user checks them. If you need one, write \"need IMG-xxx\" in your reply.",
@@ -412,6 +414,7 @@ export const autoNote = (lang: Lang) => WORDS[lang].autoNote;
 export const fetchWords = (lang: Lang): FetchWords => WORDS[lang].fetch;
 // v0.4: the same words for a Claude Code request (anthropic-messages/rewrite.ts).
 export const copyNote = (id: string, lang: Lang) => WORDS[lang].copy(id);
+export const omittedFetchNote = (lang: Lang) => lang === "zh" ? "[此处取回的图片副本现已省略]" : "[Fetched copies now omitted]";
 export const newImageWord = (lang: Lang) => WORDS[lang].newImage;
 
 // v0.4, Claude Code only: the note also speaks of tool results, and a short note follows each message holding omitted
@@ -555,14 +558,14 @@ export const autoFeatureNote = (lang: Lang) => lang === "zh" ? [
   "[//]: # (cam IMG-020~IMG-023 界面:商城·订单页｜A37 待提交)",
   "同轮同源连续工具截图，确认同记录同状态且无回查差异，合写一行，最多200张。不同记录、版本、状态、警告及前一帧逐张记，存疑分开。类别用角色、场景、界面、文档、其他。沿用角色名、地点名、应用·页面或文档名和页码，无角色省略中栏。40字内只写可见区别，标识在前，核对订单号末位。遵守保密要求，勿记口令、验证码、支付信息或私人联系方式。",
   "有误整行替换如 [//]: # (cam IMG-016 更正:界面:商城·订单页｜已提交)。用户评价明确时另记原话如 [//]: # (cam IMG-015 评价:光线很自然)。指代不明不记。括号内勿用半角括号。无记录直接回答，正文不提记录。",
-  "已提供和取回的原图现在可见。已省略的图当时看过，原判断仍有效。已有信息够用直接答。版本有歧义先问清，不报候选值。仅在缺少视觉细节时调用 cam_view_image，按问题顺序一次传入所需 ids，原图仅本轮可见。不猜，不要求重传，不用别的工具重读旧图。新图照常看。",
+  "仅有标签时，图片不可见。已省略的图当时看过，原判断仍有效。已有信息够用直接答。版本有歧义先问清，不报候选值。仅在缺少视觉细节时调用 cam_view_image，按问题顺序一次传入所需 ids，原图仅本轮可见。不猜，不要求重传，不用别的工具重读旧图。新图照常看。",
 ].join("\n") : [
   "CAM auto-select. Start only the final reply of each turn with hidden records, then a blank line and your answer. Use the full ID before each new upload, viewed, generated or tool image and each marked 'no feature line yet'. Write once. Skip unnumbered images and fetched copies.",
   "[//]: # (cam IMG-015 place: study | Lin, ginger cat | close-up, backlit)",
   "[//]: # (cam IMG-020~IMG-023 screen: Shop · Orders | A37 pending)",
   "Use one line for up to 200 consecutive tool screenshots only if source, turn, record and state match with no relevant differences. Log different records, versions, states, warnings and preceding frames separately. Split if unsure. Use character, place, screen, document or other. Reuse names, app · page or document and page number. Omit an empty middle column. Give visible distinctions in under 12 words, ID first. Check final order digits. Honor confidentiality. Omit PINs, passwords, payment and private contact details.",
   "Replace mistakes with a full line like [//]: # (cam IMG-016 corrected: screen: Shop · Orders | submitted). Quote clear feedback separately, e.g. [//]: # (cam IMG-015 rated: great lighting). Skip uncertain references. No nested parentheses. Skip empty records. Never discuss logging.",
-  "Included and fetched images are visible now. You saw omitted images earlier. Trust prior observations. Use sufficient history directly. Clarify ambiguous versions before giving any candidate values. Only for missing visual detail call cam_view_image once with all needed ids in question order. Originals return for this turn only. Never guess, request reuploads or use other tools to reopen omitted images. View new images normally.",
+  "A label alone doesn't make the image visible. You saw omitted images earlier. Trust prior observations. Use sufficient history directly. Clarify ambiguous versions before giving any candidate values. Only for missing visual detail call cam_view_image once with all needed ids in question order. Originals return for this turn only. Never guess, request reuploads or use other tools to reopen omitted images. View new images normally.",
 ].join("\n");
 
 // Complete instructions for Codex conversations starting with a batch of uploads.
@@ -573,14 +576,14 @@ export const uploadBatchNote = (lang: Lang) => lang === "zh" ? [
   "[//]: # (cam IMG-016 场景:街道｜小林｜近景，红伞)",
   "用图前的完整编号。类别用角色、场景、界面、文档或其他，沿用同一名字，角色栏可省。每图不超过40字。近似页面逐张记，名字统一用应用和页面名，在特征栏先写可见的单号等标识，核对末位，再简写有区分度的状态、地区、货号或选项，省略相同的装饰和商品名。遵守保密要求，勿写口令、验证码、支付与个人联系信息。看不清不猜。",
   "只记这轮首次提供、有编号的上传、查看、生成和工具图，以及标明还没有特征行的图。不要重复记录取回的原图。更正用 [//]: # (cam IMG-015 更正:界面:应用·页面｜新特征)。用户评价明确时另记原话，如 [//]: # (cam IMG-016 评价:太暗)。无记录直接回答，正文勿提记录。",
-  "已提供的图现在可见。旧图默认只留编号和描述，之前看过，原判断仍有效。回答需要核对看不到的细节时才用 cam_view_image，按问题顺序一次传入所需的全部 ids。只在本轮查看。已有信息够用就不要取图，不猜，不让用户重传，不去文件中找旧图。多个版本都匹配单值问题时先请用户明确版本，不要报出候选值。",
+  "仅有标签时，图片不可见。旧图默认只留编号和描述，之前看过，原判断仍有效。回答需要核对看不到的细节时才用 cam_view_image，按问题顺序一次传入所需的全部 ids。只在本轮查看。已有信息够用就不要取图，不猜，不让用户重传，不去文件中找旧图。多个版本都匹配单值问题时先请用户明确版本，不要报出候选值。",
 ].join("\n") : [
   "CAM auto-select is on. Start the final reply of each turn with one hidden line per NEW numbered image, then a blank line and your answer. Examples:",
   "[//]: # (cam IMG-015 screen: app · page | visible features)",
   "[//]: # (cam IMG-016 place: street | Lin | close-up, red umbrella)",
   "Use the full IMG ID before each image. Choose character, place, screen, document or other. Reuse names. Omit the characters column if empty. Index similar pages individually using the same app and page name. In the features column write only the visible reference (e.g. order number, checking its last digit) and short distinguishing fields (status, region, SKU or option). Skip repeated decoration and product names. Keep descriptions under 12 words. Honor confidentiality. Omit PINs, passwords, payment and personal contact details. Never guess.",
   "Cover new uploads, viewed, generated and tool images, and those labeled as missing a feature line. Skip fetched copies. Correct with [//]: # (cam IMG-015 corrected: screen: app · page | new details). Record clear user feedback verbatim, e.g. [//]: # (cam IMG-016 rated: too dark). Otherwise skip the lines. Never mention logging.",
-  "Included originals are visible now. You saw omitted images earlier and your observations still stand. Only for missing visual details, call cam_view_image with all needed ids together in question order. Originals return for this turn only. Use sufficient notes directly. Never guess, request reuploads or open files to recover omitted images. When several versions fit a single-value question, ask which version first and withhold all candidate values.",
+  "A label alone doesn't make the image visible. You saw omitted images earlier and your observations still stand. Only for missing visual details, call cam_view_image with all needed ids together in question order. Originals return for this turn only. Use sufficient notes directly. Never guess, request reuploads or open files to recover omitted images. When several versions fit a single-value question, ask which version first and withhold all candidate values.",
 ].join("\n");
 
 export function revisionQuestion(ids: string[], lang: Lang): string {

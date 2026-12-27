@@ -119,8 +119,32 @@ test("comparison headroom includes the manifest, drops whole groups, and correct
   const tight = send(input, "first", {}, full.body.length - 1);
   assert.deepEqual(heard(tight.input), sounds(3));
   assert.equal(tight.body.toString().match(/本次已附相同原声|same audio attached/g)?.length, 1);
-  assert.match(tight.body.toString(), /避免交替重复回听|avoid alternating replays/);
+  assert.match(tight.body.toString(), /此前已附，本次未附|previously attached, not attached now/);
+  assert.doesNotMatch(tight.body.toString(), /避免|avoid alternating replays/);
   assert.ok(tight.body.length < full.body.length);
+});
+
+test("identical clips in a compacted list keep their own readable IDs and cite the first entry", t => {
+  const first = [ask("q"), ...play("one", 1, 2, 2), ...play("two", 2), action("notes"), result("notes", text("done"))];
+  const cut = { type: "compaction", id: "cut" };
+  const tail = play("other-tool", 2);
+  const { send, read } = session(t, entries(...first) + compact(cut) + entries(...tail, action("fetch")));
+  const originals = ids(send(first).input);
+  assert.equal(new Set(originals).size, 4);
+  for (const input of [[cut], [cut, ...tail]]) {
+    const listed = send(input).input;
+    assert.deepEqual(ids(listed), originals);
+    const manifest = listed.find(item => item.role === "developer")!.content[0].text;
+    const rows = manifest.split("\n").slice(1);
+    assert.equal(rows.length, 4);
+    for (const [i, id] of originals.entries()) {
+      assert.ok(rows[i].startsWith(`#${i + 1} ${id} `));
+      assert.equal(/与清单第 2 项相同|same as entry #2/.test(rows[i]), i >= 2);
+      assert.equal(/本次已附相同原声|same audio attached now/.test(rows[i]), i > 0 && input.length > 1);
+      assert.doesNotMatch(rows[i], /cam_read_audio|避免|回听|replay|avoid/i);
+    }
+  }
+  assert.deepEqual(originals.map(id => read(id)?.data), sounds(1, 2, 2, 2).map(url => url.split(",")[1]));
 });
 
 test("extra audio only uses space left after image labels", t => {

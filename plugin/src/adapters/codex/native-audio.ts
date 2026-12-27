@@ -186,5 +186,12 @@ export function readNativeAudio(sessions: string, _dir: string, selection: Selec
   if (!item || !plain(item) || nativeVideoPositions(index.items!).has(row)) return;
   const url = verifiedAudioParts(item)?.get(part);
   const saved = url && sourceOf(historyScope(selection), item, row, part, url);
-  if (saved && saved.clip.id === args.id) return nativePlayback(saved.clip.mime, saved.data, args.startMs, args.endMs);
+  if (!saved || saved.clip.id !== args.id) return;
+  const audio = nativePlayback(saved.clip.mime, saved.data, args.startMs, args.endMs);
+  if (!audio) return;
+  // Equivalent full-span WAV requests share a key. Distinct intervals of
+  // silence remain independent even when they return identical PCM.
+  const start = args.startMs ?? 0, end = args.endMs ?? saved.clip.durationMs;
+  const original = start === 0 && end === saved.clip.durationMs;
+  return { ...audio, index, query: [args.id, start, end], source: original ? row : undefined };
 }

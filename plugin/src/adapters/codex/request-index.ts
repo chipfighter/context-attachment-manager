@@ -286,14 +286,19 @@ export function loadFetchIndex(sessionsDir: string, threadId: string, turnId?: s
   requireEnabled = false, requireInvocation = false): ThreadIndex {
   const history = readVerifiedThreadHistory(sessionsDir, threadId);
   let end = history.length, active: string | undefined, matched = false, found = false;
+  let count = 0, start = 0;
+  let fetch: ThreadIndex["fetch"];
   const disabled = new Set<string>();
   let enabled = false;
   for (const [i, { type, payload }] of history.entries()) {
     if (type === "event_msg" && payload.type === "task_started") {
       if (turnId && active === turnId && payload.turn_id !== turnId) end = Math.min(end,i);
       active = payload.turn_id;
-      if (turnId && active === turnId) found = true;
+      if (turnId && active === turnId) { found = true; start = count; }
     }
+    if (type === "response_item") count++;
+    if (type === "compacted" || (type === "response_item" &&
+        (payload.role === "user" || payload.role === "assistant"))) start = count;
     if (type === "turn_context" && active === turnId && payload.turn_id === turnId)
       enabled = Array.isArray(payload.disabled_plugin_ids) && payload.disabled_plugin_ids.every((v:unknown) => typeof v === "string");
     if (type === "turn_context" && Array.isArray(payload.disabled_plugin_ids) &&
@@ -309,10 +314,14 @@ export function loadFetchIndex(sessionsDir: string, threadId: string, turnId?: s
       matched = true;
       end = Math.min(end,i);
       if (active && disabled.has(active)) throw new Error("CAM disabled at invocation");
+      if (turnId && enabled && end === i && itemId && itemId === payload.id && callId && payload.call_id)
+        fetch = { turn: turnId, start, item: payload };
     }
   }
   if ((requireInvocation && !matched) || (requireEnabled && (!found || !enabled || active !== turnId)) ||
       (turnId && disabled.has(turnId)) || (!found && active && disabled.has(active)))
     throw new Error("CAM disabled in requesting turn");
-  return buildIndex(threadId, history.slice(0, end), { chronologicalNames: true, strict: true });
+  const index = buildIndex(threadId, history.slice(0, end), { chronologicalNames: true, strict: true });
+  if (fetch && active === turnId && !disabled.has(fetch.turn)) index.fetch = fetch;
+  return index;
 }

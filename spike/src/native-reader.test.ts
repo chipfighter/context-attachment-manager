@@ -44,7 +44,7 @@ test("conversation audio is read-only, bilingual and takes an ID with optional m
     assert.equal(tool.name, "cam_read_audio");
     assert.deepEqual(tool.annotations, { readOnlyHint: true });
     assert.match(tool.description, lang === "zh" ? /毫秒/ : /milliseconds/);
-    assert.match(tool.description, /audio\(result\.content\[0\]\)/);
+    assert.match(tool.description, /const c = result\.content\[0\]; c\.type === "audio" \? audio\(c\) : text\(c\.text\)/);
   }
 });
 

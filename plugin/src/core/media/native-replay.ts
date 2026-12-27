@@ -60,42 +60,39 @@ export function nativeComparison(groups: NativeGroup[]) {
   return { extra, repeated, copies };
 }
 
-// Work backwards so a reference only promises audio that is actually present
-// later in this request. Keep each occurrence's original ID for explicit reads.
+// A matching clip may come from any tool. Describe only the bytes retained
+// in this rendering. Manifest ordinals never replace occurrence IDs.
 export function planNativeReplay(groups: NativeGroup[], keepExtra: NativeGroup[],
     { repeated, copies }: ReturnType<typeof nativeComparison>, lang: Lang) {
   const attached = new Set<string>(), omitted = new Map<string, string>(), absent: string[] = [];
-  let warned = false;
-  for (let i = groups.length - 1; i >= 0; i--) {
-    const group = groups[i], keep = !group.progressed || keepExtra.includes(group);
-    for (let j = group.clips.length - 1; j >= 0; j--) {
-      const { clip, part } = group.clips[j];
+  const listed = new Map<string, number>();
+  const keep = (group: NativeGroup) => !group.progressed || keepExtra.includes(group);
+  for (const group of groups) {
+    if (!keep(group)) continue;
+    for (const { clip, part } of group.clips) if (part !== undefined) attached.add(content(clip));
+  }
+  for (const group of groups) {
+    for (const { clip, part } of group.clips) {
+      if (part !== undefined && keep(group)) continue;
       const key = content(clip), label = describe(clip);
-      if (part !== undefined && keep) {
-        attached.add(key);
-        continue;
+      const present = attached.has(key), prior = listed.get(key);
+      let hint = present
+        ? (lang === "zh" ? "本次已附相同原声" : "same audio attached now")
+        : (lang === "zh" ? "此前已附，本次未附" : "previously attached, not attached now");
+      if (prior) hint += lang === "zh" ? `，与清单第 ${prior} 项相同` : `, same as entry #${prior}`;
+      if (part === undefined) {
+        const number = absent.length + 1;
+        if (!prior) listed.set(key, number);
+        absent.push(`#${number} ${label} (${hint})`);
+      } else {
+        if (!present && !repeated.has(key) && !copies.has(clip)) {
+          hint += lang === "zh" ? "，可用 cam_read_audio 回听" : ", replay with cam_read_audio";
+        }
+        omitted.set(clip.id, lang === "zh" ? `[历史音频 ${label}｜${hint}]` : `[Earlier audio ${label} — ${hint}]`);
       }
-      let hint = "";
-      const warn = repeated.has(key) && !warned;
-      if (warn) warned = true;
-      if (attached.has(key)) {
-        hint = lang === "zh"
-          ? "本次已附相同原声" + (warn ? "。请直接使用，避免反复回听" : "")
-          : "same audio attached" + (warn ? ". Use it directly and avoid repeated replay." : "");
-      } else if (repeated.has(key)) {
-        hint = lang === "zh"
-          ? "已重复返回，本次未附" + (warn ? "。请沿用已有判断，避免交替重复回听" : "")
-          : "previously repeated, not attached here" + (warn ? ". Use prior observations and avoid alternating replays." : "");
-      } else if (copies.has(clip)) {
-        hint = lang === "zh" ? "与先前片段相同，可沿用已有判断" : "same as an earlier clip, use prior observations";
-      } else if (part !== undefined) {
-        hint = lang === "zh" ? "此前已附原声，确需核对时用 cam_read_audio" : "previously attached, use cam_read_audio only to verify a detail";
-      }
-      if (part === undefined) absent.push(hint ? label + " (" + hint + ")" : label);
-      else omitted.set(clip.id, lang === "zh" ? `[历史音频 ${label}｜${hint}]` : `[Earlier audio ${label} — ${hint}]`);
     }
   }
-  return { omitted, absent: absent.reverse() };
+  return { omitted, absent };
 }
 
 export function nativeManifest(entries: string[], lang: Lang) {

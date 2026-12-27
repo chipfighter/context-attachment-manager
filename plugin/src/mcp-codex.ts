@@ -14,6 +14,7 @@ import { currentLang, rememberLang } from "./adapters/codex/language.ts";
 import { applySelection, imageFor, loadPanelState } from "./adapters/codex/panel.ts";
 import { effectiveSelection, sideChatSelection } from "./adapters/codex/selection.ts";
 import { loadFetchIndex } from "./adapters/codex/request-index.ts";
+import { repeatedRead } from "./adapters/codex/read-guard.ts";
 import { announceReaders } from "./adapters/codex/history-readers.ts";
 import { logToolFor, readLog } from "./adapters/codex/tool-logs.ts";
 import { nativeToolFor } from "./adapters/codex/native-reader.ts";
@@ -29,7 +30,7 @@ import { langOf } from "./core/language.ts";
 import { say } from "./core/messages.ts";
 import { dataDir, pixelCacheDirOf, selectionDirOf } from "./core/paths.ts";
 import { setPixelCache } from "./core/pixels.ts";
-import { ensureAutoDefault, THREAD_ID } from "./core/selection.ts";
+import { ensureAutoDefault, THREAD_ID, type Selection } from "./core/selection.ts";
 import { changeUpdate, startUpdater, updateView } from "./core/update.ts";
 import { readUsage, recordUsage } from "./core/usage.ts";
 import { fetchedLabel, fetchWords } from "./core/words.ts";
@@ -50,8 +51,8 @@ export function toolsFor(lang: Lang, audio = false, videoPanel = false, video = 
   // Codex already puts full usage instructions next to the first image.
   // Keep discovery useful on hosts that inline every function declaration.
   const images=fetchToolFor(lang);
-  images.description=lang==="zh"?"缺少视觉细节时按顺序一次取回省略的图，如 IMG-004。仅本轮可见。":
-    "For missing detail, fetch omitted images (IMG-004 etc.) together in order, this turn only.";
+  images.description=lang==="zh"?"按顺序一次取回本轮需要的图，如 IMG-004。IMG 与 REF 分批。Code Mode 按原顺序转发每个 text 和 image 块，保留编号及缺项。":
+    "Fetch omitted images together in order for this turn. Keep IMG and REF batches separate. In Code Mode forward every text and image block in order, including IDs and missing items.";
   delete images.inputSchema.properties.ids.description;
   const threadArg = { threadId: { type: "string", description: say(lang, "tool.threadId") } };
   const langArg = { lang: { type: "string", description: say(lang, "tool.lang") } };
@@ -217,6 +218,12 @@ function readerThread(sessionsDir: string, meta: Json, turn: Json, audio: boolea
   return thread;
 }
 
+function duplicateRead(lang: Lang) {
+  return lang === "zh" ? "本轮已多次返回相同内容，本次未重复附加。" :
+    "This content was returned multiple times this turn. No additional copy attached.";
+}
+const statusResult = (text: string) => ({ isError: false, content: [{ type: "text", text }] });
+
 export function callTool(name: string, args: Json, meta: Json | undefined, sessionsDir = join(codexHome(), "sessions")): Json {
   if (name === "cam_read_log" || name === "cam_read_audio") {
     const audio = name === "cam_read_audio";
@@ -231,10 +238,21 @@ export function callTool(name: string, args: Json, meta: Json | undefined, sessi
       if (selection.threadId!==thread) return unavailable;
       if (audio) {
         const clip=readNativeAudio(sessionsDir,dir,selection,turn.turn_id,args,meta.itemId,meta.callId);
-        return clip ? {isError:false,content:[{type:"audio",data:clip.data,mimeType:clip.mime}]} : unavailable;
+        if (!clip) return unavailable;
+        const content = [{type:"audio",data:clip.data,mimeType:clip.mime}];
+        const status = duplicateRead(currentLang());
+        if (repeatedRead(clip.index,selection,sessionsDir,meta.callId,[name,clip.query],content,status,clip.source))
+          return statusResult(status);
+        return {isError:false,content};
       }
-      const page=readLog(sessionsDir,dir,selection,turn.turn_id,args,meta.itemId,meta.callId);
-      return page ? {isError:false,content:[{type:"text",text:JSON.stringify(page)}]} : unavailable;
+      const read=readLog(sessionsDir,dir,selection,turn.turn_id,args,meta.itemId,meta.callId);
+      if (!read) return unavailable;
+      const content = [{type:"text",text:JSON.stringify(read.page)}];
+      const status = JSON.stringify({id:args.id,repeated:true,text:"",next:null});
+      if (repeatedRead(read.index,selection,sessionsDir,meta.callId,
+          [name,args.id,args.start,args.count,args.offset??0,args.find],content,status))
+        return statusResult(status);
+      return {isError:false,content};
     } catch { return unavailable; }
   }
   // The panel sends the language it shows; calls without one (Codex's first call, the model's) get the remembered one.
@@ -300,6 +318,7 @@ export function callTool(name: string, args: Json, meta: Json | undefined, sessi
   if (name === "cam_view_image") {
     const words = fetchWords(lang);
     const ids: string[] = Array.isArray(args.ids) ? args.ids.map(String) : typeof args.id === "string" ? [args.id] : [];
+    if (!ids.length) return { content: [{ type: "text", text: words.empty }], isError: true };
     const unavailable = () => ({ content: ids.map(id => ({ type: "text", text: words.unavailable(id) })), isError: true });
     const turn = meta?.["x-codex-turn-metadata"];
     const claims = [meta?.threadId, meta?.thread_id, turn?.thread_id].filter(id => id != null);
@@ -309,12 +328,12 @@ export function callTool(name: string, args: Json, meta: Json | undefined, sessi
     // v0.7: a side chat's images are those of the task it came from.
     const origin = sideChatOrigin(threadId, turn?.forked_from_thread_id, sessionsDir);
     const dir = selectionDirOf(dataDir());
-    let index: ThreadIndex;
+    let index: ThreadIndex, selection: Selection;
     try {
       if (turn?.session_id != null && turn.session_id !== threadId && !sharesSpawnSession(sessionsDir, threadId, turn))
         return unavailable();
       // Only where the user switched automatic selection on; otherwise images come back only when the user checks them.
-      const selection = origin ? sideChatSelection(origin, sessionsDir, dir) : effectiveSelection(threadId, sessionsDir, dir);
+      selection = origin ? sideChatSelection(origin, sessionsDir, dir) : effectiveSelection(threadId, sessionsDir, dir);
       if (!selection.auto) {
         logMcp({ event: "fetch", threadId, ids, refused: "automatic selection is off" });
         return { content: [{ type: "text", text: words.off }], isError: true };
@@ -336,9 +355,12 @@ export function callTool(name: string, args: Json, meta: Json | undefined, sessi
       const data = originals.data(image);
       if (!data) { content.push({ type: "text", text: words.unavailable(id) }); continue; }
       content.push({ type: "text", text: fetchedLabel(image, lang) }, { type: "image", data, mimeType: image.mime });
-      found.push(id);
+      found.push(image.id);
       if (image.compacted) afterCompaction++;
     }
+    const status = duplicateRead(lang);
+    if (found.length === ids.length && repeatedRead(index,selection,sessionsDir,meta?.callId,[name,found],content,status))
+      return statusResult(status);
     recordUsage({ fetched: found.length, afterCompaction });
     logMcp({ event: "fetch", threadId, ...(origin ? { from: origin } : {}), ids, found });
     return { content, isError: ids.length > 0 && !found.length };

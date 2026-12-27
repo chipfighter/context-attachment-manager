@@ -46,6 +46,9 @@ export type ThreadIndex = Omit<SessionIndex<IndexedImage>, "copies"> & {
   aliases?: Map<string, IndexedImage>;
   compaction?: { before: number; notes: Map<string, Notes>; marker?: Json };
   requestAmbiguous?: boolean;
+  // Only a matched MCP invocation has a known action and a trustworthy
+  // start for consecutive reads. The invocation itself stays out of items.
+  fetch?: { turn: string; start: number; item: Json };
   requestTurn?: { start: number; disabled: string[] | null; compactions?: number[]; compactionThrough?: number };
   // Original item positions of earlier turns still visible after the last
   // compaction. Only used to reproduce the wording of earlier placeholders.

@@ -6,6 +6,7 @@ import { lastCompaction } from "../protocols/openai-responses/compaction.ts";
 import type { Selection } from "../../core/selection.ts";
 import type { ImageRef } from "../protocols/openai-responses/images.ts";
 import type { IndexedImage, ThreadIndex } from "./thread-index.ts";
+import { scriptHeader } from "./tool-result.ts";
 
 type Json = Record<string, any>;
 
@@ -83,7 +84,7 @@ export function inferRecalled(items: Json[], refs: ImageRef[], images: IndexedIm
     // groups follow the existing explicit-label logic instead.
     const first = item.output[0];
     const offset = first?.type === "input_text" && typeof first.text === "string" &&
-      /^Script completed(?:\r?\nWall time [\d.]+ seconds?\r?\nOutput:)?\s*$/.test(first.text) ? 1 : 0;
+      scriptHeader.test(first.text) ? 1 : 0;
     if (item.output.length !== ids.length + offset ||
         !item.output.every((p: Json, n: number) => n < offset || p?.type === "input_image")) return;
     outputs.set(i, { call, ids, group: [] });
