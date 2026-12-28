@@ -147,10 +147,15 @@ async function run(src: string, installed = false) {
         zstdInputBytes: compressed.length, zstdOutputBytes: encoded.body.length,
         sha256: hash(body), historyBytes: Buffer.byteLength(history), dataBytes: storage(dataRoot),
         ws: audio ? "media requires HTTP" : null };
-      // Keep the actual measurements. Undo one sentence for the byte-for-byte
-      // C0 comparison, without parsing or reserializing the rest of the body.
-      const prior = installed ? body : Buffer.from(body.toString().replace(
-        "A label alone doesn't make the image visible.", "Included and fetched images are visible now."));
+      // Keep actual measurements. Reverse just the two intentional changes
+      // in the English retrieval instructions. No media or other fields
+      // are reserialized for the byte-for-byte comparison with 0.20.0.
+      const prior = installed ? body : Buffer.from(body.toString()
+        .replace("Trust prior observations. Clarify ambiguous versions before giving any candidate values. To inspect originals on request or check missing details, call cam_view_image once with all needed ids in question order. Originals return this turn only. Otherwise use history. Never guess, request reuploads or use other tools for old images.",
+          "Trust prior observations. Use sufficient history directly. Clarify ambiguous versions before giving any candidate values. Only for missing visual detail call cam_view_image once with all needed ids in question order. Originals return for this turn only. Never guess, request reuploads or use other tools to reopen omitted images.")
+        .replace("For an explicit request to inspect originals or for missing visual detail, call cam_view_image with all needed ids together in question order. Originals return this turn only. Otherwise use prior observations.",
+          "Only for missing visual details, call cam_view_image with all needed ids together in question order. Originals return for this turn only. Use sufficient notes directly.")
+        .replace("A label alone doesn't make the image visible.", "Included and fetched images are visible now."));
       const baseline = prior.equals(body) ? row : { ...row, sha256: hash(prior),
         outputBytes: prior.length, zstdOutputBytes: zstdCompressSync(prior).length };
       baselineRows.push(baseline);

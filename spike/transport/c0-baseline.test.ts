@@ -56,12 +56,12 @@ test("C0 HTTP content including every label, tool item, image and audio byte", (
   ]);
   const changed = report.rows.filter((row: any) => row.sha256 !== row.baselineSha256);
   assert.deepEqual(changed.map((row: any) => [row.name, row.sha256]), [
-    ["upload", "14ea3dadd159ef3832882d2395c4051540f3e5bcbf46ce79de85f3f11152f189"],
-    ["auto", "8d95638f411385fd2cf114b868fe359884d2dcb816044e069ec9e8a01cc4076e"],
-    ["pin", "08b28bdf0ce49829c0356d1407133c94601bac163c7e95a3b553d08f843c2aa1"],
-    ["unpin", "8d95638f411385fd2cf114b868fe359884d2dcb816044e069ec9e8a01cc4076e"],
-    ["mixed", "f1d15051e29b3a4910604c9a5f2fc09890d34b2aca21bb82e7c49a48db958933"],
-    ["mixed-later", "9f804758af55ddba456cafb2e03f96dae4800dda755aced240704f4d0d189fcf"],
+    ["upload", "f57d481b8193919c7ded0d5746b0c2a0d8fe54b715e4702379b0273ce96df24a"],
+    ["auto", "9f25fe290bf166a2cd4c4057b8ebe6f4b370e08890e828272a8aca537fc2179b"],
+    ["pin", "7f8498f5349517519caee4773a84249f20f97ca198beb380b5f38465f3dfb40c"],
+    ["unpin", "9f25fe290bf166a2cd4c4057b8ebe6f4b370e08890e828272a8aca537fc2179b"],
+    ["mixed", "e87631e14e7f1704a8400e9a33b673c176cf481c6e2e451e0cd1e4adfbe41c0c"],
+    ["mixed-later", "316d83cdfa03de9dc278f1b4db78aef57d1e8fe9ccc18938db457dc81bb42864"],
   ]);
   assert.deepEqual(report.rows.filter((row: any) => row.unchanged).map((row: any) => row.name), ["empty", "text", "wav"]);
 });

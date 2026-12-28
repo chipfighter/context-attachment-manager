@@ -275,5 +275,7 @@ test("a historical fetch label alone does not show a visible image", () => {
   for (const note of [autoFeatureNote, uploadBatchNote]) {
     assert.match(note("zh"), /仅有标签时，图片不可见/);
     assert.match(note("en"), /A label alone doesn't make the image visible/);
+    assert.match(note("zh"), /用户要求核对原图或缺少视觉细节时调用 cam_view_image/);
+    assert.match(note("en"), /inspect originals .*call cam_view_image/);
   }
 });
