@@ -84,7 +84,7 @@ export function savedHistory(index:ThreadIndex,file:string) {
   }catch { /* A missing cache cannot authorize reads. */ }
   return {logs,copies};
 }
-export function confirmHistory(file:string,receipt:Receipt) {
+export function prepareHistory(file:string,receipt:Receipt) {
   const line=JSON.stringify(receipt)+"\n";
   const bytes=Buffer.byteLength(line);
   // Check writability before offering any ID. No ID is authorized until
@@ -97,11 +97,13 @@ export function confirmHistory(file:string,receipt:Receipt) {
       if(!info.isFile()||info.size+bytes>receiptLimit)return;
     } finally {closeSync(fd);}
   }catch {return;}
-  return ()=>{
-    try {
-      if(statSync(file).size+bytes<=receiptLimit)appendFileSync(file,line,{mode:0o600});
-    }catch { /* The response has already been delivered. */ }
-  };
+  return {file,line};
+}
+
+export function commitHistory({file,line}:{file:string;line:string}) {
+  try {
+    if(statSync(file).size+Buffer.byteLength(line)<=receiptLimit)appendFileSync(file,line,{mode:0o600});
+  }catch { /* The response has already been delivered. */ }
 }
 
 const tools = new Set(["exec_command","shell_command","run_tests","inspect_layout","write_stdin"]);

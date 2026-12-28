@@ -27,6 +27,12 @@ node sdk/node_modules/typescript/bin/tsc --project spike/tsconfig.json --typeRoo
 
 `src/*.test.ts` 会漏掉 `transport/` 下的测试。完整回归用上面的递归命令。改 SDK 分发时另在 [sdk](../sdk/) 安装开发依赖并运行 `npm run test:pack`。安装和升级另有[插件冒烟测试](src/plugin-smoke.ts)与[安装脚本冒烟测试](src/scripts-smoke.ts)，依赖外部 CLI 和环境，不能用单元测试代替。
 
+排查并发卡顿时，用[代理隔离测试](src/codex-http-isolation.test.ts)暂停一条会话的历史读取。另一条会话和健康检查必须在解除暂停前完成。再检查流式失败、手动排除、上传取消、413 拒绝和成功回执。测试只启动本机模拟上游。
+
+```sh
+node --test --test-concurrency=1 spike/src/codex-http-isolation.test.ts spike/src/codex-http-pool.test.ts spike/src/codex-history-cache.test.ts spike/src/codex-replay-receipt.test.ts spike/src/upstream-flow.test.ts spike/src/proxy-recovery.test.ts
+```
+
 ### Codex 安装与重连
 
 [正式安装脚本](../INSTALL.md#one-command)按发布提交安装。Git 工作树下执行 [`cam install`](../INSTALL.md#install-from-local-source) 会注册插件和市场清单的快照，解压目录则直接注册本地路径。两者都会修改当前 Codex 安装。只做离线回归时，从仓库根目录运行以下测试即可。

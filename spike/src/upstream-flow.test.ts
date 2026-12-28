@@ -1,10 +1,12 @@
 // Exercise the real HTTP/2 client and its session memory limit. Replace only TLS with loopback.
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import http from "node:http";
 import http2 from "node:http2";
 import net from "node:net";
 import { text } from "node:stream/consumers";
 import test, { type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import tls from "node:tls";
 import { closeConnections, sendUpstream } from "../../plugin/src/core/engine/upstream.ts";
 
@@ -30,11 +32,11 @@ async function loopback(t: TestContext, receive: (stream: http2.ServerHttp2Strea
     await new Promise<void>(resolve => server.close(() => resolve()));
   });
   const target = { host: "example.test", port: 443, secure: true, via: null };
-  const send = async (body: Buffer | null, signal = AbortSignal.timeout(8000)) => {
+  const send = async (body: Buffer | null, signal = AbortSignal.timeout(8000), details?: Record<string, unknown>) => {
     const path = body ? "/backend-api/codex/responses" : "/backend-api/codex/models";
     const headers: Record<string, string> = { host: target.host };
     if (body) headers["content-length"] = String(body.length);
-    const reply = await sendUpstream(target, { method: body ? "POST" : "GET", path, headers, body }, signal);
+    const reply = await sendUpstream(target, { method: body ? "POST" : "GET", path, headers, body }, signal, details);
     return { status: reply.status, text: await text(reply.body), retries: reply.retries };
   };
   return { sessions, send };
@@ -58,8 +60,9 @@ test("two stalled uploads exceeding the shared HTTP/2 budget leave room for mode
   });
   // Both requests must be on the wire before the probe, with neither upload allowed to finish.
   const pending = [];
+  const details: Record<string, unknown> = {};
   for (let i = 1; i <= 2; i++) {
-    pending.push(send(payload));
+    pending.push(send(payload, undefined, i === 1 ? details : undefined));
     await t.waitFor(() => assert.equal(uploads.length, i), { timeout: 3000 });
   }
   const results = Promise.allSettled(pending);
@@ -77,6 +80,10 @@ test("two stalled uploads exceeding the shared HTTP/2 budget leave room for mode
   assert.deepEqual(probes, [ok, ok].map(value => ({ status: "fulfilled", value })));
   assert.deepEqual(completed, [ok, ok].map(value => ({ status: "fulfilled", value })));
   assert.deepEqual(lengths, [payload.length, payload.length]);
+  assert.equal(details.uploadTotalBytes, payload.length);
+  assert.equal(details.uploadSubmittedBytes, payload.length);
+  assert.equal(details.uploadWrittenBytes, payload.length);
+  assert.ok(Number(details.uploadMaxWaitMs) > 0);
   assert.equal(sessions.size, 1);
 });
 
@@ -89,7 +96,11 @@ test("an early HTTP/2 rejection completes even when the peer never reads the req
     stream.respond({ ":status": 413 });
     stream.end("too large");
   });
-  assert.deepEqual(await send(Buffer.alloc(2 << 20), AbortSignal.timeout(2500)), { status: 413, text: "too large", retries: 0 });
+  const details: Record<string, unknown> = {};
+  assert.deepEqual(await send(Buffer.alloc(2 << 20), AbortSignal.timeout(2500), details), { status: 413, text: "too large", retries: 0 });
+  assert.equal(details.abortSource, "early-response");
+  assert.ok(Number(details.uploadWrittenBytes) < 2 << 20);
+  assert.equal(details.resetSource, undefined);
   assert.deepEqual(await send(null), ok);
   assert.equal(posts, 1);
   assert.equal(sessions.size, 1);
@@ -105,11 +116,121 @@ test("cancelling a blocked HTTP/2 upload releases it and leaves sibling requests
     started = true;
   });
   const abort = new AbortController();
-  const stopped = assert.rejects(send(Buffer.alloc(2 << 20), abort.signal));
+  const details: Record<string, unknown> = {};
+  const stopped = assert.rejects(send(Buffer.alloc(2 << 20), abort.signal, details));
   await t.waitFor(() => assert.ok(started), { timeout: 3000 });
-  abort.abort();
+  await delay(40);
+  assert.equal(details.proto, "h2");
+  assert.equal(details.streamId, 1);
+  assert.equal(Number(details.uploadSubmittedBytes) - Number(details.uploadWrittenBytes), 64 << 10);
+  abort.abort(new Error("private cancellation reason"));
+  // The proxy logs immediately in its client-close handler, before the promise rejects.
+  assert.equal(details.abortSource, "signal");
+  assert.equal(details.resetSource, "local");
+  assert.equal(details.rstCode, http2.constants.NGHTTP2_CANCEL);
+  assert.ok(Number(details.uploadMaxWaitMs) >= 20);
+  assert.doesNotMatch(JSON.stringify(details), /private|example.test|codex/);
   await stopped;
   await t.waitFor(() => assert.equal(resets, 1), { timeout: 3000 });
   assert.deepEqual(await send(null), ok);
   assert.equal(sessions.size, 1);
+});
+
+test("a blocked stream reset before headers is logged without blaming the peer or resending the POST", async t => {
+  let blocked: http2.ServerHttp2Stream | undefined;
+  let posts = 0;
+  const { send } = await loopback(t, (stream, path) => {
+    if (path.endsWith("/models")) return stream.end("ok");
+    posts++;
+    blocked = stream;
+    stream.pause();
+  });
+  const first: Record<string, unknown> = {};
+  assert.deepEqual(await send(null, undefined, first), ok);
+  const details: Record<string, unknown> = {};
+  const failed = assert.rejects(send(Buffer.alloc(2 << 20), undefined, details), { code: "ERR_HTTP2_STREAM_ERROR" });
+  await t.waitFor(() => assert.ok(blocked));
+  await delay(40);
+  blocked!.close(http2.constants.NGHTTP2_ENHANCE_YOUR_CALM);
+  await failed;
+  assert.equal(posts, 1);
+  assert.equal(details.proto, "h2");
+  assert.equal(details.reused, true);
+  assert.equal(details.connectMs, 0);
+  assert.equal(typeof first.connectionId, "number");
+  assert.equal(details.connectionId, first.connectionId);
+  assert.equal(details.streamId, 3);
+  assert.equal(details.rstCode, http2.constants.NGHTTP2_ENHANCE_YOUR_CALM);
+  assert.equal(details.resetSource, "unknown");
+  assert.equal(details.abortSource, undefined);
+  assert.ok(Number(details.uploadMaxWaitMs) >= 20);
+  assert.ok(Number(details.uploadSubmittedBytes) < 2 << 20);
+  assert.ok(Number(details.uploadWrittenBytes) < Number(details.uploadSubmittedBytes));
+});
+
+test("GOAWAY metadata excludes debug data and the next connection has a fresh id", async t => {
+  let count = 0;
+  const { send } = await loopback(t, stream => {
+    if (!count++) stream.session!.goaway(0, stream.id, Buffer.from("private debug data"));
+    stream.end("ok");
+  });
+  const first: Record<string, unknown> = {};
+  const second: Record<string, unknown> = {};
+  assert.deepEqual(await send(null, undefined, first), ok);
+  assert.equal(first.goawayCode, 0);
+  assert.equal(first.goawayLastStreamId, 1);
+  assert.doesNotMatch(JSON.stringify(first), /private/);
+  assert.deepEqual(await send(null, undefined, second), ok);
+  assert.notEqual(first.connectionId, second.connectionId);
+  assert.equal(second.reused, false);
+  assert.equal(second.goawayCode, undefined);
+});
+
+test("a refused stream retries once with fresh upload counters and no stale reset", async t => {
+  const payload = Buffer.alloc((2 << 20) + 17, "sensitive");
+  let count = 0;
+  const { send } = await loopback(t, stream => {
+    stream.resume();
+    stream.once("end", () => {
+      if (!count++) stream.close(http2.constants.NGHTTP2_REFUSED_STREAM);
+      else stream.end("ok");
+    });
+  });
+  const details: Record<string, unknown> = {};
+  assert.deepEqual(await send(payload, undefined, details), { ...ok, retries: 1 });
+  assert.equal(count, 2);
+  assert.equal(details.retries, 1);
+  assert.equal(details.uploadSubmittedBytes, payload.length);
+  assert.equal(details.uploadWrittenBytes, payload.length);
+  assert.equal(details.streamId, 3);
+  assert.equal(details.rstCode, undefined);
+  assert.equal(details.resetSource, undefined);
+  const first = details.firstAttempt as Record<string, unknown>;
+  assert.equal(first.streamId, 1);
+  assert.equal(first.rstCode, http2.constants.NGHTTP2_REFUSED_STREAM);
+  assert.doesNotMatch(JSON.stringify(details), /sensitive|example.test|codex/);
+});
+
+test("a failed HTTP/1.1 recovery attempt reports the actual transport without retrying", async t => {
+  let posts = 0;
+  const server = http.createServer(request => {
+    posts++;
+    request.resume();
+    request.on("end", () => request.socket.destroy());
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const target = { host: "127.0.0.1", port: (server.address() as net.AddressInfo).port, secure: false, via: null };
+  const body = Buffer.from("private body");
+  const details: Record<string, unknown> = {};
+  await assert.rejects(sendUpstream(target, { path: "/secret", method: "POST", headers: { authorization: "sensitive" }, body }, AbortSignal.timeout(3000), details));
+  assert.equal(posts, 1);
+  assert.equal(details.proto, "http/1.1");
+  assert.equal(details.reused, false);
+  assert.equal(typeof details.connectionId, "number");
+  assert.equal(details.streamId, undefined);
+  assert.equal(details.uploadSubmittedBytes, body.length);
+  assert.equal(details.uploadWrittenBytes, body.length);
+  assert.doesNotMatch(JSON.stringify(details), /secret|sensitive|private|127\.0\.0\.1/);
 });

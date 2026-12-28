@@ -20,6 +20,7 @@ import { batchFingerprint, mayDisplayImage, rewriteWsPayload, stillSelected, tex
 import type { WsAttempt } from "./ws-recovery.ts";
 import { replayTarget, WS_INPUT_LIMIT as INPUT_LIMIT } from "./replay.ts";
 import { readLargeReplay } from "./request-reader.ts";
+import { withHistoryCache } from "./thread-index.ts";
 
 type Json = Record<string, any>;
 // The synthetic test launcher may supply a transform for its own fixtures.
@@ -94,7 +95,7 @@ export class WsTurn {
   }
 
   async prepare(data: Buffer) {
-    return this.prepareInput(data,false);
+    return withHistoryCache(() => this.prepareInput(data,false));
   }
 
   private async prepareInput(data: Buffer, price: boolean): Promise<{data:Buffer;stats:Json}> {

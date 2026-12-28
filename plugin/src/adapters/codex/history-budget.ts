@@ -9,10 +9,10 @@ import { copyPlans, type CopyCandidate } from "./copy-policy.ts";
 import { verifiedImages, verifiedToolText, toolText, type ThreadIndex } from "./thread-index.ts";
 import { groupOriginals } from "./ws-images.ts";
 import { nativeVideoPositions } from "./video-native.ts";
-import { replayBytes, type ReplayBudget, type ReplayIndex } from "./replay.ts";
+import { replayBytes, stageReplay, type ReplayBudget, type ReplayIndex, type ReplayReceipt } from "./replay.ts";
 import { replayItemBytes } from "./request-reader.ts";
 import { hasCopyReader, historyScope } from "./history-readers.ts";
-import { anchor, confirmHistory, historyFile, logSource, logId, preview, savedHistory } from "./tool-logs.ts";
+import { anchor, prepareHistory, historyFile, logSource, logId, preview, savedHistory } from "./tool-logs.ts";
 
 type Json = Record<string,any>;
 type Log = { item:number; wire:number; id:string; replacement:Json; bytes:number; important:boolean };
@@ -180,19 +180,20 @@ export function fitHistory(json:Json,index:ReplayIndex,
     const input=source.slice();
     for(const log of [...active,...extra])input[log.wire]=log.replacement;
     const hidden=new Set([...folded,...expired].map(c=>c.key));
-    let commit:(()=>void)|undefined;
+    let receipt:ReplayReceipt|undefined;
     const body={...json,input};
-    const result=render(body,{...budget,stage:fn=>{commit=fn;}},hidden);
+    const result=render(body,{...budget,stage:(_,value)=>{receipt=value;}},hidden);
     const valid=!result.report.unknown&&!result.report.skipped&&!result.report.locked?.length;
     const bytes=valid&&(!budget.confirmedOnly||pressure)?historyBytes(body,budget):Infinity;
-    return {result,bytes,body,commit,extra,expired};
+    return {result,bytes,body,receipt,extra,expired};
   }
   function accept(p:ReturnType<typeof measure>):Result {
-    const {body,result,commit,extra,expired}=p;
-    const save=extra.length||expired.length?confirmHistory(file,{through,anchor:anchor(index,through)!,
+    const {body,result,receipt,extra,expired}=p;
+    const history=extra.length||expired.length?prepareHistory(file,{through,anchor:anchor(index,through)!,
       logs:extra.map(l=>[l.item,l.id]),copies:expired.map(c=>c.token)}):undefined;
-    if((extra.length||expired.length)&&!save)return accept(base);
-    if(save||commit)budget.stage(()=>{commit?.();save?.();});
+    if((extra.length||expired.length)&&!history)return accept(base);
+    if(history)stageReplay(budget,{...receipt,history});
+    else if(receipt)stageReplay(budget,receipt);
     if(active.length+extra.length)result.report.omittedLogs=active.length+extra.length;
     if(folded.length+expired.length)result.report.foldedCopies=folded.length+expired.length;
     if(result.report.omittedLogs||result.report.foldedCopies)result.changed=true;

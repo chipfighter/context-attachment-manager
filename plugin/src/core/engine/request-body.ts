@@ -1,6 +1,6 @@
 // Read a managed request before contacting the provider. Count decoded bytes as they arrive, including
 // chunked uploads. A size refusal must never take the corrupt-body pass-through path.
-import type { IncomingMessage } from "node:http";
+import type { Readable } from "node:stream";
 import zlib from "node:zlib";
 import { MAX_BODY_DECODE_BYTES, parseBody, withZlibSlot, type ParsedBody } from "./transport.ts";
 
@@ -27,7 +27,7 @@ type IncomingBody = { streamed: false; original: Buffer; decoded: Buffer | null;
 
 const join = (parts: Buffer[]) => parts.length === 1 ? parts[0] : Buffer.concat(parts);
 
-export async function readManagedBody(req: IncomingMessage, encoding: string | undefined, limit: number,
+export async function readManagedBody(req: Readable, encoding: string | undefined, limit: number,
   count: (bytes: number) => void, startReader?: () => Reader, historyLimit=0): Promise<IncomingBody> {
   const identity = !encoding || encoding === "identity";
   const decoder = encoding === "gzip" ? zlib.createGunzip() : encoding === "br" ? zlib.createBrotliDecompress()

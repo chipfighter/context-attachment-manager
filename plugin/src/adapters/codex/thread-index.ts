@@ -15,6 +15,7 @@
 // before it: they stay as they are until the next compaction, so the prompt cache reads past them.
 // Input: the sessions directory and a thread id. Output: ThreadIndex (in memory; files are parsed incrementally).
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { isAscii, isUtf8 } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
@@ -26,7 +27,7 @@ import { nativeVideoImageKeys } from "./video-native.ts";
 import { findImages, type ImageRef } from "../protocols/openai-responses/images.ts";
 import { readLines, readRecord } from "../../core/jsonl.ts";
 import { imageDigest, rememberImageDigest } from "../../core/images.ts";
-import { LruCache } from "../../core/memory.ts";
+import { CACHE_BUDGET_BYTES, LruCache } from "../../core/memory.ts";
 import { addNotes, copyNotes, type Notes } from "../../core/notes.ts";
 import { pixelHashOfData } from "../../core/pixels.ts";
 import type { FetchedCopy, IndexedImage as SessionImage, SessionIndex } from "../../core/session.ts";
@@ -59,13 +60,38 @@ export type ThreadIndex = Omit<SessionIndex<IndexedImage>, "copies"> & {
 };
 export type Parsed = { offset: number; type: string; payload: Json; timestamp: string | null };
 type FileStamp = { ino: number; size: number; mtimeMs: number; ctimeMs: number };
-type FileCache = FileStamp & { scannedTo?: number; parsedTo: number; firstInvalid?: number; weight: number; records: Parsed[] };
+type FileCache = FileStamp & {
+  scannedTo?: number; parsedTo: number; firstInvalid?: number; weight: number; records: Parsed[];
+  header?: Buffer; boundary?: Buffer;
+};
 const sameFile = (a: FileStamp, b: FileStamp) =>
   a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
 
 const SEGMENT_NAME = /^rollout-[0-9T:-]+-([0-9a-f-]{36})(?:_([0-9a-f-]{36}))?\.jsonl(?:\.zst)?$/;
-// ponytail: uncompressed input bytes approximate retained objects and strings.
 const files = new LruCache<FileCache>(128, (cache) => cache.weight);
+const prefixBudget = CACHE_BUDGET_BYTES * 3 / 4;
+
+// Input parsing, image selection and audio alignment may all need the same
+// page, even if it didn't fit in the LRU. Share only the parsed file, never
+// the chosen head, inherited range or result of strict verification.
+type RequestHistory = { pages?: Map<string, FileCache | WeakRef<FileCache>>; bytes: number };
+const requests = new AsyncLocalStorage<RequestHistory>();
+
+export function withHistoryCache<T>(run: () => T): T {
+  const request: RequestHistory = { pages: new Map(), bytes: 0 };
+  let pending = false;
+  try {
+    const result = requests.run(request, run);
+    if (result instanceof Promise) {
+      pending = true;
+      return result.finally(() => { delete request.pages; }) as T;
+    }
+    return result;
+  } finally {
+    // Descendant timers can outlive the request.
+    if (!pending) delete request.pages;
+  }
+}
 
 function walk(directory: string): string[] {
   let entries;
@@ -144,11 +170,12 @@ function parseRecord(line: Buffer, offset: number, file: string, cache: RowCache
     cache.firstInvalid ??= offset;
   }
   let retained = line.length;
+  let strings = 0;
   let hasAudio = false;
   const source: Source = { file, offset, length: line.length };
   if (compactAll && (!record.payload || typeof record.payload !== "object")) throw new Error("missing rollout payload");
   if ((compactAll || line.length >= 4096) && record.payload && typeof record.payload === "object") {
-    const deferred: { path: string[]; digest?: ReturnType<typeof imageDigest>; pixels?: string | null }[] = [];
+    const deferred: { path: string[]; digest?: ReturnType<typeof imageDigest>; pixels?: string | null; check?: boolean }[] = [];
     function visit(value: Json, path: string[]): void {
       for (const [key, child] of Object.entries(value)) {
         if (child && typeof child === "object") { visit(child, [...path, key]); continue; }
@@ -157,13 +184,24 @@ function parseRecord(line: Buffer, offset: number, file: string, cache: RowCache
           ? /^data:([^;,]+);base64,/.exec(child) : null;
         const audio = key === "audio_url" && value.type === "input_audio" && /^data:audio\//i.test(child);
         const generated = key === "result" && value.type === "image_generation_call";
-        // Event messages can contain additional copies that aren't used to build the timeline.
-        if (!inline && !audio && !generated && !(record.type === "event_msg" && path.includes("images"))) continue;
+        // Events can repeat entire tool logs or media under different keys.
+        // Opaque reasoning isn't used to align requests (compaction markers are).
+        const check = !compactAll && (record.type === "event_msg" ||
+          (record.type === "response_item" && value.type === "reasoning" && key === "encrypted_content"));
+        if (!inline && !audio && !generated && !check && !(record.type === "event_msg" && path.includes("images"))) {
+          // Long text occupies one or two bytes per code unit. Reserve the
+          // higher object estimate for structure, keys and short strings.
+          if (!compactAll) {
+            retained -= Buffer.byteLength(child);
+            strings += child.length * (/[^\x00-\xff]/.test(child) ? 2 : 1) + 128;
+          }
+          continue;
+        }
         if (audio) hasAudio = true;
         const data = inline ? child.slice(inline[0].length) : child;
-        const digest = inline || generated ? imageDigest(value, data, inline?.[1] ?? "image/png") : undefined;
-        deferred.push({ path: [...path, key], digest, pixels: digest ? pixelHashOfData(digest, data) : null });
-        retained -= child.length;
+        const digest = (inline || generated) && !check ? imageDigest(value, data, inline?.[1] ?? "image/png") : undefined;
+        deferred.push({ path: [...path, key], digest, pixels: digest ? pixelHashOfData(digest, data) : null, check });
+        retained -= compactAll ? child.length : Buffer.byteLength(child) - 128;
         value[key] = "";
       }
     }
@@ -171,11 +209,12 @@ function parseRecord(line: Buffer, offset: number, file: string, cache: RowCache
     if (deferred.length) {
       // Detach short parsed strings that V8 may represent as slices of a large JSON source.
       record = JSON.parse(JSON.stringify(record));
-      for (const { path, digest, pixels } of deferred) {
+      const proof = deferred.some(d => d.check) ? createHash("sha256").update(line).update("\n").digest("hex") : undefined;
+      for (const { path, digest, pixels, check } of deferred) {
         let owner = record.payload;
         for (const step of path.slice(0, -1)) owner = owner[step];
         if (digest) { rememberImageDigest(owner, digest); indexedPixels.set(owner, pixels ?? null); }
-        const loader = loadField(source, path, digest?.contentId);
+        const loader = loadField(source, path, digest?.contentId, check ? proof : undefined);
         if (path.at(-1) === "image_url") deferredImageUrls.set(owner, loader);
         if (path.at(-1) === "audio_url" && path.length === 3 && record.type === "response_item" &&
             (path[0] === "output" || path[0] === "content")) {
@@ -193,7 +232,7 @@ function parseRecord(line: Buffer, offset: number, file: string, cache: RowCache
   if (hasAudio && cache.firstInvalid === undefined) {
     source.audioDigest = createHash("sha256").update(line).update("\n").digest("hex");
   }
-  cache.weight += Math.max(128, retained) * 4;
+  cache.weight += Math.max(128, retained) * 4 + strings;
   cache.records.push({ offset, type: record.type, payload: record.payload ?? {}, timestamp: record.timestamp ?? null });
 }
 
@@ -228,14 +267,14 @@ function readAt(file: string, offset: number, length: number): Json {
     : readRecord(file, offset, length, parseLine);
 }
 
-function loadField(source: Source, path: string[], contentId?: string) {
+function loadField(source: Source, path: string[], contentId?: string, proof?: string) {
   return () => {
     const { file, offset, length } = source;
     const plain = file.replace(/\.zst$/, "");
     const current = existing(plain);
     if (!current) throw missing(plain);
-    let value = (path.at(-1) === "audio_url" && source.audioDigest
-      ? checkedAudioRow(current, source) : readAt(current, offset, length)).payload;
+    const expected = proof ?? (path.at(-1) === "audio_url" ? source.audioDigest : undefined);
+    let value = (expected ? checkedRecord(current, source, expected) : readAt(current, offset, length)).payload;
     for (const step of path) value = value[step];
     if (contentId) {
       const data = path.at(-1) === "image_url" ? value.slice(value.indexOf(",") + 1) : value;
@@ -253,40 +292,86 @@ function existing(plain: string): string | null {
   return existsSync(plain) ? plain : existsSync(`${plain}.zst`) ? `${plain}.zst` : null;
 }
 
-// Rollouts are append-only: parse only the complete lines added since the last read. A compressed one does not change
-// until Codex turns it back into plain text, so it is read whole once.
+// Codex appends to the active file. Sample the header and last complete line
+// before extending it in case the same inode was truncated and regrew.
+// Individual fetches still verify the original bytes independently.
+function sameBoundary(file: string, cache: FileCache) {
+  const { header, boundary: tail } = cache;
+  if (!tail) return cache.parsedTo === 0;
+  const fd = openSync(file, "r");
+  try {
+    const matches = (part: Buffer, offset: number) => {
+      const bytes = Buffer.allocUnsafe(part.length);
+      return readSync(fd, bytes, 0, bytes.length, offset) === bytes.length && bytes.equals(part);
+    };
+    return (!header || matches(header, 0)) && matches(tail, cache.parsedTo - tail.length);
+  } finally { closeSync(fd); }
+}
+
 function records(plain: string, until = Infinity): FileCache {
   const file = existing(plain);
   if (!file) throw missing(plain);
   const stat = statSync(file);
-  let cache = files.get(file);
+  const request = requests.getStore();
+  const local = request?.pages?.get(file);
+  let cache = (local instanceof WeakRef ? local.deref() : local) ?? files.get(file);
   const compressed = file.endsWith(".zst");
-  if (!cache || cache.ino !== stat.ino || ((compressed || stat.size <= cache.size) && !sameFile(cache, stat))) {
+  if (!cache || (!sameFile(cache, stat) &&
+      (cache.ino !== stat.ino || compressed || stat.size <= cache.size || !sameBoundary(file, cache)))) {
     cache = { ino: stat.ino, size: 0, mtimeMs: 0, ctimeMs: 0, parsedTo: 0, weight: 0, records: [] };
   }
   // Index only complete lines through the inherited boundary. A later read of
   // the same file may extend that prefix or ask for the whole active segment.
   const end = compressed ? until : Math.min(stat.size, until);
   if (cache.parsedTo < end && (cache.scannedTo ?? 0) < end) {
+    // Publish only after a successful scan. Keep a complete prefix if a
+    // single file would otherwise evict itself on every small append.
+    const next: FileCache = { ...cache, records: cache.records.slice(),
+      size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs };
+    let prefix: FileCache | undefined;
+    const visit = (line: Buffer, offset: number) => {
+      const { weight, firstInvalid } = next;
+      const count = next.records.length;
+      parseRecord(line, offset, file, next);
+      if (weight <= prefixBudget && next.weight > prefixBudget) {
+        prefix = { ...next, weight, firstInvalid, records: next.records.slice(0, count), parsedTo: offset, scannedTo: offset };
+      }
+      if (!compressed) {
+        if (offset === 0) next.header = Buffer.from(line.subarray(0, 256));
+        const tail = line.subarray(-255);
+        next.boundary = Buffer.allocUnsafe(tail.length + 1);
+        tail.copy(next.boundary);
+        next.boundary[tail.length] = 10;
+      }
+    };
     if (compressed) {
       const raw = archiveData(file);
       const data = raw.subarray(0, end);
       let offset = cache.parsedTo;
       for (let nl = data.indexOf(10, offset); nl >= 0; nl = data.indexOf(10, offset)) {
-        parseRecord(data.subarray(offset, nl), offset, file, cache);
+        visit(data.subarray(offset, nl), offset);
         offset = nl + 1;
       }
-      cache.parsedTo = offset;
-      cache.scannedTo = data.length === raw.length ? Infinity : data.length;
+      next.parsedTo = offset;
+      next.scannedTo = data.length === raw.length ? Infinity : data.length;
     } else {
-      const target = cache;
-      cache.parsedTo = readLines(file, cache.parsedTo, end, (line, offset) => parseRecord(line, offset, file, target));
-      cache.scannedTo = end;
+      next.parsedTo = readLines(file, cache.parsedTo, end, visit);
+      next.scannedTo = end;
     }
-    cache.size = stat.size;
-    cache.mtimeMs = stat.mtimeMs;
-    cache.ctimeMs = stat.ctimeMs;
-    files.set(file, cache);
+    cache = next;
+    // A complete page preserves the endpoint identity used by 413 feedback.
+    // Keep the shorter prefix only when the entire page cannot fit.
+    if (cache.weight + file.length * 2 + 128 <= CACHE_BUDGET_BYTES) files.set(file, cache);
+    else if (prefix) files.set(file, prefix);
+  }
+  if (request?.pages && local !== cache) {
+    // A slow upload must not pin an unbounded chain of ancestors. Above
+    // the shared budget allow GC to drop even an in-flight page.
+    if (local && !(local instanceof WeakRef)) request.bytes -= local.weight;
+    if (request.bytes + cache.weight <= CACHE_BUDGET_BYTES) {
+      request.pages.set(file, cache);
+      request.bytes += cache.weight;
+    } else request.pages.set(file, new WeakRef(cache));
   }
   return cache;
 }
@@ -600,9 +685,9 @@ function checkedRow(file: string, { offset, length }: Source, hashOnly: boolean,
   return { digest: hash.digest("hex"), raw: hashOnly ? undefined : parseLine(bytes) };
 }
 
-function checkedAudioRow(file: string, source: Source, batch: ReadBatch = {}): Json {
+function checkedRecord(file: string, source: Source, expected: string, batch: ReadBatch = {}): Json {
   const row = checkedRow(file, source, false, batch);
-  if (row.digest !== source.audioDigest) throw new Error("rollout audio changed");
+  if (row.digest !== expected) throw new Error("rollout record changed");
   return row.raw!;
 }
 
@@ -614,7 +699,7 @@ export function verifiedAudioParts(item: Json, batch: ReadBatch = {}): Map<numbe
   try {
     const file = existing(source.file.replace(/\.zst$/, ""));
     if (!file) return;
-    const row = checkedAudioRow(file, source, batch);
+    const row = checkedRecord(file, source, source.audioDigest, batch);
     const actual = row.payload;
     if (row.type !== "response_item" || actual?.type !== item.type || actual.id !== item.id ||
         actual.call_id !== item.call_id || actual.role !== item.role ||
