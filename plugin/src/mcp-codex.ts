@@ -15,6 +15,7 @@ import { currentLang, rememberLang } from "./adapters/codex/language.ts";
 import { applySelection, imageFor, loadPanelState } from "./adapters/codex/panel.ts";
 import { effectiveSelection, sideChatSelection } from "./adapters/codex/selection.ts";
 import { loadFetchIndex } from "./adapters/codex/request-index.ts";
+import { imageBatchPlan } from "./adapters/codex/image-batch.ts";
 import { repeatedRead } from "./adapters/codex/read-guard.ts";
 import { announceReaders } from "./adapters/codex/history-readers.ts";
 import { logToolFor, readLog } from "./adapters/codex/tool-logs.ts";
@@ -37,6 +38,7 @@ import { readUsage, recordUsage } from "./core/usage.ts";
 import { fetchedLabel, fetchWords } from "./core/words.ts";
 import { DEFAULT_PORT, versionOf } from "./engine.ts";
 import { fetchToolFor, logMcp, type Json, type McpHost } from "./mcp-core.ts";
+import { codexImageResultBudget } from "./core/mcp-line.ts";
 import { panelHtml } from "./panel/page.ts";
 import type { PanelState } from "./panel/panel-state.ts";
 
@@ -52,8 +54,8 @@ export function toolsFor(lang: Lang, audio = false, videoPanel = false, video = 
   // Codex already puts full usage instructions next to the first image.
   // Keep discovery useful on hosts that inline every function declaration.
   const images=fetchToolFor(lang);
-  images.description=lang==="zh"?"按顺序一次取回本轮需要的图，如 IMG-004。IMG 与 REF 分批。Code Mode 按原顺序转发每个 text 和 image 块，保留编号及缺项。":
-    "Fetch omitted images together in order for this turn. Keep IMG and REF batches separate. In Code Mode forward every text and image block in order, including IDs and missing items.";
+  images.description=lang==="zh"?"按顺序一次取回本轮需要的图，如 IMG-004。IMG 与 REF 分批。超限时未附图，按 structuredContent.steps 顺序逐组用 ids 续取，标明并跳过 tooLarge 单项。Code Mode 按原顺序转发每个 text 和 image 块，保留编号及缺项。":
+    "Fetch omitted images together in order for this turn. Keep IMG and REF batches separate. Oversized replies contain no images. Follow structuredContent.steps in order, calling again for each ids group. Report and skip tooLarge items. In Code Mode forward every text and image block in order, including IDs and missing items.";
   delete images.inputSchema.properties.ids.description;
   const threadArg = { threadId: { type: "string", description: say(lang, "tool.threadId") } };
   const langArg = { lang: { type: "string", description: say(lang, "tool.lang") } };
@@ -226,7 +228,7 @@ function duplicateRead(lang: Lang) {
 }
 const statusResult = (text: string) => ({ isError: false, content: [{ type: "text", text }] });
 
-export function callTool(name: string, args: Json, meta: Json | undefined, sessionsDir = join(codexHome(), "sessions")): Json {
+export function callTool(name: string, args: Json, meta: Json | undefined, sessionsDir = join(codexHome(), "sessions"), resultBytes?: number): Json {
   if (name === "cam_read_log" || name === "cam_read_audio") {
     const audio = name === "cam_read_audio";
     const text = audio ? "Audio or requested range unavailable." : "Log or requested range unavailable.";
@@ -346,17 +348,28 @@ export function callTool(name: string, args: Json, meta: Json | undefined, sessi
       logMcp({ event: "fetch", threadId, ...(origin ? { from: origin } : {}), ids, refused: "unverified history" });
       return unavailable();
     }
+    const entries = ids.map(asked => {
+      const id = asked.trim().toUpperCase();
+      const image = index.aliases?.get(id) ?? index.images.find((candidate) => candidate.id === id);
+      if (!image) return { id: asked, label: words.missing(asked) };
+      if (!image.mime || !image.base64Chars || index.nativeVideoKeys?.has(image.key))
+        return { id, label: words.unavailable(id) };
+      return { id, image, label: fetchedLabel(image, lang) };
+    });
+    const plan = imageBatchPlan(entries, resultBytes ?? codexImageResultBudget(), lang);
+    if (plan) {
+      logMcp({ event: "fetch", threadId, asked: ids.length, found: [], refused: "reply too large" });
+      return plan;
+    }
     const content: Json[] = [];
     const found: string[] = [];
     let afterCompaction = 0;
     const originals = verifiedImages(index);
-    for (const asked of ids) {
-      const id = asked.trim().toUpperCase();
-      const image = index.aliases?.get(id) ?? index.images.find((candidate) => candidate.id === id);
-      if (!image) { content.push({ type: "text", text: words.missing(asked) }); continue; }
+    for (const { id, image, label } of entries) {
+      if (!image) { content.push({ type: "text", text: label }); continue; }
       const data = originals.data(image);
       if (!data) { content.push({ type: "text", text: words.unavailable(id) }); continue; }
-      content.push({ type: "text", text: fetchedLabel(image, lang) }, { type: "image", data, mimeType: image.mime });
+      content.push({ type: "text", text: label }, { type: "image", data, mimeType: image.mime });
       found.push(image.id);
       if (image.compacted) afterCompaction++;
     }
@@ -370,7 +383,8 @@ export function callTool(name: string, args: Json, meta: Json | undefined, sessi
   if (name === "cam_image") {
     const image = imageFor(threadId, String(args.id), Number(args.maxSide ?? 160), options);
     // The image data goes in _meta, which only the panel sees.
-    return { content: [{ type: "text", text: say(lang, image.dataUrl ? "call.imageOk" : "call.imageNone") }], structuredContent: { id: image.id, available: image.dataUrl !== null }, _meta: { dataUrl: image.dataUrl } };
+    return { content: [{ type: "text", text: say(lang, image.dataUrl ? "call.imageOk" : "call.imageNone") }], structuredContent: { id: image.id, available: image.dataUrl !== null },
+      _meta: { dataUrl: image.dataUrl, threadId: image.threadId, revision: image.revision } };
   }
   throw new Error(`unknown tool ${name}`);
 }
@@ -400,13 +414,13 @@ export function createCodexHost(port: number): { host: McpHost<Json | Promise<Js
       },
       resources: () => [{ uri: PANEL_URI, name: say(currentLang(), "resource.name"), mimeType: PANEL_MIME }],
       readResource,
-      callTool: (name, args, meta) => {
+      callTool: (name, args, meta, resultBytes) => {
         if (name === "cam_panel_project") return import("./project-host-panel.ts").then(
           ({ codexProjectPanel }) => codexProjectPanel(dataDir(), codexHome(), args, meta));
         if(name==="cam_video_panel")return panelVideoAsync(dataDir(),codexHome(),args,meta);
         if(name==="cam_view_clip")return callViewClip(port,video,currentLang(),args,meta);
         if(name==="cam_listen")return callListen(port,audio,currentLang(),args,meta);
-        return callTool(name, args, meta);
+        return callTool(name, args, meta, undefined, resultBytes);
       },
       shouldLogCall: (name, meta) => ["cam_set_selection", "cam_setup", "cam_bind"].includes(name) || fromModel(meta),
       fromModel,

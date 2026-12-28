@@ -2,6 +2,31 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.22.3] - 2026-12-29
+
+Large Codex conversations can send less repeated media, recover from HTTP/2 resets sooner and load visible thumbnails first.
+
+### Fixes
+
+- **Retrieving several images.** If a local image reply would exceed the Codex message limit, CAM returns an ordered plan for separate calls. It identifies any image that cannot fit on its own. The caller needs to follow the plan to retrieve the originals.
+- **Long comparisons.** CAM keeps consecutive batches together. When space is tight, older comparisons can leave the request as a group once the conversation has advanced and CAM can verify that the originals are still available.
+- **Audio in large requests.** With Auto-select and audio playback available, CAM can now omit verified older audio even when a long image history requires extra size checks.
+- **Connection recovery.** After an HTTP/2 protocol reset before response headers, CAM tries a fresh connection on the next request in that chat. If the problem repeats, it can temporarily switch to HTTP/1.1 while keeping attachment selection active.
+- **Image panel.** Visible images load first. CAM makes smaller previews for supported JPEGs, retries temporary failures and discards late replies after you switch chats or reopen a preview.
+
+### After updating
+
+[Update CAM](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.3/INSTALL.md#update), then fully quit and reopen Codex. No settings need to change.
+
+<details>
+<summary>How it works and what we tested</summary>
+
+The 16 MiB limit applies to one local Codex image reply, including its JSON-RPC envelope. The full request to the model has a separate size budget. Images needed for a comparison can still exceed the replay target. CAM never counts audio savings toward the extra allowance for a verified image history.
+
+Offline checks covered [batch boundaries](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.3/spike/src/codex-image-batch.test.ts), [compaction and access changes](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.3/spike/src/codex-history-replay.test.ts), [large audio requests](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.3/spike/src/codex-large-audio.test.ts), [connection recovery](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.3/spike/src/proxy-recovery.test.ts) and [thumbnail loading](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.3/spike/src/panel-state.test.ts). The network tests used a local service. They cannot predict whether a provider or proxy will accept a particular upload.
+
+</details>
+
 ## [0.22.2] - 2026-12-28
 
 Large Codex conversations are less likely to stall uploads and short requests in other chats.

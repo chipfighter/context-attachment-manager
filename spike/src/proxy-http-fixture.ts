@@ -12,6 +12,16 @@ if (!upstreamPort) throw new Error("missing synthetic upstream port");
 // the clear; otherwise no protocol is agreed and the engine uses HTTP/1.1, as with a service that offers no HTTP/2.
 // A second listener lets a single engine exercise both ALPN offers during recovery.
 const http1Port = Number(process.env.CAM_TEST_UPSTREAM_H1_PORT);
+// Recovery tests advance the proxy's wall clock between real loopback requests.
+if (http1Port && process.send) {
+  const now = Date.now;
+  let offset = 0;
+  Date.now = () => now() + offset;
+  process.on("message", (ms: number) => {
+    offset += ms;
+    process.send!(offset);
+  });
+}
 tls.connect = ((options: tls.ConnectionOptions, callback: () => void) => {
   const http1Only = http1Port && !(Array.isArray(options.ALPNProtocols) && options.ALPNProtocols.includes("h2"));
   const socket = net.connect(http1Only ? http1Port : upstreamPort, "127.0.0.1", () => {

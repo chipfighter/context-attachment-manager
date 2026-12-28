@@ -33,6 +33,12 @@ node sdk/node_modules/typescript/bin/tsc --project spike/tsconfig.json --typeRoo
 node --test --test-concurrency=1 spike/src/codex-http-isolation.test.ts spike/src/codex-http-pool.test.ts spike/src/codex-history-cache.test.ts spike/src/codex-replay-receipt.test.ts spike/src/upstream-flow.test.ts spike/src/proxy-recovery.test.ts
 ```
 
+大图会话还要区分单行工具响应、完整重放的解码大小和压缩后的上传大小。以下离线测试覆盖分组取图、同轮比较、权限撤销、跨预算音频、协议切换与缩略图调度。
+
+```sh
+node --test --test-concurrency=1 spike/src/codex-image-batch.test.ts spike/src/codex-history-replay.test.ts spike/src/codex-compaction-reader.test.ts spike/src/codex-large-audio.test.ts spike/src/codex-recovery.test.ts spike/src/panel-state.test.ts spike/src/jpeg-thumbnail.test.ts
+```
+
 ### Codex 安装与重连
 
 [正式安装脚本](../INSTALL.md#one-command)按发布提交安装。Git 工作树下执行 [`cam install`](../INSTALL.md#install-from-local-source) 会注册插件和市场清单的快照，解压目录则直接注册本地路径。两者都会修改当前 Codex 安装。只做离线回归时，从仓库根目录运行以下测试即可。

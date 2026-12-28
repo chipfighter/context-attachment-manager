@@ -372,7 +372,7 @@ test("the task's panel lists its subagents and side chats with their last reques
   ]);
 });
 
-test("the image preview supports Ctrl+wheel zoom and preserves keyboard and backdrop behavior", async () => {
+function panelDom(deferImages = false) {
   const html = readFileSync(join(import.meta.dirname, "..", "..", "plugin", "src", "panel", "panel.html"), "utf8");
   const messagesJson = /<script type="application\/json" id="messages">([\s\S]*?)<\/script>/.exec(html)![1];
   const scriptCode = /<script>\s*(\(\(\) => \{[\s\S]*?\}\)\(\);)\s*<\/script>/.exec(html)![1];
@@ -427,7 +427,8 @@ test("the image preview supports Ctrl+wheel zoom and preserves keyboard and back
     dispatchEvent(event: any) { event.target ??= this; for (const fn of this.listeners.get(event.type) ?? []) fn(event); return !event.defaultPrevented; }
     focus() { if (!this.disabled && !this.closest("[hidden]")) activeElement = this; }
     click() { this.dispatchEvent({ type: "click", target: this }); }
-    getBoundingClientRect() { return { top: 0, height: 90 }; }
+    top = 0; height = 90;
+    getBoundingClientRect() { return { top: this.top, bottom: this.top + this.height, height: this.height }; }
     scrollTo() {}
   }
 
@@ -464,6 +465,10 @@ test("the image preview supports Ctrl+wheel zoom and preserves keyboard and back
   const docListeners = new Map<string, Array<(e: any) => void>>();
   const winListeners = new Map<string, Array<(e: any) => void>>();
   const sentCalls: any[] = [];
+  const pending: any[] = [];
+  const frames: Array<() => void> = [];
+  const timers = new Map<number, { ms: number; run: () => void }>();
+  let timerId = 0;
   const documentObj = {
     documentElement: new El("html"), title: "", hidden: false, visibilityState: "visible",
     get activeElement() { return activeElement; },
@@ -478,19 +483,22 @@ test("the image preview supports Ctrl+wheel zoom and preserves keyboard and back
       { id: "IMG-002", name: "locked.png", kind: "upload", source: "upload", turn: 1, width: 64, height: 32, bytes: 120, base64Chars: 160, checked: true, replaceable: false, inNextRequest: true, inLastRequest: true, sameAs: [], requested: false, fetched: false, compacted: false },
     ],
   };
+  let currentState: any = panelState;
   const windowObj: any = {
+    requestAnimationFrame: (fn: () => void) => frames.push(fn),
     innerWidth: 420, innerHeight: 680, devicePixelRatio: 1, matchMedia: () => ({ matches: false }),
     addEventListener: (type: string, fn: (e: any) => void) => { winListeners.set(type, [...(winListeners.get(type) ?? []), fn]); },
     camHost: {
       post(msg: any) {
         if (msg.method === "tools/call") {
           sentCalls.push(msg.params);
+          if (deferImages && msg.params.name === "cam_image") { pending.push(msg); return; }
           if (msg.params.name === "cam_stats") {
             const daily = Array.from({ length: 30 }, (_, i) => ({ date: "2026-11-" + String(i + 1).padStart(2, "0"), requests: 1, images: 3, omitted: 2, bytesReduced: -20, fetched: 1, afterCompaction: 0, handoffImages: 0 }));
             for (const fn of winListeners.get("message") ?? []) fn({ data: { id: msg.id, result: { content: [], _meta: { stats: { daily, partial: false } } } } });
             return;
           }
-          for (const fn of winListeners.get("message") ?? []) fn({ data: { id: msg.id, result: { _meta: { dataUrl: "data:image/png;base64,AAAA" }, structuredContent: panelState } } });
+          for (const fn of winListeners.get("message") ?? []) fn({ data: { id: msg.id, result: { _meta: { dataUrl: "data:image/png;base64,AAAA" }, structuredContent: currentState } } });
         }
       },
     },
@@ -500,9 +508,255 @@ test("the image preview supports Ctrl+wheel zoom and preserves keyboard and back
     windowObj, documentObj, { language: "en-US" },
     class { observe() {} unobserve() {} }, class { observe() {} },
     (el: El) => ({ rowGap: "6px", display: el.style.display || "block", visibility: el.style.visibility || "visible" }),
-    () => 1, () => {}, () => 1,
+    (run: () => void, ms: number) => { timers.set(++timerId, { run, ms }); return timerId; },
+    (id: number) => timers.delete(id), () => 1,
   );
-  for (const fn of winListeners.get("message") ?? []) fn({ data: { method: "ui/notifications/tool-result", params: { structuredContent: panelState } } });
+  const message = (data: any) => { for (const fn of winListeners.get("message") ?? []) fn({ data }); };
+  const show = (state: any) => {
+    currentState = state;
+    message({ method: "ui/notifications/tool-result", params: { structuredContent: state } });
+  };
+  const frame = () => { for (const fn of frames.splice(0)) fn(); };
+  const fireTimers = (ms: number) => {
+    for (const [id, timer] of [...timers]) if (timer.ms === ms) { timers.delete(id); timer.run(); }
+  };
+  return { byId, dialog, auto, viewer, viewerClose, viewerCopy, viewerStage, viewerInput,
+    documentObj, docListeners, winListeners, sentCalls, panelState, message, show, frame, pending, fireTimers };
+}
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test("the Claude web bridge carries image identity alongside the private URL", async () => {
+  const script = readFileSync(new URL("../../plugin/src/panel/panel-web.js", import.meta.url), "utf8");
+  const image = { id:"IMG-001", threadId:"session", revision:"r1", dataUrl:"synthetic" };
+  const messages: any[] = [];
+  const window: any = { addEventListener() {}, dispatchEvent(event: MessageEvent) { messages.push(event.data); } };
+  new Function("window", "location", "fetch", script)(window, { search:"?session=session" }, async () => Response.json(image));
+  window.camHost.post({ id:42, method:"tools/call", params:{ name:"cam_image", arguments:{ id:image.id } } });
+  await tick();
+  assert.deepEqual(messages[0].result, {
+    content:[], structuredContent:{ id:image.id, available:true },
+    _meta:{ threadId:image.threadId, revision:image.revision, dataUrl:image.dataUrl },
+  });
+});
+
+test("thumbnails follow the visible rows ahead of nearby rows, search, visibility and collapsed covers", async () => {
+  const { byId, panelState, show, frame, pending, message, documentObj, docListeners } = panelDom(true);
+  const main = byId.get("main")!, search = byId.get("search")!;
+  const images = Array.from({length: 363}, (_, i) => ({...panelState.images[0], id: "img-" + i, turn: i}));
+  show({...panelState, images});
+  const layout = (first: number) => {
+    main.querySelectorAll(".tile").forEach((tile, index) => { tile.top = (index - first) * 100; });
+    main.dispatchEvent({type:"scroll"});
+    frame();
+  };
+  const ids = () => pending.map(call => call.params.arguments.id);
+  async function complete() {
+    for (const {id} of pending.splice(0)) message({id, result:{_meta:{dataUrl:"synthetic"}}});
+    await tick();
+    frame();
+  }
+  layout(0);
+  assert.deepEqual(ids(), ["img-362","img-361","img-360"], "newest turn first, no intersection callbacks");
+  layout(310);
+  await complete();
+  assert.deepEqual(ids(), ["img-52","img-54","img-53"], "the visible image precedes both nearby rows");
+  search.value = "img-155";
+  search.dispatchEvent({type:"input"});
+  layout(0);
+  await complete();
+  assert.deepEqual(ids(), ["img-155"]);
+  await complete();
+  assert.deepEqual(ids(), [], "no work for images outside the search");
+
+  const visibility = (visible: boolean) => {
+    documentObj.visibilityState = visible ? "visible" : "hidden";
+    documentObj.hidden = !visible;
+    for (const fn of docListeners.get("visibilitychange") ?? []) fn({});
+    frame();
+  };
+  visibility(false);
+  const grouped = {...panelState, threadId:"other", images:images.slice(0,5).map(image =>
+    ({...image, group:{category:"screen", card:"app", run:"sequence"}}))};
+  show(grouped);
+  frame();
+  assert.deepEqual(ids(), []);
+  visibility(true);
+  assert.deepEqual(ids(), ["img-4"], "only the card cover is in the DOM");
+  main.querySelector(".group")!.click();
+  await complete();
+  assert.deepEqual(ids(), [], "a collapsed run reuses the cover");
+  main.querySelector(".stack")!.click();
+  main.height = 0;
+  frame();
+  assert.deepEqual(ids(), ["img-3","img-2"], "the no-layout fallback seeds at most three tiles");
+  await complete();
+  assert.deepEqual(ids(), []);
+  main.height = 680;
+  show(grouped);
+  frame();
+  assert.deepEqual(ids(), ["img-1","img-0"], "an identical poll catches the first layout without observer callbacks");
+});
+
+test("an unrequested fourth thumbnail can rescue a failed preview while the list is paused", async () => {
+  for (const failure of ["empty", "decode", "timeout"]) {
+    const { byId, viewerStage, panelState, show, frame, pending, message, fireTimers } = panelDom(true);
+    const images = Array.from({length: 8}, (_, i) => ({...panelState.images[0], id: "img-" + i}));
+    show({...panelState, images});
+    frame();
+    assert.equal(pending.length, 3);
+    const tile = byId.get("main")!.querySelectorAll(".tile")[3];
+    tile.click();
+    const last = () => pending.at(-1).params.arguments;
+    assert.equal(last().id, "img-3");
+    assert.ok(last().maxSide >= 800);
+    if (failure === "timeout") {
+      fireTimers(30000);
+      await tick();
+      fireTimers(900);
+      frame();
+      assert.equal(pending.length, 5, "only the active preview retries");
+      assert.ok(last().maxSide >= 800);
+      fireTimers(30000);
+      await tick();
+    } else {
+      message({id:pending[3].id, result:{_meta:{dataUrl:failure === "empty" ? null : "bad"}}});
+      await tick();
+      frame();
+      if (failure === "decode") viewerStage.querySelector("img")!.dispatchEvent({type:"error"});
+    }
+    frame();
+    assert.equal(viewerStage.querySelector(".none")!.textContent, "Loading…");
+    assert.deepEqual([last().id, last().maxSide], ["img-3",240]);
+    const calls = pending.length;
+    message({id:pending.at(-1).id, result:{_meta:{dataUrl:"fallback"}}});
+    await tick();
+    frame();
+    assert.equal(viewerStage.querySelector("img")!.src, "fallback");
+    assert.equal(tile.querySelector("img")!.src, "fallback");
+    assert.equal(pending.length, calls);
+  }
+});
+
+test("an interactive frame reported hidden recovers just its visible rows even when animation frames stall", async () => {
+  const { byId, panelState, show, pending, message, frame, fireTimers, documentObj, docListeners } = panelDom(true);
+  const main = byId.get("main")!;
+  const emit = (name: string) => { for (const fn of docListeners.get(name) ?? []) fn({isTrusted:true}); };
+  const ids = () => pending.map(call => call.params.arguments.id);
+  const images = Array.from({length: 12}, (_, i) => ({...panelState.images[0], id:"img-" + i}));
+  show({...panelState, images});
+  main.height = 390;
+  const layout = (first: number) => {
+    main.querySelectorAll(".tile").forEach((tile, index) => { tile.top = (index - first) * 100; });
+    main.dispatchEvent({type:"scroll"});
+  };
+  layout(0);
+  documentObj.visibilityState = "hidden"; documentObj.hidden = true;
+  emit("visibilitychange");
+  fireTimers(100);
+  assert.deepEqual(ids(), [], "suspending the frame before its first paint cancels passive work");
+  emit("wheel");
+  layout(4);
+  fireTimers(100);
+  assert.deepEqual(ids(), ["img-4","img-5","img-6"]);
+  for (const {id} of pending.splice(0)) message({id, result:{_meta:{dataUrl:"ok"}}});
+  await tick();
+  fireTimers(100);
+  assert.deepEqual(ids(), ["img-7"], "finish visible rows without prefetching nearby ones");
+  layout(8);
+  fireTimers(100);
+  assert.deepEqual(ids(), ["img-7"], "a passive layout change does not enable more background work");
+  emit("click");
+  fireTimers(100);
+  frame();
+  assert.deepEqual(ids(), ["img-7","img-8","img-9"], "late animation frames cannot duplicate the timer's work");
+});
+
+test("late image and preview replies cannot replace a newer thread, revision or reopened preview", async () => {
+  const { byId, panelState, show, frame, pending, message, viewerClose, viewerStage } = panelDom(true);
+  const main = byId.get("main")!;
+  const tile = () => main.querySelector(".tile")!;
+  const bind = (threadId: string, revision: string) => {
+    show({...panelState, threadId, images:[{...panelState.images[0], revision}]});
+    frame();
+  };
+  const reply = (index: number, threadId: string, revision: string, dataUrl: string) =>
+    message({id:pending[index].id, result:{_meta:{threadId,revision,dataUrl}}});
+  bind("first","one");
+  tile().click();
+  byId.get("refresh")!.click();
+  bind("second","two");
+  tile().click();
+  reply(0,"first","one","old");
+  reply(1,"first","one","old-preview");
+  await tick();
+  frame();
+  assert.equal(tile().querySelector("img"), null);
+  assert.equal(viewerStage.querySelector("img"), null);
+  viewerClose.click();
+  frame();
+  assert.equal(pending.length, 4, "late cleanup did not release the same id's new request");
+  tile().click();
+  reply(4,"second","two","latest-preview");
+  await tick();
+  reply(3,"second","two","stale-preview");
+  reply(2,"second","two","latest");
+  await tick();
+  assert.equal(viewerStage.querySelector("img")!.src, "latest-preview");
+  assert.equal(tile().querySelector("img")!.src, "latest");
+  viewerStage.querySelector("img")!.dispatchEvent({type:"error"});
+  assert.equal(viewerStage.querySelector("img")!.src, "latest", "a corrupt preview falls back to the thumbnail");
+  bind("second","changed");
+  assert.equal(viewerStage.querySelector("img"), null);
+  assert.equal(tile().querySelector("img"), null);
+  reply(5,"second","two","mismatched host revision");
+  await tick();
+  assert.equal(tile().querySelector("img"), null);
+  bind("second","again");
+  reply(6,"first","again","mismatched host thread");
+  await tick();
+  assert.equal(tile().querySelector("img"), null);
+});
+
+test("timeouts retry once, manual refresh retries failed images, and decode errors clear the broken image", async () => {
+  const { byId, panelState, show, frame, pending, message, fireTimers } = panelDom(true);
+  const main = byId.get("main")!;
+  show({...panelState, images:panelState.images.slice(0,1)});
+  frame();
+  const fail = async () => {
+    fireTimers(30000);
+    await tick();
+    frame();
+    fireTimers(900);
+    frame();
+  };
+  await fail();
+  assert.equal(pending.length, 2);
+  await fail();
+  assert.equal(pending.length, 2);
+  assert.ok(main.querySelector(".none"));
+  for (const attempt of [2,3]) {
+    byId.get("refresh")!.click();
+    await tick();
+    frame();
+    assert.equal(pending.length, attempt + 1);
+    message({id:pending[attempt].id, result:{_meta:{dataUrl:"synthetic"}}});
+    await tick();
+    if (attempt === 2) {
+      main.querySelector("img")!.dispatchEvent({type:"error"});
+      assert.equal(main.querySelector("img"), null);
+      assert.ok(main.querySelector(".none"));
+    }
+  }
+  assert.equal(main.querySelector("img")!.src, "synthetic");
+  assert.equal(main.querySelector(".none"), null);
+});
+
+test("the image preview supports Ctrl+wheel zoom and preserves keyboard and backdrop behavior", async () => {
+  const { byId, dialog, auto, viewer, viewerClose, viewerCopy, viewerStage, viewerInput,
+    documentObj, docListeners, winListeners, sentCalls, panelState, show, frame } = panelDom();
+  show(panelState);
+  frame();
 
   const keydown = (key: string, shiftKey = false) => {
     let defaultPrevented = false;

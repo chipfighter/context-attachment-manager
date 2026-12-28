@@ -150,14 +150,9 @@ function matchingNamespace(json: Json, index: ThreadIndex, turn: string, mode: "
 const imageNamespace = "mcp__codex_attachment_manager";
 const imageNames = ["cam_view_image", imageNamespace + "__cam_view_image"];
 
-// Restoring a same-turn original as an ID requires a current, usable reader.
-// Require the actual IDs schema, including any restrictions on its elements.
-export function hasCompactionReader(json: Json, index: ThreadIndex, turn: string, dir: string): boolean {
-  if (!Array.isArray(json.input) || (json.tool_choice != null && json.tool_choice !== "auto") ||
-      !index.compaction?.marker || index.compaction.readerDisabled || !json.input.includes(index.compaction.marker) ||
-      !index.requestTurn?.compactionThrough || index.requestAmbiguous ||
-      index.turnNumbers.get(turn) !== index.turns ||
-      index.requestTurn.disabled?.some(id => id.split("@")[0] === "codex-attachment-manager")) return false;
+// Both early removal of copies and retirement after compaction require
+// an actionable IDs schema. A broken declaration overrides discovery.
+function imageDeclaration(json: Json) {
   let declared = false, discoverable = false;
   function direct(t: Json) {
     if (t?.type !== "function" || !imageNames.includes(t.name) ||
@@ -181,14 +176,28 @@ export function hasCompactionReader(json: Json, index: ThreadIndex, turn: string
         /^ids:\s*(?:string\[\]|Array<string>)(?: \/\* minItems: 1 \*\/)?$/.test(args[0]);
     });
   });
+  return { available, declared, discoverable };
+}
+
+export function hasCompactionReader(json: Json, index: ThreadIndex, turn: string, dir: string): boolean {
+  if (!Array.isArray(json.input) || (json.tool_choice != null && json.tool_choice !== "auto") ||
+      !index.compaction?.marker || index.readerDisabled || !json.input.includes(index.compaction.marker) ||
+      !index.requestTurn?.compactionThrough || index.requestAmbiguous ||
+      index.turnNumbers.get(turn) !== index.turns ||
+      index.requestTurn.disabled?.some(id => id.split("@")[0] === "codex-attachment-manager")) return false;
+  const { available, declared, discoverable } = imageDeclaration(json);
   return available || (!declared && discoverable && !!dir && matchingNamespace(json, index, turn, "image") && liveReader(dir, false));
 }
 
 export function hasCopyReader(json: Json, index: ThreadIndex, turn: string, dir: string) {
-  if (json.tool_choice != null && json.tool_choice !== "auto") return false;
-  if (index.compaction?.readerDisabled) return false;
+  if (!Array.isArray(json.input) || (json.tool_choice != null && json.tool_choice !== "auto") ||
+      index.readerDisabled || index.requestAmbiguous || index.turnNumbers.get(turn) !== index.turns ||
+      index.requestTurn?.disabled?.some(id => id.split("@")[0] === "codex-attachment-manager")) return false;
   const explicit = Array.isArray(json.tools) ? json.tools.filter((tool: Json) =>
     tool?.type === "function" && !tool.namespace && imageNames.includes(tool.name)) : [];
   if (explicit.length) return explicit.length === 1 && acceptsImageIds(explicit[0].parameters);
-  return deferredReader(json, index, turn, dir);
+  const { available, declared, discoverable } = imageDeclaration(json);
+  // Copies retained by the client still need authorization in the live
+  // suffix. A tool notice found only in a summary cannot retire them.
+  return available || (!declared && discoverable && !!dir && matchingNamespace(json, index, turn, "recent") && liveReader(dir, false));
 }

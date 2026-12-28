@@ -15,7 +15,7 @@ import { revisionQuestion, type Described } from "../../core/words.ts";
 import { ambiguousRevisions } from "../../core/revision-match.ts";
 import { groupOriginals } from "./ws-images.ts";
 import { nativeVideoImageKeys } from "./video-native.ts";
-import { nativeOwner, nativeReplay } from "./native-audio.ts";
+import { hasNativeAudio, nativeOwner, nativeReplay } from "./native-audio.ts";
 import { currentLang } from "./language.ts";
 import { effectiveSelection, sideChatSelection } from "./selection.ts";
 import { selectionDir, type Selection } from "../../core/selection.ts";
@@ -28,6 +28,7 @@ import { pixelHashOf, sessionMetaOf, sideChatOrigin, verifiedImages, writesNotes
 import { sideChatIndex } from "./side-chat.ts";
 import { canonicalSelection, compactedImages, inferSideRecalled } from "./recalled.ts";
 import { compactedHistory } from "./compacted-history.ts";
+import { fitsImageLine } from "./image-batch.ts";
 import { screenshotGroups } from "./screenshot-groups.ts";
 import { loadRequestIndex } from "./request-index.ts";
 import type { CheckOmissions } from "./request-reader.ts";
@@ -246,7 +247,10 @@ export function rewriteIndexedInput(json: Json, index: ThreadIndex, saved: Selec
   // Price the smaller input before deciding whether images and logs fit.
   // Insert any missing-audio list only after position-sensitive operations.
   let audio: ReturnType<typeof nativeReplay>;
-  if (options.nativeDir && !origin && turnId && !options.access && !options.checkOmissions && !json.previous_response_id) {
+  // Oversized requests may shrink existing audio in place. Do not expand
+  // a manifest-only input or change the image slots used by ingress proof.
+  if (options.nativeDir && !origin && turnId && !options.access && !json.previous_response_id &&
+      (!options.checkOmissions || hasNativeAudio(json.input))) {
     try { audio = nativeReplay(json, index, sessionsDir, options.nativeDir, saved, turnId, currentLang(), !!options.budget); }
     catch { /* Unverifiable inputs keep the original sound. */ }
   }
@@ -255,8 +259,10 @@ export function rewriteIndexedInput(json: Json, index: ThreadIndex, saved: Selec
   // Reserve the base manifest without shifting original request positions.
   const budget = options.budget;
   let note = audio.manifest ? audioNote(audio.manifest) : undefined;
+  const reservedBytes = note ? Buffer.byteLength(JSON.stringify(note)) + Number(body.input.length > 0) : 0;
+  if (options.checkOmissions && audio.report.savedBytes <= reservedBytes)
+    return rewriteVisualInput(json, index, saved, sessionsDir, turnId, origin, options);
   if (note && budget) {
-    const reservedBytes = Buffer.byteLength(JSON.stringify(note)) + Number(body.input.length > 0);
     options = { ...options, budget: { ...budget, reservedBytes } };
   }
   const result = rewriteVisualInput(body, index, saved, sessionsDir, turnId, origin, options);
@@ -293,6 +299,16 @@ function rewriteVisualInput(json: Json, index: ThreadIndex, saved: Selection, se
   // only substitutes text in place, never changing an image or its slot.
   const selection = canonicalSelection(index, saved);
   let refs = findImages(json.input);
+  // A whole screenshot that cannot fit even a single MCP result must
+  // survive both ordinary rollover and pressure cuts this turn. This
+  // temporary view must not create user pins or revive previous turns.
+  if (selection.auto && !origin && !options.access) {
+    const current = currentTurnOf(index, turnId);
+    const keep = (im: IndexedImage) => im.turn === current && im.replaceable && im.kind === "tool" &&
+      im.base64Chars > 0 && !fitsImageLine(im);
+    if (index.images.some(keep))
+      index = { ...index, images: index.images.map(im => keep(im) ? { ...im, replaceable: false } : im) };
+  }
   const nativeVideoKeys = nativeVideoImageKeys(json.input, refs, index.nativeVideoKeys);
   if (nativeVideoKeys) {
     // Keep native frames out of automatic planning without mutating the
@@ -506,14 +522,17 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
   const { report } = rewritten;
   const needed = features && index.compaction ?
     compactedImages(index, current, !!selection.auto, requestImages, report.replaced, leaveOut, folded) : null;
-  if (needed?.resend.length) {
+  if (needed?.resend.length || trial?.verify) {
     // Never materialize a pile of pinned pre-compaction images to learn
     // that their base64 alone is already over budget. Provisional HTTP/WS
     // history must also earn enough credit before any original is read.
-    const minimum = needed.resend.reduce((n,r) => n + r.base64Chars, 0);
+    const resend = needed?.resend ?? [];
+    const minimum = resend.reduce((n,r) => n + r.base64Chars, 0);
     if (trial) {
       if (minimum >= trial.limit) return { changed:false,report:{trialOversize:true} };
-      try { trial.verify?.(index,requestImages,report.replaced,needed.resend); }
+      // Audio savings can meet the replay target without earning enough
+      // image credit. Keep looking even when no pins need to be restored.
+      try { trial.verify?.(index, requestImages, report.replaced, resend, "trial"); }
       catch (e) {
         if (e instanceof BodyTooLarge) return { changed:false,report:{trialOversize:true} };
         throw e;

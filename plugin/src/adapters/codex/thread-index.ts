@@ -47,8 +47,10 @@ export type ThreadIndex = Omit<SessionIndex<IndexedImage>, "copies"> & {
   aliases?: Map<string, IndexedImage>;
   compaction?: {
     before: number; notes: Map<string, Notes>; marker?: Json; replacement?: Json[]; summaries?: Set<number>;
-    lastAction?: number; readerDisabled?: boolean;
+    lastAction?: number;
   };
+  // Revocation anywhere in this turn also bars reads on a retry of its prefix.
+  readerDisabled?: boolean;
   requestAmbiguous?: boolean;
   // Only a matched MCP invocation has a known action and a trustworthy
   // start for consecutive reads. The invocation itself stays out of items.

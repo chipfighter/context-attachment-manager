@@ -8,7 +8,7 @@
 import { childrenDirOf, dataDir, requestStatsDirOf, selectionDirOf } from "../../core/paths.ts";
 import { readRequestStats, type RequestStats } from "../../core/request-stats.ts";
 import { writeSelection } from "../../core/selection.ts";
-import { askedIn, changedSelection, imageUrl, joinTurns, offKeys, panelStateOf, piece, sendInfo, type ChildInfo, type PanelState, type SelectionChange } from "../../panel/panel-state.ts";
+import { askedIn, changedSelection, imageRevision, imageUrl, joinTurns, offKeys, panelStateOf, piece, sendInfo, type ChildInfo, type PanelState, type SelectionChange } from "../../panel/panel-state.ts";
 import { readChildren } from "./children.ts";
 import { canonicalSelection } from "./recalled.ts";
 import { effectiveSelection } from "./selection.ts";
@@ -111,11 +111,23 @@ export function applySelection(threadId: string, change: SelectionChange, option
   return { ...panelState(threadId, history, index, offKeys(index, next), stats, title, !!next.auto), historyMissing, children: childrenOf(threadId, options) };
 }
 
-export function imageFor(threadId: string, id: string, maxSide: number, options: PanelOptions): { id: string; dataUrl: string | null } {
-  const { history } = historyOf(threadId, options.sessionsDir);
+// Consecutive grid reads often use the exact same parsed records. Recheck
+// the thread head and every page on each call. Only reuse the image numbering
+// if *all* visible records still match by identity, never just by size or id.
+let lastGrid: WeakRef<{ history: Parsed[]; index: ThreadIndex }> | undefined;
+function imageIndex(threadId: string, history: Parsed[]) {
+  const previous = lastGrid?.deref();
+  if (previous?.index.threadId === threadId && previous.history.length === history.length &&
+    history.every((record, i) => record === previous.history[i])) return previous.index;
   const index = buildIndex(threadId, history);
+  lastGrid = new WeakRef({ history, index });
+  return index;
+}
+
+export function imageFor(threadId: string, id: string, maxSide: number, options: PanelOptions) {
+  const { history } = historyOf(threadId, options.sessionsDir);
+  const index = imageIndex(threadId, history);
   const image = index.aliases?.get(id) ?? index.images.find((candidate) => candidate.id === id);
   if (!image) throw new Error(`${id} is not an image of this thread`);
-  const items = history.filter((record) => record.type === "response_item").map((record) => record.payload);
-  return { id, dataUrl: imageUrl(image, imageData(items, image), maxSide) };
+  return { id, threadId, revision: imageRevision(threadId, image), dataUrl: imageUrl(image, imageData(index.items!, image), maxSide) };
 }

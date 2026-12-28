@@ -19,12 +19,16 @@ import { checkTools } from "./eval-v20-wire-long.ts";
 import { engineTestPort } from "./proxy-test-ports.ts";
 import { line, red, startThread, turn, upload } from "./testfixtures.ts";
 
-function post(port: number, thread: string, wire: Buffer) {
+function post(port: number, thread: string, wire: Buffer, composerTurn?: string) {
   return new Promise<number>((resolve, reject) => {
     const req = http.request({ host: "127.0.0.1", port, method: "POST", agent: false,
       path: "/backend-api/codex/responses", signal: AbortSignal.timeout(30_000), headers: {
         "content-type": "application/json", "content-encoding": "zstd", "content-length": wire.length,
-        "x-codex-turn-metadata": JSON.stringify({ thread_id: thread, turn_id: "t" }),
+        // A signed-in composer request is still eligible for a worker.
+        // This fixture sends only synthetic headers to a loopback server.
+        ...(composerTurn ? { authorization: "Bearer mock", "chatgpt-account-id": "offline" } : {}),
+        "x-codex-turn-metadata": JSON.stringify({ thread_id: thread, turn_id: composerTurn ?? "t",
+          ...(composerTurn ? { turn_trigger: "composer" } : {}) }),
       } }, res => {
       res.once("error", reject);
       res.once("end", () => resolve(res.statusCode!));
@@ -38,7 +42,7 @@ function post(port: number, thread: string, wire: Buffer) {
 test("a blocked rollout leaves health and another managed thread live, then 413 feedback reaches its owner", async t => {
   using temp = mkdtempDisposableSync(join(tmpdir(), "cam-http-isolation-"));
   const root = temp.path, marker = randomUUID(), sibling = randomUUID();
-  const { ctx, input, append } = capacityFixture(root);
+  const { ctx, input, append } = capacityFixture(root, 64, "auto", randomUUID());
   for (let n = 0; n < 7; n++) append();
   // Put the marker beyond the header read used for selection at admission.
   const rollout = globSync("**/*.jsonl", { cwd: ctx.sessionsDir })[0];
@@ -75,7 +79,7 @@ test("a blocked rollout leaves health and another managed thread live, then 413 
   const closed = once(child, "close");
   try {
     await t.waitFor(async () => assert.equal((await engineHealth(port, 500))?.pid, child.pid), { timeout: 12_000 });
-    const send = () => post(port, ctx.threadId, streamed);
+    const send = () => post(port, ctx.threadId, streamed, ctx.turnId);
     const blocked = send();
     blocked.catch(() => {});
     await t.waitFor(() => assert(existsSync(join(root, "entered"))), { timeout: 12_000 });

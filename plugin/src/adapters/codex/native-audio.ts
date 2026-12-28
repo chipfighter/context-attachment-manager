@@ -24,6 +24,7 @@ const parts = (item: Json): Json[] | undefined => {
   return Array.isArray(data) ? data : undefined;
 };
 const audio = (part: Json) => part?.type === "input_audio";
+export const hasNativeAudio = (input: Json[]) => input.some(item => parts(item)?.some(audio));
 const complete = (item: Json) => item && (item.status == null || item.status === "completed") && !item.is_error && !item.isError && !item.error;
 const turnOf = (item: Json) => item.internal_chat_message_metadata_passthrough?.turn_id;
 const owner = (item: Json) => JSON.stringify([item.type, item.id, item.call_id, turnOf(item)]);
@@ -111,7 +112,7 @@ function surviving(stored: Json[], urls: Map<number, string>, incoming: Json[]) 
 
 export function nativeReplay(json: Json, original: ThreadIndex, sessions: string, dir: string,
     selection: Selection, turn: string, lang: Lang, deferComparison = false) {
-  if (!selection.auto || selection.inheritedFrom || selection.threadId !== original.threadId) return;
+  if (!selection.auto || selection.inheritedFrom || selection.threadId !== original.threadId || original.readerDisabled) return;
   const wire: Json[] = json.input;
   if (!wire.some(item => item.type === "context_compaction" || parts(item)?.some(audio)) && !original.compaction && !original.requestAmbiguous &&
       !original.items?.some(item => parts(item)?.some(audio))) return;
