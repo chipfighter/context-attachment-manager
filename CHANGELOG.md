@@ -2,6 +2,29 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.22.2] - 2026-12-28
+
+Large Codex conversations are less likely to stall uploads and short requests in other chats.
+
+### Fixes
+
+- **Concurrent chats.** CAM can keep sending an upload while it processes a long attachment history for another Codex chat.
+- **Repeated history scans.** CAM reuses parsed records during a request and keeps more of a long conversation available for the next step. It still checks original files when retrieving an attachment.
+- **Troubleshooting.** When a transfer fails before the first response headers arrive, the local log can show how far the upload progressed, whether the connection was reused and how long writes had to wait.
+
+### After updating
+
+[Update CAM](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.2/INSTALL.md#update), then fully quit and reopen Codex. No settings need to change.
+
+<details>
+<summary>How it works and what we tested</summary>
+
+Up to two workers process ordinary managed Codex HTTP requests. The network loop continues handling connections and responses. Additional work can queue when both workers are busy. WebSocket traffic and requests that need live handoff or project media permissions keep their existing processing paths.
+
+The [local concurrency test](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.2/spike/src/codex-http-isolation.test.ts) pauses a history read until a health check and a second chat complete. It also checks manual exclusions, an HTTP 413 response and the next client retry. [Transport tests](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.2/spike/src/upstream-flow.test.ts) cover stalled uploads, cancellations and stream resets. A completed write measures local progress. It cannot establish how much data the provider received or which endpoint caused a reset.
+
+</details>
+
 ## [0.22.1] - 2026-12-28
 
 With Auto-select on, Codex and Claude Code can now keep earlier images available by ID without uploading them again at every step after a long turn is compacted.
