@@ -2,7 +2,7 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
-## [0.22.3] - 2026-12-29
+## [0.22.4] - 2026-12-29
 
 Large Codex conversations can send less repeated media, recover from HTTP/2 resets sooner and load visible thumbnails first.
 
@@ -16,14 +16,14 @@ Large Codex conversations can send less repeated media, recover from HTTP/2 rese
 
 ### After updating
 
-[Update CAM](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.3/INSTALL.md#update), then fully quit and reopen Codex. No settings need to change.
+[Update CAM](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.4/INSTALL.md#update), then fully quit and reopen Codex. No settings need to change.
 
 <details>
 <summary>How it works and what we tested</summary>
 
 The 16 MiB limit applies to one local Codex image reply, including its JSON-RPC envelope. The full request to the model has a separate size budget. Images needed for a comparison can still exceed the replay target. CAM never counts audio savings toward the extra allowance for a verified image history.
 
-Offline checks covered [batch boundaries](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.3/spike/src/codex-image-batch.test.ts), [compaction and access changes](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.3/spike/src/codex-history-replay.test.ts), [large audio requests](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.3/spike/src/codex-large-audio.test.ts), [connection recovery](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.3/spike/src/proxy-recovery.test.ts) and [thumbnail loading](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.3/spike/src/panel-state.test.ts). The network tests used a local service. They cannot predict whether a provider or proxy will accept a particular upload.
+Offline checks covered [batch boundaries](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.4/spike/src/codex-image-batch.test.ts), [compaction and access changes](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.4/spike/src/codex-history-replay.test.ts), [large audio requests](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.4/spike/src/codex-large-audio.test.ts), [connection recovery](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.4/spike/src/proxy-recovery.test.ts) and [thumbnail loading](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.4/spike/src/panel-state.test.ts). The network tests used a local service. They cannot predict whether a provider or proxy will accept a particular upload.
 
 </details>
 

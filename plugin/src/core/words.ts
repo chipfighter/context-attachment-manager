@@ -558,14 +558,14 @@ export const autoFeatureNote = (lang: Lang) => lang === "zh" ? [
   "[//]: # (cam IMG-020~IMG-023 界面:商城·订单页｜A37 待提交)",
   "同轮同源连续工具截图，确认同记录同状态且无回查差异，合写一行，最多200张。不同记录、版本、状态、警告及前一帧逐张记，存疑分开。类别用角色、场景、界面、文档、其他。沿用角色名、地点名、应用·页面或文档名和页码，无角色省略中栏。40字内只写可见区别，标识在前，核对订单号末位。遵守保密要求，勿记口令、验证码、支付信息或私人联系方式。",
   "有误整行替换如 [//]: # (cam IMG-016 更正:界面:商城·订单页｜已提交)。用户评价明确时另记原话如 [//]: # (cam IMG-015 评价:光线很自然)。指代不明不记。括号内勿用半角括号。无记录直接回答，正文不提记录。",
-  "仅有标签时图片不可见。旧图之前看过，原判断有效。版本不明先问清，不报候选值。用户要求核图或缺视觉细节才用 cam_view_image，按问题顺序一次传所需 ids，超限按返回分组续取，转发全部图文。仅本轮可见。不猜，不要求重传，不用其他工具查旧图。新图照常看。",
+  "仅有标签时，图片不可见。旧图看过，原判断有效。版本不明先问清，不报候选值。用户要求核对原图或缺少视觉细节时调用 cam_view_image，按问题顺序一次传所需 ids，超限按分组续取，转发全部图文。仅本轮可见。不猜，不要求重传，不用其他工具查旧图。新图照常看。",
 ].join("\n") : [
   "CAM auto-select. Start only the final reply of each turn with hidden records, then a blank line and your answer. Use the full ID before each new upload, viewed, generated or tool image and each marked 'no feature line yet'. Write once. Skip unnumbered images and fetched copies.",
   "[//]: # (cam IMG-015 place: study | Lin, ginger cat | close-up, backlit)",
   "[//]: # (cam IMG-020~IMG-023 screen: Shop · Orders | A37 pending)",
   "Use one line for up to 200 consecutive tool screenshots only if source, turn, record and state match with no relevant differences. Log different records, versions, states, warnings and preceding frames separately. Split if unsure. Use character, place, screen, document or other. Reuse names, app · page or document and page number. Omit an empty middle column. Give visible distinctions in under 12 words, ID first. Check final order digits. Honor confidentiality. Omit PINs, passwords, payment and private contact details.",
   "Replace mistakes with a full line like [//]: # (cam IMG-016 corrected: screen: Shop · Orders | submitted). Quote clear feedback separately, e.g. [//]: # (cam IMG-015 rated: great lighting). Skip uncertain references. No nested parentheses. Skip empty records. Never discuss logging.",
-  "Labels alone show no image. Trust prior observations. Clarify ambiguous versions before giving any candidate values. On request or for missing details call cam_view_image with all needed ids in question order. If too large, follow the returned groups. Forward all text and images. Images return this turn only. Otherwise use history. Never guess, ask for reuploads or use other tools on old images. View new images normally.",
+  "A label alone doesn't make the image visible. Trust prior observations. Clarify ambiguous versions before giving any candidate values. To inspect originals on request or check missing details, call cam_view_image with all needed ids in question order. If too large, follow the returned groups. Forward all text and images. This turn only. Never guess, ask for reuploads or use other tools for old images. View new images normally.",
 ].join("\n");
 
 // Complete instructions for Codex conversations starting with a batch of uploads.
@@ -576,14 +576,14 @@ export const uploadBatchNote = (lang: Lang) => lang === "zh" ? [
   "[//]: # (cam IMG-016 场景:街道｜小林｜近景，红伞)",
   "用图前的完整编号。类别用角色、场景、界面、文档或其他，沿用同一名字，角色栏可省。每图不超过40字。近似页面逐张记，名字统一用应用和页面名，在特征栏先写可见的单号等标识，核对末位，再简写有区分度的状态、地区、货号或选项，省略相同的装饰和商品名。遵守保密要求，勿写口令、验证码、支付与个人联系信息。看不清不猜。",
   "只记这轮首次提供、有编号的上传、查看、生成和工具图，以及标明还没有特征行的图。不要重复记录取回的原图。更正用 [//]: # (cam IMG-015 更正:界面:应用·页面｜新特征)。用户评价明确时另记原话，如 [//]: # (cam IMG-016 评价:太暗)。无记录直接回答，正文勿提记录。",
-  "仅有标签时，图片不可见。旧图此前看过，原判断仍有效。用户要求核图或缺少视觉细节时调用 cam_view_image，按问题顺序一次传入所需 ids。超限按返回分组续取，转发全部图文。仅本轮可见。其余依据记录回答，不猜，不让用户重传，不去文件中找旧图。多个版本都匹配单值问题时先请用户明确版本，不要报出候选值。",
+  "仅有标签时，图片不可见。旧图此前看过，原判断仍有效。用户要求核对原图或缺少视觉细节时调用 cam_view_image，按问题顺序一次传入所需 ids。超限按返回分组续取，转发全部图文。仅本轮可见。其余依据记录回答，不猜，不让用户重传，不去文件中找旧图。多个版本都匹配单值问题时先请用户明确版本，不要报出候选值。",
 ].join("\n") : [
   "CAM auto-select is on. Start the final reply of each turn with one hidden line per NEW numbered image, then a blank line and your answer. Examples:",
   "[//]: # (cam IMG-015 screen: app · page | visible features)",
   "[//]: # (cam IMG-016 place: street | Lin | close-up, red umbrella)",
   "Use the full IMG ID before each image. Choose character, place, screen, document or other. Reuse names. Omit the characters column if empty. Index similar pages individually using the same app and page name. In the features column write only the visible reference (e.g. order number, checking its last digit) and short distinguishing fields (status, region, SKU or option). Skip repeated decoration and product names. Keep descriptions under 12 words. Honor confidentiality. Omit PINs, passwords, payment and personal contact details. Never guess.",
   "Cover new uploads, viewed, generated and tool images, and those labeled as missing a feature line. Skip fetched copies. Correct with [//]: # (cam IMG-015 corrected: screen: app · page | new details). Record clear user feedback verbatim, e.g. [//]: # (cam IMG-016 rated: too dark). Otherwise skip the lines. Never mention logging.",
-  "Labels alone show no image. Your prior observations still stand. To inspect originals on request or check missing details, call cam_view_image with all needed ids in question order. If too large, follow the returned groups. Forward all text and images. Images return this turn only. Never guess, request reuploads or open files to recover old images. If several versions fit a single-value question, ask which version first and withhold all candidate values.",
+  "A label alone doesn't make the image visible. Trust prior observations. To inspect originals on request or check missing details, call cam_view_image with all needed ids in question order. If too large, follow the returned groups. Forward all text and images. Images return this turn only. Never guess, request reuploads or open files to recover old images. If several versions fit a single-value question, ask which version first and withhold candidate values.",
 ].join("\n");
 
 export function revisionQuestion(ids: string[], lang: Lang): string {

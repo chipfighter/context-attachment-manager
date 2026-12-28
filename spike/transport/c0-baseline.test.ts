@@ -20,12 +20,20 @@ test("C0 preserves reader declarations and the new project control is app-only",
     ["en", 5841, 1771, "abbbac96e79b978d4e971c0926252110e48b5ffb1320ee058d499bebaad78192"],
     ["zh", 5921, 1757, "273208677f9535c69dfc4e9a86c288401a174e04078c499286f465f0b0654c35"],
   ]);
-  assert.deepEqual(report.declarations.map(snapshot), [
+  assert.deepEqual(report.beforeBatching.map(snapshot), [
     ["en", 6199, 1771, "d000a0dafc2da9386924af0d8708a575f7f957e7ed3817e0cba25689f213f5ff"],
     ["zh", 6269, 1757, "a0a2473f15228d19ef64f18844f646b72ff680c11254f2433694bf581752280e"],
   ]);
+  assert.deepEqual(report.declarations.map(snapshot), [
+    ["en", 6343, 1915, "e8d4634a9ee83f9a0f392cdfd30e95e496e881cd39c315fe05e89394620301fe"],
+    ["zh", 6381, 1869, "cf9621c207de0a09d2c6425a8569912e21ecedd3d755d782ff27d3740dd8f0be"],
+  ]);
   for (const [i, d] of report.beforeProjectPanel.entries()) {
-    const today = report.declarations[i];
+    const today = report.beforeBatching[i];
+    const batching = report.declarations[i];
+    assert.deepEqual(batching.names, today.names);
+    assert.deepEqual(batching.publicNames, today.publicNames);
+    assert.equal(batching.toolsArrayBytes - today.toolsArrayBytes, batching.publicArrayBytes - today.publicArrayBytes);
     assert.deepEqual(today.names.filter((name: string) => name !== "cam_panel_project"), d.names);
     assert.deepEqual(today.publicNames, d.publicNames);
     assert.equal(today.publicArrayBytes, d.publicArrayBytes);
@@ -55,13 +63,21 @@ test("C0 HTTP content including every label, tool item, image and audio byte", (
     ["mixed-later", "589e2f047ee14af2c8d15613e0bb91f2ddd025a0f54efdca92917c3fc7fb4d45"],
   ]);
   const changed = report.rows.filter((row: any) => row.sha256 !== row.baselineSha256);
-  assert.deepEqual(changed.map((row: any) => [row.name, row.sha256]), [
+  assert.deepEqual(changed.map((row: any) => [row.name, row.beforeBatchSha256]), [
     ["upload", "f57d481b8193919c7ded0d5746b0c2a0d8fe54b715e4702379b0273ce96df24a"],
     ["auto", "9f25fe290bf166a2cd4c4057b8ebe6f4b370e08890e828272a8aca537fc2179b"],
     ["pin", "7f8498f5349517519caee4773a84249f20f97ca198beb380b5f38465f3dfb40c"],
     ["unpin", "9f25fe290bf166a2cd4c4057b8ebe6f4b370e08890e828272a8aca537fc2179b"],
     ["mixed", "e87631e14e7f1704a8400e9a33b673c176cf481c6e2e451e0cd1e4adfbe41c0c"],
     ["mixed-later", "316d83cdfa03de9dc278f1b4db78aef57d1e8fe9ccc18938db457dc81bb42864"],
+  ]);
+  assert.deepEqual(changed.map((row: any) => [row.name, row.sha256]), [
+    ["upload", "e821e4296de9e448a46a39239580b6234eb32097b5847015d25de1bed3411955"],
+    ["auto", "674433cfa7324b0f175770b4bae7510db5f25a253add15f5c61b2c804173b78f"],
+    ["pin", "69fc5c16912df1966b491abe687d94b523ba787d414bc1293fdb446b48b001a4"],
+    ["unpin", "674433cfa7324b0f175770b4bae7510db5f25a253add15f5c61b2c804173b78f"],
+    ["mixed", "008711dbd8eb4d5bac71144354998f375d739f706df023d8c8ff436af85a3dd9"],
+    ["mixed-later", "ff9303ce03aa8dca77fc190bb14d95e2e1699a976b64431494cef0ddcba142e6"],
   ]);
   assert.deepEqual(report.rows.filter((row: any) => row.unchanged).map((row: any) => row.name), ["empty", "text", "wav"]);
 });
