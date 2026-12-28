@@ -3,17 +3,17 @@
   "owner": {
     "name": "chipfighter"
   },
-  "description": "Context Attachment Manager for Claude Code: earlier images go out as short placeholders instead of being sent again with every message, and the model fetches the original back by its ID.",
+  "description": "Context Attachment Manager helps Claude Code retrieve original images, review PDFs and remember design choices across conversations.",
   "plugins": [
     {
       "name": "codex-attachment-manager",
       "source": {
         "source": "url",
         "url": "https://github.com/chipfighter/context-attachment-manager.git",
-        "ref": "v0.21.3"
+        "ref": "v0.22.0"
       },
-      "description": "In Claude Code sessions with many images or PDFs, earlier images and PDFs go out as short placeholders instead of being sent again with every message; the model fetches the original, or the pages it needs, back by its ID, also after compaction, and the prompt cache keeps working.",
-      "version": "0.21.3"
+      "description": "Reopen an original image or PDF page after context compaction. Ask which design you chose and what edits are left. You can also share project media and feedback with approved agents on the same computer.",
+      "version": "0.22.0"
     }
   ]
 }

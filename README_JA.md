@@ -100,7 +100,15 @@ Codex と Claude Code は動作確認済みで、Codex と Claude Desktop には
 
 **Antigravity App** の Gemini が `read_file` で最後まで読み込んだローカルの MP3 や MP4 は、条件を満たせば次の質問で再送を省けます。Gemini が必要なファイルだけを読み直せるよう、元のパスに残してください。直接アップロードした音声や動画の扱いは変わりません。
 
-デスクトップ版の[デザイン案の引き継ぎ（プレビュー）](INSTALL.md#visual-handoff)は **Codex ↔ Claude Code** と **Codex ↔ Gemini（Antigravity App）** に限られます。両方で同じ作業フォルダーと CAM エンジンを使い、**Auto-select** をオンにしてください。現在は英語と中国語の一部の依頼に対応しています。決定内容や採用した案の PNG が必要に応じて別のモデル提供元に送信されます。会話履歴は別々に保たれ、音声や動画は引き継がれません。
+**[新しいチャットでデザインレビューを続ける](docs/projects.md#review) · v0.22.0**
+
+レビュー画面のデザイン案（PNG）を 3 枚送り、2 案目を採用。タイトルの拡大とボタンの色変更を依頼し、タイトルだけ確認済みと伝えました。新しいメインチャットで「Which version of the review page did we choose? What's left to change?」と聞くと、CAM が採用案と未対応の修正点を自動で引き継ぎます。残りは 2 案目のボタンを緑にすることです。
+
+同じ端末で同じプロジェクトフォルダーを開き、Codex、Claude Code、Gemini（Antigravity App）のいずれかで同じアカウントとプロファイルを使ってください。**Auto-select** と `handoff` は既定でオンです。英語と中国語の一部の表現に対応しています。
+
+[採用案とフィードバックを別のクライアントと共有する](docs/projects.md#share-review)には、プロジェクト管理者がクライアントごとに各アカウントとプロファイルを個別に承認します。自作の Node.js エージェントには [CAM SDK](sdk/README.md#follow-a-design-review) の組み込みも必要です。[プロジェクトライブラリ](docs/projects.md#library)では画像、音声、動画、PDF、ログのバージョンを管理できます。クライアントによっては音声は添付ファイルとしてのみ届きます。
+
+別機能の [PNG の自動引き継ぎ](INSTALL.md#visual-handoff)はライブラリがなくても既定でオンです。Codex と Claude Code、または Codex と Antigravity の間で、選択内容や画像が別のモデル提供元に送信されることがあります。
 
 | エージェント | 概要 | 対応状況 |
 |---|---|---|

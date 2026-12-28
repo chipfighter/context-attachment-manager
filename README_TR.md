@@ -47,7 +47,15 @@ For the original, call cam_view_image with "IMG-004".
 
 Codex [aynı sohbetteki ses kayıtlarını](INSTALL.md#conversation-audio) yeniden dinleyebilir. Ses ve video için ayrı ayrı izin verdiğinizde Codex [projedeki WAV dosyalarını](INSTALL.md#project-wav-files) dinleyebilir, siz de yerel panelde [kaydettiğiniz MP4 sürümlerini karşılaştırabilirsiniz](INSTALL.md#local-mp4-versions). Claude Code daha önce okuduğu PDF dosyalarından istediği sayfaları getirebilir.
 
-**[Seçilen taslağı aktarma](INSTALL.md#visual-handoff) (önizleme).** Masaüstünde yalnızca iki eşleşme desteklenir — Codex ↔ Claude Code ve Codex ↔ Gemini (Antigravity App). Her iki uygulamada da Auto-select’i açın ve aynı çalışma klasörüyle aynı CAM motorunu kullanın. CAM, İngilizce veya Çince yazılmış bazı isteklerde kararınızı ve gerekirse seçtiğiniz PNG dosyalarını diğer model sağlayıcısına iletebilir. Sohbet geçmişleri ayrı kalır. Bu aktarım ses ve video dosyalarını kapsamaz.
+**[Tasarım incelemesine yeni sohbette devam edin](docs/projects.md#review) · v0.22.0**
+
+İnceleme sayfası için üç PNG taslağı yüklediniz, ikincisini seçtiniz ve başlığın büyütülüp düğmenin yeşil yapılmasını istediniz. Başlık değişikliğini onayladıktan sonra yeni bir ana sohbet açıp “Which version of the review page did we choose? What's left to change?” diye sorun. CAM, seçiminizi ve kalan değişiklikleri otomatik olarak hatırlatır. İkinci taslakta düğmenin hâlâ yeşil yapılması gerekiyor.
+
+Aynı bilgisayarda, aynı proje klasöründe ve aynı uygulamada (Codex, Claude Code veya Antigravity App’te Gemini) aynı hesap ve profili kullanın. **Auto-select** ve `handoff` varsayılan olarak açıktır. CAM, İngilizce ve Çince yazılmış bazı ifadeleri tanır.
+
+[Seçimi ve geri bildirimleri uygulamalar arasında paylaşmak](docs/projects.md#share-review) için proje yöneticisi her kimliğe ayrı ayrı izin vermelidir. Kendi Node.js ajanlarınız için ayrıca [CAM SDK entegrasyonu](sdk/README.md#follow-a-design-review) gerekir. [Proje kitaplığı](docs/projects.md#library) görsellerin, ses ve video dosyalarının, PDF’lerin ve günlüklerin sürümlerini saklar. Bazı uygulamalar sesi yalnızca dosya eki olarak sunar.
+
+[Otomatik PNG aktarımı](INSTALL.md#visual-handoff) kitaplık olmasa da varsayılan olarak açıktır. Codex ile Claude Code veya Codex ile Antigravity arasında aktarım yapılırken seçiminiz ve görselleriniz başka bir model sağlayıcısına gönderilebilir.
 
 ## Karakter ve konuma göre göz atma paneli
 

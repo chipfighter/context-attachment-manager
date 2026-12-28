@@ -1,10 +1,10 @@
 <h1 align="center"><img src="plugin/assets/logo.png" width="36" height="36" align="absmiddle" alt=""> Context Attachment Manager (CAM)</h1>
 
-<p align="center"><b>找回原图，回听上一版配音，换个 Agent 接着做同一个项目。</b></p>
+<p align="center"><b>上次选了哪版？还有哪几处没改？换个对话，接着问。</b></p>
 
-**Context Attachment Manager（CAM）** 是 AI Agent 的多模态上下文管理插件。它在本机为素材建立索引，让 Agent 按需取回原件，减少长对话里反复发送附件的开销。
+**Context Attachment Manager（CAM）** 是运行在本机的 AI Agent 多模态上下文管理插件。它能从对话中接续选稿和反馈，并在[支持的客户端](#media)按需找回原图、回听音频、复核视频、查阅 PDF 页面和工具日志。
 
-对话压缩后，Codex 和 Claude Code 仍能找回原图。根据客户端的能力，你还可以[回听音频、复核视频、查阅 PDF 页面和工具日志](#media)。在同一项目目录里，Codex 能和 Claude Code 或 Antigravity App 里的 Gemini [交接选好的设计稿](#handoff)。
+对话压缩后，Codex 和 Claude Code 仍能找回原图。你可以在同一客户端[继续改稿](docs/projects_CN.md#review)，也可以让同一台电脑上的 Codex、Claude Code、Antigravity App 里的 Gemini 和自建 Agent [按授权共用项目素材](#handoff)。
 
 <p align="center"><b><a href="#install">安装插件</a></b> · <a href="#media">文件支持</a> · <a href="#platforms">14 个平台</a> · <a href="#sdk">接入 SDK</a> · <a href="#developers">架构图</a> · <a href="#handoff">交接演示</a> · <a href="#use-cases">适用场景</a> · <a href="#results">实测</a></p>
 
@@ -76,6 +76,16 @@ flowchart TB
 
 **桌面交接预览版**　支持 Codex ↔ Gemini（Antigravity App）和 Codex ↔ Claude Code 两组独立交接。共用项目目录和本机 CAM 引擎，开启自动选图后，两端能接续选稿记录、按需取回原图。每组最多 20 张 PNG。对话历史各自独立，音视频和 PDF 不随选稿交接。[条件与关闭方法](INSTALL.md#visual-handoff)
 
+**[换个对话接着改稿](docs/projects_CN.md#review)**　用同一账号、同一客户端打开同一项目目录，保持自动选图和交接开启。把几张 PNG 按顺序一起发给 Agent，像平常一样沟通。
+
+> **选稿时**　审核页就定第二版。标题放大一点，按钮改成绿色，列表行距加宽。<br>
+> **核对后**　标题已经放大了，这一项我确认完成了。<br>
+> **新开对话**　审核页最后定的是哪版？还剩哪些修改没做？
+
+这时应该能答出**选了第二版，还要把按钮改成绿色、加宽行距**。CAM 可以识别中英文中明确的选择和反馈。助手说改好了，先标成待核对，等你确认才算完成。无需手动维护清单，连续 7 天没有改动的本地续接记录会过期。[免账号试用](docs/projects_CN.md#review)
+
+**[同一项目，四端协作](docs/projects_CN.md#share-review)**　打开 `cam project` 给各端授权一次。选稿和反馈单独授权，图片、PDF 页面、音视频片段和日志行段也能按需共享。平时可以关掉面板，直接和 Agent 对话。[各端实际能收到什么](docs/projects_CN.md#clients)
+
 <details>
 <summary>技术原理 · 如何保留原图、减少重复上传？</summary>
 
@@ -122,7 +132,9 @@ https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
 | **Codex 项目文件** | 用支持的 Astra 模型试听和对比 [PCM16 WAV 配音](INSTALL.md#project-wav-files)，在本地面板保存并对比 [MP4 版本](INSTALL.md#local-mp4-versions)。两项需分别授权。让模型看片段仍属实验功能，默认关闭。 |
 | **Claude Code** | 找回原图，或从已完整读过的 PDF 中按页取回表格、图注和脚注。 |
 | **Antigravity App 中的 Gemini** | 用 `read_file` 完整读过符合条件的[本地 MP3 和 MP4](INSTALL.md#google-antigravity-app) 后，可按原路径重读。直接上传的文件沿用原有处理。 |
-| **Your Agent** | 用 [Node.js SDK](#sdk) 把原图接入自己的工作流。同一进程里，共享授权任务的 Agent 可以接续选稿并取回原图。 |
+| **Your Agent** | 用 [Node.js SDK](#sdk) 在进程内管理原图，或接入同一台电脑上的项目库，按授权接续选稿和反馈。 |
+
+即使模型能直接理解音频和视频，它能核对什么，仍取决于客户端实际发了什么。视频抽帧不带声音，客户端把 WAV 存到本地也不等于模型听到了。CAM 负责保留素材版本，让获准的客户端按需读取对应片段。
 
 <a name="controls"></a>
 
@@ -152,7 +164,7 @@ https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
 
 ## 用 Node.js SDK 让自建 Agent 找回原图
 
-**CAM SDK · 预览版**　分镜 Agent 记录你选定的角色设定图和视频关键帧，同一任务里的审片 Agent 就能一次取回这两张原图。SDK 在进程内运行，宿主负责授权、保留历史和安排交接。
+**[CAM SDK 0.2.0](sdk/README.md)**　用 `createCAM()` 在进程内管理历史图片，用 `connectProject()` 连接本机项目库。宿主接入 `turn.review()` 后，已授权的 Agent 可跨会话接续选稿和修改意见。[下载 SDK](https://github.com/chipfighter/context-attachment-manager/releases/download/v0.22.0/context-attachment-manager-sdk-0.2.0.tgz)
 
 从完整源码仓库的根目录开始。需要 Node.js 24+ 和 ESM。示例模拟两个模型服务，无需 API 密钥。
 

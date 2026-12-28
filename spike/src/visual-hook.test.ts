@@ -95,7 +95,11 @@ test("a late completion after resume cannot clear the replacement session's prom
   await prompt(next);
   await send("turn.start", { turnId: randomUUID() });
   await send("turn.complete", { turnId });
-  assert.deepEqual(events, [expected(id, "prompt", old), expected(session.id, "prompt", next)]);
+  assert.deepEqual(events, [expected(id, "prompt", old),
+    { url: engine + "/__cam/claude/fetch", method: "POST",
+      headers: { "content-type":"application/json", "x-cam-panel":"1" },
+      body: { op: "end", owner: id, session: id } },
+    expected(session.id, "prompt", next)]);
 });
 
 test("Claude clears the old and replacement sessions and never reopens a cleared session or fork", async () => {

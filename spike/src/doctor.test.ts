@@ -90,6 +90,10 @@ test("doctor checks signed routes locally, uses the separate routing port and de
   assert.match(broken, /invalid local route/);
   assert.match(broken, /different versions/);
   assert.doesNotMatch(broken, /private|https?:|00000000/);
+  health.version = "1.2.3-preview.4";
+  assert.match(await doctor(port, "en"), /1\.2\.3-preview\.4/);
+  health.version += "-private";
+  assert.doesNotMatch(await doctor(port, "en"), /private/);
 });
 
 test("doctor distinguishes unmanaged settings, orphan NO_PROXY, malformed configuration and directory conflicts", async (t) => {

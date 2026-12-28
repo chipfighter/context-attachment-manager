@@ -27,7 +27,15 @@
 
 **Codex** può [riascoltare un audio della conversazione](INSTALL.md#conversation-audio). Con autorizzazioni separate per ciascun formato, Codex può [ascoltare i file WAV del progetto](INSTALL.md#project-wav-files) e tu puoi [confrontare le versioni di un video MP4](INSTALL.md#local-mp4-versions) nel pannello locale. **Claude Code** può consultare singole pagine di un PDF già letto.
 
-Su desktop, il [passaggio delle bozze tra agenti](INSTALL.md#visual-handoff) è disponibile in anteprima solo per **Codex ↔ Claude Code** e **Codex ↔ Gemini (Antigravity App)**. Se usi la stessa cartella di lavoro e lo stesso motore CAM, l’altro agente può verificare quale versione hai scelto e recuperare il PNG corrispondente quando serve. Questa versione riconosce solo alcune richieste in inglese o in cinese. Le cronologie restano separate e gli agenti non si scambiano file audio o video.
+**[Riprendere la revisione di un design in una nuova chat](docs/projects.md#review) · v0.22.0**
+
+Hai caricato tre bozze della pagina di revisione in PNG, scelto la seconda e chiesto di ingrandire il titolo e rendere verde il pulsante. Hai già approvato il nuovo titolo. Apri una nuova chat principale e chiedi «Which version of the review page did we choose? What's left to change?» CAM recupera automaticamente la scelta e le modifiche in sospeso. Nella seconda bozza resta da colorare di verde il pulsante.
+
+Usa lo stesso computer, la stessa cartella del progetto e lo stesso account e profilo in Codex, Claude Code o Gemini (Antigravity App). **Auto-select** e `handoff` sono attivi per impostazione predefinita. CAM riconosce alcune richieste in inglese e cinese.
+
+Per [condividere la scelta e i commenti tra applicazioni](docs/projects.md#share-review), chi gestisce il progetto deve autorizzare ogni identità separatamente, compresi gli agenti Node.js che integrano l’[SDK di CAM](sdk/README.md#follow-a-design-review). La [libreria del progetto](docs/projects.md#library) conserva le versioni di immagini, audio, video, PDF e file di log. Alcuni client forniscono l’audio solo come allegato.
+
+Il [passaggio automatico dei PNG](INSTALL.md#visual-handoff) è attivo per impostazione predefinita anche senza libreria tra Codex e Claude Code o tra Codex e Antigravity e può inviare la scelta e le immagini a un altro fornitore di modelli.
 
 ## Per iniziare in tre passaggi
 

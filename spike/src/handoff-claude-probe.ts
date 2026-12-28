@@ -137,7 +137,7 @@ function replay(requests: Json[], key: Buffer, session: string, id: string, ids:
 // Shared with the local image-fetch probe. Both clients use disposable homes and loopback only.
 export const fixture = { tool, key, text, blocks, sendMessage, transcript };
 
-export async function startFixture(home: string, mock: ReturnType<typeof createServer>, lang: "zh" | "en") {
+export async function startFixture(home: string, mock: ReturnType<typeof createServer>, lang: "zh" | "en", enginePreload?: URL) {
   const cwd = join(home, "project");
   mock.on("connect", (_req, socket) => socket.destroy());
   const bound = async (server: typeof mock) => {
@@ -170,7 +170,8 @@ export async function startFixture(home: string, mock: ReturnType<typeof createS
     const plugin = prepare(home, port, env);
     const observer = new URL("./handoff-claude-observer.ts", import.meta.url).href;
     const lifecycle = join(home, "hooks.jsonl");
-    engine = spawn(process.execPath, ["--import", observer, join(repo, "plugin/src/proxy.ts"), "--port", String(port), "--stay"],
+    const preload = enginePreload ? ["--import", enginePreload.href] : [];
+    engine = spawn(process.execPath, ["--import", observer, ...preload, join(repo, "plugin/src/proxy.ts"), "--port", String(port), "--stay"],
       { cwd, env: { ...env, CAM_HANDOFF_PROBE_LOG: lifecycle }, windowsHide: true, stdio: ["ignore", "ignore", "inherit"] });
     for (let i = 0; ; i++) {
       assert(engine.exitCode === null && i < 100, "isolated engine failed to start");

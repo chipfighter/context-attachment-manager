@@ -2,6 +2,33 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.22.0] - 2026-12-28
+
+Pick a draft, ask for edits and confirm what's done in chat. Open a new conversation in the same project and ask which version you chose and what still needs work. For a walkthrough, see [Continue a design review](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.0/docs/projects.md#review) or [中文指南](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.0/docs/projects_CN.md#review).
+
+### Design reviews in chat
+
+- CAM can recover explicit choices and feedback from supported English and Chinese conversations with verifiable PNGs. Use the same account, client and project folder with Auto-select and handoff enabled. You can do this without creating a project library.
+- A newer upload does not replace the selection. Edits stay attached to their original draft. An assistant's report is marked for verification until the user confirms it. Specific choices can be changed, withdrawn or left undecided.
+- The client receives a short recap first. Asking for a visual detail lets it retrieve the relevant original. Ambiguous matches can be left unanswered. The local review index expires after seven days without a change. `cam handoff off` disables automatic desktop reviews and the existing PNG handoff.
+- Treat reviews as local reminders. They do not certify that a file was edited. A missing source, changed identity, unsupported upload or unfamiliar wording may prevent recovery.
+
+### Same-machine projects
+
+- Save versions in a local project and name the one you chose. A later upload leaves the decision intact. Compare versions in a browser or ask an approved agent to check the choice from a new session.
+- Use `cam project` to open a project. Approve each client, set an expiry and share only the versions, pages, lines or time ranges it needs. Optionally collect stable files from `CAM-Inbox` on Windows and Linux. Use `cam project off` to revoke access and stop collection.
+- Connect Codex, Claude Code, Gemini in Antigravity App and a custom Node.js agent. The [SDK 0.2.0 archive](https://github.com/chipfighter/context-attachment-manager/releases/download/v0.22.0/context-attachment-manager-sdk-0.2.0.tgz) includes `connectProject()` and `turn.review()`. The bridge runs with a local CAM installation. See the [SDK guide](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.0/sdk/README.md).
+- A separate, opt-in review permission controls which clients can receive feedback. Publishing an automatically selected PNG requires additional write and image publication permissions. Project access starts off. The existing automatic PNG handoff uses its own controls.
+- Shared files and feedback may reach the approved client's model provider. Delivery varies by client. Claude Code can save a WAV locally without sending playable audio to the model. Revocation cannot recall copies already delivered.
+
+### More reliable tools and installation
+
+- Keep the MCP connection alive if an engine check fails or Codex removes a running plugin's cache. A missing optional module no longer takes the basic tools offline. Restart the client to replace a connection that was already closed.
+- A Git checkout installed with `cam install` registers a snapshot, so switching branches in that checkout no longer changes the registered package. Existing development installs need to migrate with an explicit install.
+- Repeated original-image reads in a single review or handoff turn use the same loop checks as other supported readers. Transport retries do not count as new requests. An explicit request to verify an original takes precedence over answering from notes.
+- On Windows, `cam install` can reuse an enabled local plugin when Codex already has the requested version and every packaged file matches. This avoids replacing a locked directory and still runs the plugin self-test.
+- Allow more time for the engine to start when WSL loads the plugin from a Windows drive under `/mnt`. Local request timeouts are unchanged.
+
 ## [0.21.3] - 2026-12-27
 
 Codex can compare recently replayed clips together. If it gets stuck asking for the same material, CAM can stop sending extra copies and return a short status.

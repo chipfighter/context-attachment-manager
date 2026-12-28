@@ -38,6 +38,7 @@ type Context = Omit<WsContext, "turnId" | "calls" | "generated" | "featureAfterT
   audioHttp?: (turnId: string, request: Json) => boolean | Promise<boolean>;
   audioWs?: WsAudio;
   audioUsage?: (counts: { inputTokens: number | null; cachedTokens: number | null }) => void;
+  projectTurn?: (turnId: string) => void;
   handoff?: (turnId: string, json: Json, delta: boolean, available: number) => Promise<Offer | null>;
   rebaseFirstImage?: boolean; guardToolImages?: boolean; preview?: WsPreview;
 };
@@ -146,6 +147,8 @@ export class WsTurn {
       fullLimit: fullLimit === undefined ? undefined : fullLimit - warmBytes,
       stageReplay: (save: () => void) => { confirm = save; },
       confirmedOnly, checkOmissions: large?.check.verify, replayLimit: production ? base : undefined };
+    if (!price && nativeOwner(this.ctx.threadId,meta,turnId) && nativeOwner(this.ctx.threadId,turn,turnId))
+      this.ctx.projectTurn?.(turnId);
     const rewrite = () => rewriteWsPayload(source, ctx, delta ? prev?.prefix : undefined);
     let out = rewrite();
     let waited = 0;

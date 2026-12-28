@@ -1,5 +1,5 @@
 // Purpose: v0.11 — keeps the plugin's three layers apart (docs/history/v0.11/plan.md 3.6). The core imports only the core;
-// the panel only the core; a request-format translator (adapters/protocols) the core and other translators; a
+// the panel modules can share UI helpers and use the core; a request-format translator can use the core and other translators; a
 // platform (adapters/<name>) the core, the translators and its own files, and the panel when it shows one (Codex
 // desktop, Claude Desktop). Files at the top of plugin/src are the entry points and the engine's lifecycle; they may
 // import anything.
@@ -29,6 +29,7 @@ export function layerOf(file: string): Layer {
 export function allowed(from: Layer, to: Layer): boolean {
   if (from === "top") return true;
   if (to === "core") return true;
+  if (from === "panel") return to === "panel";
   if (from === "protocols") return to === "protocols";
   if (from.startsWith("adapter:")) return to === "protocols" || to === "panel" || to === from;
   return false;
@@ -61,6 +62,9 @@ test("layers: each folder is the layer the plan says", () => {
   assert.equal(layerOf("proxy.ts"), "top");
   assert.equal(allowed("core", "panel"), false);
   assert.equal(allowed("panel", "adapter:codex"), false);
+  assert.equal(allowed("panel", "panel"), true);
+  assert.equal(allowed("panel", "protocols"), false);
+  assert.equal(allowed("panel", "top"), false);
   assert.equal(allowed("adapter:claude", "adapter:codex"), false);
   assert.equal(allowed("adapter:claude", "protocols"), true);
   assert.equal(allowed("protocols", "adapter:codex"), false);

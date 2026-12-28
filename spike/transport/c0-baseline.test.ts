@@ -9,18 +9,27 @@ const script = fileURLToPath(new URL("./c0-baseline.ts", import.meta.url));
 const report = JSON.parse(execFileSync(process.execPath, [script], { encoding: "utf8", windowsHide: true, timeout: 30000 }));
 const rows = Object.fromEntries(report.rows.map((row: { name: string }) => [row.name, row]));
 
-test("C0 preserves declarations apart from the reader instructions, nonempty image ids and audio tool", () => {
+test("C0 preserves reader declarations and the new project control is app-only", () => {
   assert.equal(report.installed, null);
   const snapshot = (d: any) => [d.lang, d.toolsArrayBytes, d.publicArrayBytes, d.sha256];
   assert.deepEqual(report.baselineDeclarations.map(snapshot), [
     ["en", 4872, 802, "8465f4f5f70f8d741f2c75c14c651c29e3bf1bd562288eda0aa76ddb77bd6336"],
     ["zh", 4975, 811, "4cf014a0b6edf0f968f96e4ee7f5622044c03843e72d97a64d52adc0bbd489ed"],
   ]);
-  assert.deepEqual(report.declarations.map(snapshot), [
+  assert.deepEqual(report.beforeProjectPanel.map(snapshot), [
     ["en", 5841, 1771, "abbbac96e79b978d4e971c0926252110e48b5ffb1320ee058d499bebaad78192"],
     ["zh", 5921, 1757, "273208677f9535c69dfc4e9a86c288401a174e04078c499286f465f0b0654c35"],
   ]);
-  for (const [i, d] of report.declarations.entries()) {
+  assert.deepEqual(report.declarations.map(snapshot), [
+    ["en", 6199, 1771, "d000a0dafc2da9386924af0d8708a575f7f957e7ed3817e0cba25689f213f5ff"],
+    ["zh", 6269, 1757, "a0a2473f15228d19ef64f18844f646b72ff680c11254f2433694bf581752280e"],
+  ]);
+  for (const [i, d] of report.beforeProjectPanel.entries()) {
+    const today = report.declarations[i];
+    assert.deepEqual(today.names.filter((name: string) => name !== "cam_panel_project"), d.names);
+    assert.deepEqual(today.publicNames, d.publicNames);
+    assert.equal(today.publicArrayBytes, d.publicArrayBytes);
+    assert.equal(today.toolsArrayBytes - d.toolsArrayBytes, i === 0 ? 358 : 348);
     const original = report.baselineDeclarations[i];
     assert.deepEqual(d.names, [...original.names, "cam_read_audio"]);
     assert.deepEqual(d.publicNames, ["cam_view_image", "cam_read_log", "cam_read_audio"]);
@@ -47,12 +56,12 @@ test("C0 HTTP content including every label, tool item, image and audio byte", (
   ]);
   const changed = report.rows.filter((row: any) => row.sha256 !== row.baselineSha256);
   assert.deepEqual(changed.map((row: any) => [row.name, row.sha256]), [
-    ["upload", "14ea3dadd159ef3832882d2395c4051540f3e5bcbf46ce79de85f3f11152f189"],
-    ["auto", "8d95638f411385fd2cf114b868fe359884d2dcb816044e069ec9e8a01cc4076e"],
-    ["pin", "08b28bdf0ce49829c0356d1407133c94601bac163c7e95a3b553d08f843c2aa1"],
-    ["unpin", "8d95638f411385fd2cf114b868fe359884d2dcb816044e069ec9e8a01cc4076e"],
-    ["mixed", "f1d15051e29b3a4910604c9a5f2fc09890d34b2aca21bb82e7c49a48db958933"],
-    ["mixed-later", "9f804758af55ddba456cafb2e03f96dae4800dda755aced240704f4d0d189fcf"],
+    ["upload", "f57d481b8193919c7ded0d5746b0c2a0d8fe54b715e4702379b0273ce96df24a"],
+    ["auto", "9f25fe290bf166a2cd4c4057b8ebe6f4b370e08890e828272a8aca537fc2179b"],
+    ["pin", "7f8498f5349517519caee4773a84249f20f97ca198beb380b5f38465f3dfb40c"],
+    ["unpin", "9f25fe290bf166a2cd4c4057b8ebe6f4b370e08890e828272a8aca537fc2179b"],
+    ["mixed", "e87631e14e7f1704a8400e9a33b673c176cf481c6e2e451e0cd1e4adfbe41c0c"],
+    ["mixed-later", "316d83cdfa03de9dc278f1b4db78aef57d1e8fe9ccc18938db457dc81bb42864"],
   ]);
   assert.deepEqual(report.rows.filter((row: any) => row.unchanged).map((row: any) => row.name), ["empty", "text", "wav"]);
 });

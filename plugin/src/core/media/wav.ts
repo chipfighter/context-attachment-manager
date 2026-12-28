@@ -15,7 +15,7 @@ function check(ok: unknown): asserts ok {
   if (!ok) throw new Error("Invalid or unsupported mono/stereo 16-bit PCM WAV");
 }
 
-function format(fmt: Buffer) {
+export function pcm16Format(fmt: Buffer) {
   check(fmt.length >= 16);
   const codec = fmt.readUInt16LE(0), channels = fmt.readUInt16LE(2), rate = fmt.readUInt32LE(4);
   const stride = channels * 2;
@@ -57,7 +57,7 @@ function parse(raw: Buffer) {
     }
   }
   check(fmt && pcm);
-  const { rate, channels } = format(fmt);
+  const { rate, channels } = pcm16Format(fmt);
   const frames = pcm.length / (channels * 2);
   check(Number.isInteger(frames));
   if (frames > rate * MAX_SECONDS) throw new Error("WAV exceeds 70 minutes");

@@ -39,6 +39,7 @@
 | [Codex 区分同一订单的不同版本](validation/retrieval/README_CN.md#同一订单的三个版本) | 另用 24 张图，在未压缩和主动压缩后各试一次。Codex 先确认批次，再只取回第 11 张。 |
 | [Codex 增量传输](validation/transport/README_CN.md)和[压缩清单](validation/transport/stable-index_CN.md) | 传输对照两边都启用 CAM。清单对照只有一对会话。上传量、缓存命中和回答质量需分别看。 |
 | [Codex 与 Antigravity App 中的 Gemini](validation/handoff/antigravity_CN.md) | Windows 上用真实模型，通过 App 的会话接口双向交接选稿和核对原图。 |
+| [本机项目协作与选稿续接](validation/handoff/projects_CN.md) | 核对四种客户端、12 个有向组合、选稿与并发冲突。分别记录真实 Codex、Gemini、模拟 Claude 回复与自建 Agent 的验证边界。 |
 | [Codex 与 Claude Code](validation/handoff/integration_CN.md) | 使用真实 Codex 模型、真实 Claude Code 客户端和模拟的 Claude 回复。验证了工具调用和图片送达，尚未验证该场景下 Claude 模型能否自主选对图。 |
 
 [SDK 示例](../sdk/examples/orders.mjs)使用模拟服务。[独立宿主接入验证](https://github.com/chipfighter/context-attachment-manager/blob/v0.19.0/eval/production/README_CN.md#换-agent串图和接入成本)用宿主提供的订单描述和真实 Codex 模型取图，未测自动写特征。
