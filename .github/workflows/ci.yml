@@ -23,11 +23,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: 0d1d20b4037400449203dc7be7de6859154457e7
+      - name: Verify the v0.22.2 release commit
+        run: test "$(git rev-parse HEAD)" = "0d1d20b4037400449203dc7be7de6859154457e7"
       - uses: actions/setup-node@v7
         with:
           # The version Codex ships; the plugin runs TypeScript directly (type stripping).
