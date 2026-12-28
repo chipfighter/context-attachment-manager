@@ -111,7 +111,7 @@ curl -fsSL https://github.com/chipfighter/context-attachment-manager/releases/la
 
 The command installs the plugin with Codex's own command line and points Codex at the plugin's local engine. Restart Codex afterwards. Run it again later to upgrade.
 
-The GitHub release installers target the release commit. For this version, [v0.22.3](https://github.com/chipfighter/context-attachment-manager/releases/tag/v0.22.3) also provides **Source code (zip)** for the terminal commands below. Extracting the source alone leaves your installation unchanged.
+The GitHub release installers target the release commit. For this version, [v0.22.4](https://github.com/chipfighter/context-attachment-manager/releases/tag/v0.22.4) also provides **Source code (zip)** for the terminal commands below. Extracting the source alone leaves your installation unchanged.
 
 What it changes in Codex:
 

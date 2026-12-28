@@ -277,5 +277,7 @@ test("a historical fetch label alone does not show a visible image", () => {
     assert.match(note("en"), /A label alone doesn't make the image visible/);
     assert.match(note("zh"), /用户要求核对原图或缺少视觉细节时调用 cam_view_image/);
     assert.match(note("en"), /inspect originals .*call cam_view_image/);
+    assert.match(note("zh"), /超限按.*分组续取，转发全部图文/);
+    assert.match(note("en"), /follow the returned groups\. Forward all text and images/);
   }
 });

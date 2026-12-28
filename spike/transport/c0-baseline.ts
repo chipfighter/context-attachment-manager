@@ -93,7 +93,15 @@ async function run(src: string, installed = false) {
   const declarations = languages.map(lang => measure(lang, toolsFor(lang)));
   // This control is app-only. Keep the previous wire snapshot independent
   // so a new panel action cannot hide an unrelated model-facing change.
-  const prior = languages.map(lang => toolsFor(lang).filter(t => t.name !== "cam_panel_project"));
+  const previous = languages.map(lang => {
+    const tools = toolsFor(lang);
+    if (!installed) tools.find(t => t.name === "cam_view_image")!.description = lang === "zh"
+      ? "按顺序一次取回本轮需要的图，如 IMG-004。IMG 与 REF 分批。Code Mode 按原顺序转发每个 text 和 image 块，保留编号及缺项。"
+      : "Fetch omitted images together in order for this turn. Keep IMG and REF batches separate. In Code Mode forward every text and image block in order, including IDs and missing items.";
+    return tools;
+  });
+  const beforeBatching = languages.map((lang, i) => measure(lang, previous[i]));
+  const prior = previous.map(tools => tools.filter(t => t.name !== "cam_panel_project"));
   const beforeProjectPanel = languages.map((lang, i) => measure(lang,prior[i]));
   const legacy = languages.map((lang, i) => installed ? prior[i] : c0Tools(lang, prior[i]));
   const baselineDeclarations = languages.map((lang, i) => measure(lang, legacy[i].filter(t => t.name !== "cam_read_audio")));
@@ -147,10 +155,14 @@ async function run(src: string, installed = false) {
         zstdInputBytes: compressed.length, zstdOutputBytes: encoded.body.length,
         sha256: hash(body), historyBytes: Buffer.byteLength(history), dataBytes: storage(dataRoot),
         ws: audio ? "media requires HTTP" : null };
-      // Keep actual measurements. Reverse just the two intentional changes
-      // in the English retrieval instructions. No media or other fields
-      // are reserialized for the byte-for-byte comparison with 0.20.0.
-      const prior = installed ? body : Buffer.from(body.toString()
+      // Reverse only the two reviewed prompt strings. Keep the previous
+      // release and the original 0.20.0 hashes as independent checks.
+      const beforeBatch = installed ? body : Buffer.from(body.toString()
+        .replace("A label alone doesn't make the image visible. Trust prior observations. Clarify ambiguous versions before giving any candidate values. To inspect originals on request or check missing details, call cam_view_image with all needed ids in question order. If too large, follow the returned groups. Forward all text and images. This turn only. Never guess, ask for reuploads or use other tools for old images. View new images normally.",
+          "A label alone doesn't make the image visible. You saw omitted images earlier. Trust prior observations. Clarify ambiguous versions before giving any candidate values. To inspect originals on request or check missing details, call cam_view_image once with all needed ids in question order. Originals return this turn only. Otherwise use history. Never guess, request reuploads or use other tools for old images. View new images normally.")
+        .replace("A label alone doesn't make the image visible. Trust prior observations. To inspect originals on request or check missing details, call cam_view_image with all needed ids in question order. If too large, follow the returned groups. Forward all text and images. Images return this turn only. Never guess, request reuploads or open files to recover old images. If several versions fit a single-value question, ask which version first and withhold candidate values.",
+          "A label alone doesn't make the image visible. You saw omitted images earlier and your observations still stand. For an explicit request to inspect originals or for missing visual detail, call cam_view_image with all needed ids together in question order. Originals return this turn only. Otherwise use prior observations. Never guess, request reuploads or open files to recover omitted images. When several versions fit a single-value question, ask which version first and withhold all candidate values."));
+      const prior = installed ? body : Buffer.from(beforeBatch.toString()
         .replace("Trust prior observations. Clarify ambiguous versions before giving any candidate values. To inspect originals on request or check missing details, call cam_view_image once with all needed ids in question order. Originals return this turn only. Otherwise use history. Never guess, request reuploads or use other tools for old images.",
           "Trust prior observations. Use sufficient history directly. Clarify ambiguous versions before giving any candidate values. Only for missing visual detail call cam_view_image once with all needed ids in question order. Originals return for this turn only. Never guess, request reuploads or use other tools to reopen omitted images.")
         .replace("For an explicit request to inspect originals or for missing visual detail, call cam_view_image with all needed ids together in question order. Originals return this turn only. Otherwise use prior observations.",
@@ -159,7 +171,7 @@ async function run(src: string, installed = false) {
       const baseline = prior.equals(body) ? row : { ...row, sha256: hash(prior),
         outputBytes: prior.length, zstdOutputBytes: zstdCompressSync(prior).length };
       baselineRows.push(baseline);
-      rows.push({ ...row, baselineSha256: baseline.sha256 });
+      rows.push({ ...row, beforeBatchSha256: hash(beforeBatch), baselineSha256: baseline.sha256 });
     }
   }
 
@@ -187,7 +199,7 @@ async function run(src: string, installed = false) {
     zstdOutputBytes: rows.reduce((sum, r) => sum + r.zstdOutputBytes, 0),
     peakZstdOutputBytes: Math.max(...rows.map(r => r.zstdOutputBytes)),
   };
-  return { report: { version: versionOf(), build: buildOf(), summary, declarations, beforeProjectPanel, baselineDeclarations, rows },
+  return { report: { version: versionOf(), build: buildOf(), summary, declarations, beforeBatching, beforeProjectPanel, baselineDeclarations, rows },
     baselineRows, withAudio };
 }
 
