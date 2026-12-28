@@ -1,10 +1,10 @@
 <h1 align="center"><img src="plugin/assets/logo.png" width="36" height="36" align="absmiddle" alt=""> Context Attachment Manager (CAM)</h1>
 
-<p align="center"><b>Find the original screenshot. Replay an earlier take. Pick up the same project in another AI agent.</b></p>
+<p align="center"><b>Which draft did we pick? What still needs work? Ask in a new chat.</b></p>
 
-**Context Attachment Manager (CAM)** manages multimodal context for AI agents. It keeps a local index so long conversations can refer back to earlier material without sending every attachment on every turn.
+**Context Attachment Manager (CAM)** is a local multimodal context manager for AI agents. It follows design choices and feedback in your conversations and retrieves earlier images, audio, video, PDF pages and tool logs on demand in [supported clients](#media).
 
-Codex and Claude Code can retrieve original images after context compaction. [Review audio, video, PDFs and logs](#media) in supported clients. In the same project folder, [hand off selected designs](#handoff) between Codex and Claude Code or Gemini in Antigravity App.
+Codex and Claude Code can retrieve original images after context compaction. [Continue a design review](docs/projects.md#review) in the same client or [share selected project files](#handoff) across Codex, Claude Code, Gemini in Antigravity App and your own Node.js agent on one computer.
 
 <p align="center"><b><a href="#install">Install</a></b> · <a href="#media">File support</a> · <a href="#platforms">14 platforms</a> · <a href="#sdk">SDK</a> · <a href="#developers">Architecture</a> · <a href="#handoff">Handoff demo</a> · <a href="#use-cases">Use cases</a> · <a href="#results">Tests</a></p>
 
@@ -76,7 +76,15 @@ Yes. Pick version 7 in Codex, then open the same project in Antigravity App. Wit
 
 **Desktop handoff preview** · Codex ↔ Gemini in Antigravity App and Codex ↔ Claude Code share design decisions and requested originals. Use the same project folder and local CAM engine with Auto-select on. Each eligible set supports up to 20 PNGs. Chat histories stay separate. Audio, video and PDFs stay outside the handoff. [Setup, limits and opt-out](INSTALL.md#visual-handoff)
 
-**[Same-machine projects · source preview](docs/projects.md)** · You picked the blue design on Monday and tried a red one on Tuesday. Ask a new session to open the version you picked. Share specific images, PDF pages, audio or video excerpts and log lines with approved Codex, Claude Code, Gemini in Antigravity or Node.js agents. Each client needs access. This opt-in feature is separate from automatic PNG handoff and requires a checkout newer than v0.21.3.
+**[Pick up a design review in a new chat](docs/projects.md#review)** · With Auto-select and handoff on, use the same account, client and project folder. Upload the PNG drafts together, then talk normally.
+
+> **You**　Use the second version of the review page. Make the title bigger, turn the button green and add more space between rows.<br>
+> **You, later**　I've checked the larger title. That change is done.<br>
+> **You, in a new chat**　Which version of the review page did we settle on? What edits are still outstanding?
+
+The answer should be **version 2, with two edits left**. CAM can match direct choices and feedback in English and Chinese. An agent's own report stays unconfirmed until you accept it. No board to update. The local index expires after seven days without a change. [Try the offline demo](docs/projects.md#review)
+
+**[Share a project across four clients](docs/projects.md#share-review)** · Open `cam project` once to grant each participant access. Approve chat selections and feedback separately from images, PDF pages, audio or video excerpts and log lines. You can close the panel and work in chat. [What each client receives](docs/projects.md#clients)
 
 <details>
 <summary>How CAM keeps originals available and reduces repeat uploads</summary>
@@ -124,7 +132,9 @@ https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
 | **Codex project files** | Compare [PCM16 WAV takes](INSTALL.md#project-wav-files) with a supported Astra model. Save and compare [MP4 versions](INSTALL.md#local-mp4-versions) in the local panel. WAV and MP4 need separate grants. Sending video clips to the model is experimental and off by default. |
 | **Claude Code** | Fetch an original image or check a specific page of a PDF the agent has already read in full. |
 | **Gemini in Antigravity App** | Reopen eligible [local MP3 and MP4 files](INSTALL.md#google-antigravity-app) by path after a full `read_file`. Direct uploads are unchanged. |
-| **Your Agent** | Use the [Node.js SDK](#sdk) to share an image catalog and selected originals across agents working on one authorized task in the same process. |
+| **Your Agent** | Use the [Node.js SDK](#sdk) to retrieve images in one process or connect to the same local project and follow an approved design review. |
+
+A model may understand audio and video directly. What it can check in a particular chat depends on what the client sends. A video frame carries no sound. A WAV saved on disk may never reach the model. CAM keeps the version and lets an authorized client request the part it needs.
 
 <a name="controls"></a>
 
@@ -154,7 +164,7 @@ From a source checkout, run `./cam stats` on macOS or Linux, or `.\cam.cmd stats
 
 ## Add image retrieval to your agent with the Node.js SDK
 
-**CAM SDK · Preview** · Have a storyboard agent record which character sheet and video keyframe you chose. A review agent can retrieve both originals in one call. The SDK runs in your process. Your host controls access, stores the history and coordinates handoffs.
+**[CAM SDK 0.2.0](sdk/README.md)** · Use `createCAM()` for in-process image history. Use `connectProject()` for a shared local project and `turn.review()` to follow a selection and its edits across approved sessions. [Download the SDK](https://github.com/chipfighter/context-attachment-manager/releases/download/v0.22.0/context-attachment-manager-sdk-0.2.0.tgz)
 
 Run the two-provider example from a full checkout with Node.js 24+ and ESM. It simulates both providers and needs no API key.
 

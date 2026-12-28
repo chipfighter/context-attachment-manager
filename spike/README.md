@@ -27,6 +27,16 @@ node sdk/node_modules/typescript/bin/tsc --project spike/tsconfig.json --typeRoo
 
 `src/*.test.ts` 会漏掉 `transport/` 下的测试。完整回归用上面的递归命令。改 SDK 分发时另在 [sdk](../sdk/) 安装开发依赖并运行 `npm run test:pack`。安装和升级另有[插件冒烟测试](src/plugin-smoke.ts)与[安装脚本冒烟测试](src/scripts-smoke.ts)，依赖外部 CLI 和环境，不能用单元测试代替。
 
+### Codex 安装与重连
+
+[正式安装脚本](../INSTALL.md#one-command)按发布提交安装。Git 工作树下执行 [`cam install`](../INSTALL.md#install-from-local-source) 会注册插件和市场清单的快照，解压目录则直接注册本地路径。两者都会修改当前 Codex 安装。只做离线回归时，从仓库根目录运行以下测试即可。
+
+```sh
+node --test --test-concurrency=1 spike/src/local-marketplace.test.ts spike/src/plugin-server-lifetime.test.ts
+```
+
+[本地市场测试](src/local-marketplace.test.ts)用临时目录和模拟 CLI 核对快照隔离、迁移、降级拒绝及失败回滚。[插件进程测试](src/plugin-server-lifetime.test.ts)用模拟引擎响应核对旧缓存消失、探测失败和新引擎注册。已加载的取图工具仍可用时，面板或项目工具可能已无法加载。实际升级后需完全退出并重启客户端，再核对工具列表。
+
 排查 Codex 重试时，先用[请求索引测试](src/codex-request-index.test.ts)核对发出的历史范围。若完整请求正确，差异只出现在增量传输或断线后，再查 [WebSocket 测试](src/codex-ws.test.ts)和传输回放。
 
 ### 对话音频与项目媒体
@@ -51,16 +61,33 @@ node sdk/node_modules/typescript/bin/tsc --project spike/tsconfig.json --typeRoo
 
 ### 本机项目协作
 
-从仓库根目录运行。默认使用临时项目、合成文件和注入的客户端身份。无需账号或云端额度。
+从仓库根目录运行。默认使用临时项目、合成文件和注入的客户端身份。无需账号或云端额度。[离线演示](../docs/projects_CN.md#demo)用两个 SDK 会话演示覆盖文件、找回原稿和撤权。
 
 ```sh
-node --test --test-concurrency=1 "spike/src/project-*.test.ts"
+node spike/src/project-demo.ts
+node spike/src/review-demo.ts --lang zh
+node --test --test-concurrency=1 "spike/src/project-*.test.ts" "spike/src/review-*.test.ts"
 node --test spike/src/docs.test.ts spike/src/layers.test.ts
 ```
 
-- `CAM_TEST_PROJECT_PANEL=1` 启用无头浏览器。设置 `CAM_TEST_PROJECT_MEDIA=1` 和 `CAM_TEST_VIDEO=1` 覆盖音视频预览、长文件、音轨和原声对比。完整媒体测试需要 FFmpeg、FFprobe 和 Poppler 的 `pdftoppm`。在 `sdk/` 中运行 `npm run test:pack` 检查实际归档及跨进程连接。
-- 本机装有相应 CLI 时，用 `node spike/src/project-codex-probe.ts --offline` 和 `node spike/src/project-claude-probe.ts` 检查客户端、工具和代理。两者使用合成项目与本机模拟上游。Claude 测试还模拟登录证据，分别检查客户端缓存和送达模型的请求。
-- [四端交接](src/project-four-clients.test.ts)复现改选、冲突、重启和 SDK 读回。[验证记录](../eval/validation/handoff/projects_CN.md)区分客户端模拟、真实模型、浏览器和未覆盖项目。Codex 的 `--online` 与 Antigravity 的 `--online` 会使用真实订阅额度，不属于默认测试。
+- [选稿与反馈](src/review-reduce.test.ts)核对中英文改选、用户确认、待核验和撤回。[同端续接与共享](src/review-sharing.test.ts)分别检查未建库时的回顾和授权后的跨端更新。[权限回归](src/review-exchange.test.ts)检查独立授权、并发冲突、撤回与过期。
+- [四端交接](src/project-four-clients.test.ts)复现改选、冲突、重启和 SDK 读回。[SDK 回归](src/review-sdk.test.ts)核对图片顺序、跨会话原件与撤权。在 `sdk/` 中运行 `npm run test:pack`，用临时宿主离线安装本地构建的归档，核对类型声明和跨进程调用。
+- `CAM_TEST_PROJECT_PANEL=1` 启用无头浏览器，覆盖[授权与撤回选稿](src/review-panel.test.ts)。另设 `CAM_TEST_PROJECT_MEDIA=1` 检查面板上的媒体与 PDF 预览。[文件渲染](src/project-render.test.ts)用 `CAM_TEST_VIDEO=1` 测长文件、音轨和原声对比，用 `CAM_TEST_PDF=1` 测 PDF 页。完整媒体测试需要 FFmpeg、FFprobe 和 Poppler 的 `pdftoppm`。
+
+装有相应 CLI 时，可用以下入口验证本机客户端与模拟上游的请求。前两条使用合成 PNG，后两条还需上述媒体工具。
+
+```sh
+node spike/src/review-codex-probe.ts --offline
+node spike/src/review-claude-probe.ts --lang zh
+node spike/src/project-codex-probe.ts --offline
+node spike/src/project-claude-probe.ts
+```
+
+[Codex 选稿](src/review-codex-probe.ts)默认依次测中英文，在独立目录检查跨会话取回、改选和无关提问。[Claude Code 选稿](src/review-claude-probe.ts)可改用 `--lang en`，检查新会话收到的摘要和指定原图。两者均模拟身份信息。媒体测试需分开核对文件、工具结果和发往上游的请求。例如 Claude Code 保存了本机 WAV，模拟上游只收到文字引用。[Antigravity 音频回放](src/project-ag-replay.test.ts)另查请求中实际附带的音频。
+
+[验证记录](../eval/validation/handoff/projects_CN.md)区分客户端模拟、真实模型、浏览器和未覆盖项目。Codex 与 Antigravity 的 `--online` 会使用真实订阅额度。Antigravity 的 `--preflight` 也涉及真实登录和服务发现。两者均不属于离线回归。
+
+在线选稿脚本只接受 Windows 上**独立、已登录、仅用于这项测试**的 Codex 配置目录。将其绝对路径写入 `CAM_REVIEW_CODEX_HOME`，保持日常 `CODEX_HOME` 不变。确认使用订阅额度并关闭自动充值后，运行 `node spike/src/review-codex-probe.ts --online zh` 或 `--online en`。脚本拒绝日常目录、活动会话和陌生归档。每种语言新建四个合成会话，最多发出 14 次模型请求，结果留在 Git 忽略的 `local/review-live-codex`。未完成归档、缺少签收、选错图或取回额外图片均计为失败。
 
 ### 合成音频实验
 

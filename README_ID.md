@@ -45,7 +45,15 @@ For the original, call cam_view_image with "IMG-004".
 
 **3. Model mengambil gambar asli berdasarkan ID.** Jika perlu melihat gambar dari giliran sebelumnya, model dapat mengambil gambar asli meski riwayat sudah diringkas. Gambar dan riwayat percakapan tetap ada di komputer Anda.
 
-[Fitur pratinjau untuk berbagi pilihan desain](INSTALL.md#visual-handoff) hanya tersedia di desktop untuk Codex ↔ Claude Code dan Codex ↔ Gemini (Antigravity App). Jika kedua aplikasi menggunakan folder proyek dan mesin CAM yang sama, agen lain bisa memeriksa versi yang Anda pilih dan mengambil file PNG aslinya bila perlu. Riwayat percakapan tetap terpisah. Audio dan video tidak ikut dibagikan.
+**[Melanjutkan tinjauan desain di percakapan baru](docs/projects.md#review) · v0.22.0**
+
+Anda mengunggah tiga desain halaman tinjauan dalam format PNG, memilih desain kedua, lalu meminta judul diperbesar dan warna tombol diubah menjadi hijau. Setelah mengonfirmasi bahwa judul sudah sesuai, buka percakapan utama baru dan tanyakan “Which version of the review page did we choose? What's left to change?” CAM otomatis menampilkan kembali pilihan Anda dan revisi yang tersisa. Tombol pada desain kedua masih perlu diubah menjadi hijau.
+
+Gunakan komputer, folder proyek, akun, dan profil yang sama di satu aplikasi, baik Codex, Claude Code maupun Gemini (Antigravity App). **Auto-select** dan `handoff` aktif secara default. CAM mengenali beberapa ungkapan dalam bahasa Inggris dan Mandarin.
+
+Untuk [berbagi pilihan dan masukan antaraplikasi](docs/projects.md#share-review), pengelola proyek perlu memberi izin kepada setiap identitas secara terpisah. Agen Node.js buatan sendiri juga memerlukan [integrasi CAM SDK](sdk/README.md#follow-a-design-review). [Pustaka proyek](docs/projects.md#library) menyimpan versi gambar, audio, video, PDF, dan file log. Beberapa aplikasi hanya menyediakan audio sebagai lampiran.
+
+Fitur [transfer PNG otomatis](INSTALL.md#visual-handoff) aktif secara default meski belum ada pustaka. Saat beralih antara Codex dan Claude Code atau antara Codex dan Antigravity, pilihan dan gambar Anda dapat dikirim ke penyedia model lain.
 
 ## Panel untuk melihat gambar berdasarkan karakter dan lokasi
 

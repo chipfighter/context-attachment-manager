@@ -24,7 +24,8 @@ git diff v0.20.1 -- plugin/src sdk/src
 
 | 场景 | 当前默认行为 | 验证范围与待办 |
 | --- | --- | --- |
-| [本机项目协作](projects_CN.md) | 源码预览，默认关闭。同一物理目录的四种客户端可按授权核对文件版本和决定。 | [技术设计](design.md#project-catalog)与[验证记录](../eval/validation/handoff/projects_CN.md)。Claude Code 只验证到真实客户端与本机模拟模型。 |
+| [同端改稿续接](projects_CN.md#review) | 自动选图和交接开启时，同一账号、客户端和项目目录可在新会话中接续选稿与反馈，无需建库。 | [开关与保留期限](projects_CN.md#privacy)及[跨会话回归](../spike/src/review-continuation.test.ts)。 |
+| [本机项目库](projects_CN.md#access) | 默认关闭。四种客户端可按授权核对文件版本和决定。[共享选稿和反馈](projects_CN.md#share-review)需另行授权。 | [技术设计](design.md#project-catalog)、[文件和决定验证记录](../eval/validation/handoff/projects_CN.md)及[选稿共享回归](../spike/src/review-exchange.test.ts)。 |
 | 同轮重复读取 | [触发条件与适用范围](spec.md#read-loops)按工具和宿主区分。Codex 可返回重复状态，Claude Code 和兼容的 Chat 代理可在发送前折叠副本。 | [实现与离线回归](design.md#read-loops)核对调用和实际结果。模型是否继续调用由宿主和模型决定。 |
 | Codex 对话内的音频 | 主任务开启自动选择且可用 `cam_read_audio` 时，可从原始记录回听，无需项目授权。 | [同轮与压缩后回听](../eval/validation/retrieval/native-audio_CN.md)已核对原声字节。宿主未记录的音频无法恢复。 |
 | Codex 项目 WAV | 默认关闭。授权后，官方 Astra 主任务可在自动模式下用 [`cam_listen`](../eval/validation/retrieval/codex-c3_CN.md) 试听。完整 HTTP 请求按组换批，满 10 组后保留最近 2 组，另保护有效对比组。 | [C4](../eval/validation/retrieval/codex-c4_CN.md) 修正交付标记后待复测模型总结和缓存。[C5 的 WS 音频增量](../eval/validation/retrieval/codex-c5_CN.md)仅做过离线验证，默认关闭。 |

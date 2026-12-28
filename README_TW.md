@@ -85,7 +85,15 @@ Codex 與 Claude Code 已經過測試，Codex 與 Claude 的桌面版可使用�
 
 **Antigravity App** 裡的 Gemini 用 `read_file` 完整讀取本機的 MP3 或 MP4 後，CAM 可以在你追問時省去重傳符合條件的檔案。請將原始檔留在原路徑，讓 Gemini 按需重讀。直接上傳的影音檔不受影響。
 
-桌面版的[選稿交接（預覽）](INSTALL.md#visual-handoff)僅支援 **Codex ↔ Claude Code** 和 **Codex ↔ Gemini（Antigravity App）**。兩邊須開啟同一個工作目錄、共用同一個 CAM 引擎並啟用 **Auto-select**。目前只支援部分中英文指令。CAM 可按需將選稿決定和選定的 PNG 原圖傳給另一家模型供應商。雙方的對話紀錄各自獨立，交接不含音訊和影片。
+**[開新對話接著改設計稿](docs/projects_CN.md#review) · v0.22.0**
+
+上傳三張審核頁的 PNG 設計稿，選定第二版，請助理放大標題、把按鈕改成綠色。告訴助理你已確認標題改好了，再開新主對話問「审核页最后选了哪版？还有哪些没改？」CAM 會自動帶入選稿和待改項目。選的是第二版，還要把按鈕改成綠色。
+
+在同一台電腦開啟同一個專案資料夾，兩次都用 Codex、Claude Code 或 Gemini（Antigravity App）中的同一款應用程式、同一帳號和設定檔。**Auto-select** 和 `handoff` 預設開啟。目前只辨識部分簡體中文和英文說法。
+
+要[跨應用程式共享選稿與修改意見](docs/projects_CN.md#share-review)，專案管理員須逐一授權每個身分。自建的 Node.js Agent 也要[接入 CAM SDK](sdk/README.md#follow-a-design-review)。[專案素材庫](docs/projects_CN.md#library)可管理圖片、音訊、影片、PDF 和日誌的版本。部分應用程式只會把音訊存成附件。
+
+另一項 [PNG 自動交接](INSTALL.md#visual-handoff)功能預設開啟，不必建庫。在 Codex 與 Claude Code 或 Codex 與 Antigravity 之間，選稿結果和圖片可能傳給另一家模型供應商。
 
 [Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Google Antigravity App](https://antigravity.google/) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
 

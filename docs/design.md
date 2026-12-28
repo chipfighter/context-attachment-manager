@@ -19,6 +19,9 @@
 | Antigravity 重复上传媒体 | [工具与分组](../plugin/src/adapters/protocols/gemini/antigravity-parts.ts)、[Gemini 媒体](../plugin/src/adapters/protocols/gemini/antigravity-media.ts)、[分块读取](../plugin/src/adapters/protocols/gemini/request-reader.ts) | [媒体规则](../spike/src/antigravity-media.test.ts)、[大请求](../spike/src/antigravity-stream.test.ts)、[身份](../spike/src/antigravity-a1-identity.test.ts)、[24 版对照](../spike/transport/a1-replay.test.ts) |
 | 交接开关、项目范围或关闭后清理 | [命令行](../plugin/src/cam.ts)、[目录与开关](../plugin/src/core/handoff/store.ts) | [命令状态](../spike/src/visual-cli.test.ts)、[两对引用](../spike/src/visual-pair-store.test.ts) |
 | 跨客户端选稿或回执错误 | [handoff.ts](../plugin/src/handoff.ts)、[范围](../plugin/src/handoff-scope.ts)、[匹配](../plugin/src/core/handoff/match.ts) | [交接](../spike/src/visual-handoff.test.ts)、[回执](../spike/src/visual-receipt.test.ts)、[Gemini](../spike/src/visual-ag-transfer.test.ts) |
+| 新会话没接上、选错稿或误判完成 | [同端续接](#review)、[历史重放](../plugin/src/core/review/history.ts) | [原话解析](../spike/src/review-intent.test.ts)、[选稿和反馈](../spike/src/review-reduce.test.ts) |
+| 跨端进度不一致、授权或撤回问题 | [项目库](#project-catalog)、[共享协调](../plugin/src/review-sharing.ts) | [四端续接](../spike/src/review-sharing.test.ts)、[并发修改](../spike/src/review-sharing-merge.test.ts)、[SDK](../spike/src/review-sdk.test.ts) |
+| 开发安装、换版后旧 MCP 报错 | [安装与引擎](#updates)、[本地市场](../plugin/src/adapters/codex/local-marketplace.ts) | [快照与回滚](../spike/src/local-marketplace.test.ts)、[缓存移除](../spike/src/plugin-server-lifetime.test.ts) |
 | 面板找不到图、任务串绑、语言 | [面板状态](../plugin/src/panel/panel-state.ts)、[Codex 绑定](../plugin/src/adapters/codex/binding.ts)、[页面](../plugin/src/panel/panel.html) | [状态](../spike/src/panel-state.test.ts)、[绑定](../spike/src/binding.test.ts)、[语言](../spike/src/panel-language.test.ts) |
 | 安装、更新、卸载和统计 | [CLI](../plugin/src/cam.ts)、[Codex 接入](../plugin/src/adapters/codex/setup.ts)、[更新](../plugin/src/core/update.ts)、[用量](../plugin/src/core/usage.ts) | [配置](../spike/src/setup.test.ts)、[更新](../spike/src/update.test.ts)、[恢复](../spike/src/uninstall-upstream.test.ts)、[统计](../spike/src/usage.test.ts) |
 | 新平台、协议适配 | [平台注册](../plugin/src/platforms.ts)、[协议翻译](../plugin/src/adapters/protocols/) | [依赖方向](../spike/src/layers.test.ts)、[协议契约](../spike/src/contract.test.ts) |
@@ -220,21 +223,35 @@ HTTP、完整 WebSocket 请求和 MCP 回听共用[主任务身份检查](../plu
 
 视频比较先按显式指定的每页帧数上限预留实际可读的帧，再为其余含画面的片段各留一帧。整组最多 64 帧、6400 万像素，剩余容量按顺序逐轮分配给未指定上限的片段，每段最多 8 帧。放不下时返回页面过大的提示。按下一帧的实际时间切分原声。原请求省略的字段在续页时继续省略，不能用页面显示的舍入时间或自动选中的音轨补填。见[预算分配](../spike/src/media-video-decode.test.ts)与[变帧率和 4K 对比](../spike/src/media-video-cycle.test.ts)。
 
+<a id="review"></a>
+## 同端续接改稿
+
+[桌面协调](../plugin/src/review.ts)在自动选图和交接开启时处理主会话。新轮次需要完整请求，增量或重试不能自行寻找另一个来源。先核对原生记录中的用户轮次、正文和上传顺序，再按实际项目、客户端配置目录和账号确定身份。模型不能指定要打开的旧会话。
+
+1. **建立图片顺序。** [Codex](../plugin/src/adapters/codex/review-source.ts)核对[原生事件](../plugin/src/adapters/codex/review-rollout.ts)、工具回执和完成标志。[Claude 与 Gemini](../plugin/src/review-native.ts)核对上传、原生读取和对应的用户步骤。不可用的图保留序号，取回副本不另编号。见 [Codex 来源](../spike/src/review-codex-source.test.ts)和[其他两端](../spike/src/review-native.test.ts)。
+2. **选择作品。** [路由](../plugin/src/core/review/route.ts)区分本轮接话、跨会话追问、另起任务和私密边界。新会话不能只凭“第二个”或“还剩什么”搜索其他会话。切换话题后要有明确的画面线索，跨会话匹配还要能确定具体作品。[意图解析](../plugin/src/core/review/intent.ts)分开处理用户原话和助手报告。
+3. **重放变更。** [索引](../plugin/src/core/review/index.ts)在 `state/handoff/<项目标识>.review.json` 中保存签名、轮次定位、修订和各会话见过的修订号，不写入原话、路径和像素。每项目最多保留 32 组，每组最多 80 条轮次引用。最后一次记录变更后七天失效，查询和关联接收会话不延长期限。[重放](../plugin/src/core/review/history.ts)逐条复核原记录，发现遗漏的后续改选时放弃旧结论。过期修订上的编辑标记冲突，不能覆盖已知决定。
+4. **还原进度。** [选稿](../plugin/src/core/review/reduce.ts)区分明确选择 `choice` 和当前讨论对象 `focus`。[反馈](../plugin/src/core/review/reconcile.ts)按来源版次和条目追踪未处理、待核对、用户确认和撤回。[评价与保留要求](../plugin/src/core/review/remarks.ts)作为 `remarks` 单列。用户只报告完成数量时，`reported` 记录该稿的数量，未撤回条目标为 `unknown`。这两类补充信息仅用于同端摘要。
+5. **生成摘要。** [摘要](../plugin/src/core/review/brief.ts)上限 8 KiB，先省去已确认或撤回项，仍超限则跳过。需要核对时只为选稿、讨论对象和未结反馈涉及的图片提供当轮引用，最多 8 张。
+
+**新会话首句只报进度时**，若未指明作品且没有上传、提问或选稿，`progressReport()` 要求按内容说明哪些已完成、哪些仍未完成，两类都要有。`matchesReport()` 要求每条分别命中同一选定稿上不同的有效条目，讨论对象仍是该稿。只能续记唯一匹配且没有共享修订记录的稿件。此路径更新同端索引，不触发取图或发布。
+
 ## 跨客户端交接
 
 [顶层协调](../plugin/src/handoff.ts)核实平台配对、物理项目与本地身份，[原生记录读取](../plugin/src/handoff-native.ts)取得可核验的历史。[核心模块](../plugin/src/core/handoff/)管理引用、匹配、摘要与回执。[通用协议](../plugin/src/adapters/protocols/handoff.ts)和 [Gemini](../plugin/src/adapters/protocols/gemini/handoff.ts)分别处理请求。查不到唯一有效匹配时跳过。发送摘要和发送原图是两步，后者还要验证当轮工具回执。
 
 `cam handoff status` 与 `cam status` 的 `handoffEnabled` 只查全局开关。在实际项目目录用启动器完整路径运行 `handoff status --project` 检查该目录的有效状态。全局关闭优先。关闭项目 A 后，如果客户端单独以 `A/designs` 为工作目录，子目录有独立设置。只打开子目录内的图片不会切换项目。
 
-开关开启后仍要核对两端引擎、身份、实际项目、匹配与回执。现行验证看 `visual-*.test.ts` 和[交接记录](../eval/README_CN.md)。
+**同轮只选一个来源。** `Handoff.combine()` 让改稿续接与原有 PNG 交接分别核对同一份未改写请求。两者都有结果时，已匹配的项目共享摘要优先于 PNG 交接，PNG 交接优先于同端摘要。这样对端回传的改选可以覆盖源会话原来的选择。丢弃未采用路径的当轮授权，避免重试时串用回执。共享摘要中的取图依据是项目版本 ID，须另走项目工具。
 
-<a id="updates"></a>
+同端及两对 PNG 交接都通过 `cam_view_image` 取图。取图前重新校验身份、来源、当前修订和工具回执。[引用读取](../plugin/src/core/handoff/reads.ts)按成功交付的引用组判断同轮重复，同一调用的相同回执可重试。项目或全局关闭时，[开关](../plugin/src/core/handoff/store.ts)清除相应两对引用和同端索引，项目库授权由独立入口管理。回归看 `visual-*.test.ts` 和[四端续接](../spike/src/review-sharing.test.ts)。
+
 <a id="project-catalog"></a>
 ## 本机项目协作
 
 [使用与撤销](projects_CN.md) · [实际交付记录](../eval/validation/handoff/projects_CN.md)
 
-**先区分三类状态。** 会话只读历史、跨端 PNG 交接和项目库有各自的身份、有效期和存储。项目工具不会读取其他会话的对话历史来补齐素材。没有创建过项目库的安装无需声明四个项目工具。首次建库后，已经缓存工具列表的客户端要重启。
+**先区分数据来源。** 同端续接和跨端 PNG 交接凭索引重读原生历史。项目工具只读取已另行保存、当前可见的项目内容。首次建库后，已经缓存工具列表的客户端要重启，才能发现 `cam_project_list`、`cam_project_read`、`cam_project_decide` 和 `cam_project_publish`。
 
 | 核对点 | 实现 | 回归 |
 | --- | --- | --- |
@@ -247,10 +264,31 @@ HTTP、完整 WebSocket 请求和 MCP 回听共用[主任务身份检查](../plu
 
 **排障顺序。** 工具未出现时先核对安装副本、数据目录与首次建库后的工具刷新。返回 `identity` 时查主会话和宿主的身份绑定。返回 `access` 时按指纹、到期时间、类型和版本逐层检查。预览失败时再看文件格式、范围与本机解码器。查到版本、收到文件引用、提供商接收音视频和模型答对是不同的检查点。
 
+### 选稿共享与 SDK
+
+- [桌面共享](../plugin/src/review-sharing.ts)只查询已有项目的有效授权，自动查询不登记新身份。查看需要 `review`、图片目录和读取权限，写入另需 `decide`。只有具备图片发布权，才可在明确选稿后自动保存用户上传的 PNG。向已有共享稿应用本次反馈时核对接收方实际见过的修订，不能顺带发布旧私密反馈。新稿无法发布时跳过共享更新，保留同端记录。见[合并与撤回](../spike/src/review-sharing-merge.test.ts)。
+- [交换事务](../plugin/src/core/project/review-exchange.ts)核对图片和整组反馈，将暂存的图片版本和共享修订一起提交。自动副本的普通接收端列表为空，只有通过[选稿权限检查](../plugin/src/core/project/review-access.ts)才能看到。手动共享的版本仍受原范围约束。读时检查所有写入方的授权代次、期限和必要权限。撤回时保留键和修订号，防止延迟重试重建旧稿。见[授权、重试与失效](../spike/src/review-exchange.test.ts)和[面板](../spike/src/review-panel.test.ts)。
+- [SDK 连接](../sdk/src/project.ts)由可信宿主用应用、租户和 32 字节密钥派生身份，经[本机桥](../plugin/src/project-bridge.ts)访问同一项目。首次 `turn.list()` 可申请授权。`turn.review({ user, pictures, reply, previous })` 仅要求用户原话，图片数组按展示顺序传已有共享版本 ID。[连接内状态](../plugin/src/core/review/sdk.ts)保留展示顺序及最近见过的修订。重连后可重新查询或传 `previous: { key, base }`，换稿时重新提供顺序。遇到 `conflict` 先刷新，不自动重放旧编辑。
+- `turn.read(id)` 返回内容供宿主处理。无限制且有权读取的版本可导出完整原件，`turn.original(id)` 逐块复核授权，失败时宿主应丢弃未完成的输出。接入和回归见 [SDK 示例](../sdk/README.md#follow-a-design-review)、[项目桥](../spike/src/project-sdk.test.ts)和[选稿](../spike/src/review-sdk.test.ts)。
+
+<a id="updates"></a>
 ## 安装、更新与本机状态
 
-- 在 Windows 上从源码重新执行 `cam install` 时，先检查本地市场路径、启用状态、Codex 所报版本和[缓存文件](../plugin/src/adapters/codex/plugin-cache.ts)是否全部一致。匹配时复用副本，仍要启动 MCP 自检并核对运行引擎。缺失、多余或改动的文件均不能复用。查询已装版本时仅查询 CAM 市场，避免等待无关的远程市场。用[缓存测试](../spike/src/plugin-cache.test.ts)和[真实 CLI 的隔离安装](../spike/src/plugin-smoke.ts)验证。
-- [引擎启动](../plugin/src/engine.ts)默认最多等待 8 秒。WSL 在 `/mnt/<盘符>/` 中加载 Windows 上的插件时，启动上限为 20 秒。收到可用状态立即继续。此项不延长单次模型请求或媒体读取的时限。WSL 内建议把源码和运行时放在 Linux 文件系统。
+### Codex 本地安装
+
+[`cam install`](../plugin/src/cam.ts)先查 Codex CLI 和路由配置，再按安装来源处理。即使复用已有缓存，仍须对缓存副本做 MCP 自检并核对运行引擎。
+
+- **Git 工作树。** [开发安装](../plugin/src/adapters/codex/local-marketplace.ts)只把市场清单和 `plugin/` 复制到 CAM 数据目录下的 `codex-marketplaces/`，按仓库路径和内容摘要隔离。核对暂存内容后才登记快照。已有同一工作树的登记可在配置锁内迁移，只改市场来源并核对解析后的完整配置。插件已启用且缓存逐文件相符时，无需调用 CLI 重装。其他来源、更高版本、`local` 覆盖目录或异常快照会阻止安装。测试旧版请使用隔离的 `CODEX_HOME`。见[快照与迁移](../spike/src/local-marketplace.test.ts)。
+- **解压发行包。** 沿用本地市场目录。Windows 上还会核对已启用状态、来源、Codex 报告的版本和整个插件内容，全部匹配才复用。查询版本只查 CAM 市场。缺失、多余或改动的文件均不能复用。
+- **失败保护。** CLI 查询也可能刷新缓存。[缓存保护](../plugin/src/adapters/codex/plugin-cache.ts)在可能改动副本的 CLI 操作前备份已有版本，成功后恢复旧版本文件，失败时也恢复原目标版本文件。开发安装若已切换原有来源，重装或内容核对失败时先确认来源未被他人更改，再尝试切回。后续自检和引擎激活在此保护范围之外。见[缓存回归](../spike/src/plugin-cache.test.ts)和[真实 CLI 隔离安装脚本](../spike/src/plugin-smoke.ts)。
+
+### 引擎与旧 MCP
+
+- [引擎启动](../plugin/src/engine.ts)的就绪等待默认 8 秒。WSL 从 `/mnt/<盘符>/` 加载 Windows 上的插件时为 20 秒。收到可用状态立即继续。此项不延长模型请求或媒体读取的时限。引擎健康后才重新检查并应用路由配置。
+- 已知构建相同时沿用运行引擎。常规监督允许不同构建的更高版本接替，也兼容缺少构建标识的旧引擎。`cam install` 自检成功后内部传 `force: true`，允许同版本不同构建接替。普通监督和 `cam setup` 不强制切换。见[引擎回归](../spike/src/engine.test.ts)。
+- [MCP 服务](../plugin/src/plugin-server.ts)每三秒监督一次，同一时间只做一次检查。旧缓存的 `proxy.ts` 消失后不从缺失目录启动或替换健康引擎。Codex 可用启动时已加载的目录解析函数向新引擎登记。探测异常留待下次重试，单个请求异常不结束标准输入输出会话。项目工具延迟加载失败时仍列出已加载的宿主工具，模块加载和文件系统错误只报告类别。见[旧进程与新引擎](../spike/src/plugin-server-lifetime.test.ts)。
+
+### 更新与本机数据
 
 - [Codex 安装](../plugin/src/adapters/codex/install.ts)管理插件缓存，[setup.ts](../plugin/src/adapters/codex/setup.ts)负责路由与配置。启用后切换供应商会触发有限次重接。更新时[Codex 适配器](../plugin/src/adapters/codex/update.ts)将本项目 GitHub 市场的 `ref` 固定到发布提交，失败时先检查该值是否仍由 CAM 管理。[Claude 适配器](../plugin/src/adapters/claude/update.ts)通过 Claude 插件命令更新，市场引用发布标签。不能把两端的规则互换。
 - [路径](../plugin/src/core/paths.ts)统一解析 CAM 数据目录。桌面选择与原始记录分开。无面板代理可在 `platforms/` 下缓存会话索引、原图和引用。[缓存清理](../plugin/src/core/disk-cache.ts)的像素指纹预算不适用于仍有引用的原图。交接索引在 `state/handoff/`，保存本地密钥、开关和核验引用，不复制整份对话或素材库。

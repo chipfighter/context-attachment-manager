@@ -1,8 +1,8 @@
 # Install
 
-**Using the project preview from source** · See the [same-machine project guide](docs/projects.md) for the local terminal command, per-client approval, media dependencies and revocation. The release installers for v0.21.3 do not include project sharing.
+**Before you install** · With Auto-select on, CAM can [continue a design review in a new chat](docs/projects.md#review) in the same client. [Visual handoff](#visual-handoff) between Codex and Claude Code or Gemini in Antigravity App can also send feedback and requested PNGs to another model provider. Both are on by default for eligible chats in the same physical project folder. This can affect confidentiality and model usage.
 
-**Using Codex with Antigravity App or Claude Code** · CAM includes a preview of [automatic visual handoff](#visual-handoff). Continuing a design in the same physical folder can send details and requested originals to the other model provider. This can affect confidentiality and model usage.
+**Optional in CAM 0.22.0** · The [project library](#project-library) saves versions and shares files or review progress with approved identities on this machine. Sharing through the library requires separate approval. Custom Node.js agents can use the [SDK 0.2.0](sdk/README.md).
 
 The easy way: paste this to your agent (Codex, Claude Desktop's Code tab, WorkBuddy, OpenCode, Gemini CLI, pi, DeepSeek Harness, Hermes Agent, Qwen Code, Cline, Kilo Code or goose; for Cherry Studio, see [Other agents](#other-agents)) and let it do the steps below for you.
 
@@ -111,6 +111,8 @@ curl -fsSL https://github.com/chipfighter/context-attachment-manager/releases/la
 
 The command installs the plugin with Codex's own command line and points Codex at the plugin's local engine. Restart Codex afterwards. Run it again later to upgrade.
 
+The GitHub release installers target the release commit. For this version, [v0.22.0](https://github.com/chipfighter/context-attachment-manager/releases/tag/v0.22.0) also provides **Source code (zip)** for the terminal commands below. Extracting the source alone leaves your installation unchanged.
+
 What it changes in Codex:
 
 - Adds a marked proxy block to `~/.codex/config.toml`, after backing the file up.
@@ -134,6 +136,22 @@ If the duplicate is outside CAM's marked blocks, check that setting separately. 
 1. On Codex's **Plugins** page, click **Add a marketplace**, enter `chipfighter/context-attachment-manager` as the **Source**, leave the rest empty, and click **Add marketplace**.
 2. Install **Context Attachment Manager** from the list.
 3. Open the panel (see below). It says the plugin is not enabled yet: click **Enable plugin**, then restart Codex.
+
+### Install from local source
+
+Use this option to run a trusted local copy in Codex. Finish active work and quit clients sharing the engine. With Node.js 24+ and the Codex CLI available, run the following from the CAM source root.
+
+```sh
+node ./plugin/src/cam.ts install
+node ./plugin/src/cam.ts status
+```
+
+This changes the current Codex profile, plugin cache and proxy settings. Check that the plugin is enabled and cached and that the running engine reports `sameAsInstalled: true`. Restart Codex to load the tools.
+
+- **Git checkout or worktree.** CAM copies the marketplace manifest and the current `plugin/` tree, including local edits, into `codex-marketplaces` in the [CAM data directory](#your-data). Codex registers that snapshot. Keep it in place. Switching branches or editing the checkout leaves the registered copy unchanged. Rerun the install command from the same checkout to refresh it.
+- **Extracted source without `.git`.** Codex registers the extracted folder itself. Keep it in place. This command can replace an existing CAM marketplace registration.
+
+A Git install refuses a different registered marketplace source or a newer cached version. For an isolated installation test, use a disposable `CODEX_HOME` and a separate `CAM_DATA_DIR`. Set `CAM_ENGINE_PORT` to the first of two consecutive free ports. Use this environment for both commands and the test client. To check the feature without installing a plugin, try the [offline library demo](docs/projects.md#demo) or the [isolated tests](spike/README.md).
 
 ## Claude Desktop
 
@@ -338,6 +356,8 @@ To update by hand, or from a version before 0.13:
 - **Claude Desktop**: run `claude plugin marketplace update codex-attachment-manager`, then `claude plugin update codex-attachment-manager@codex-attachment-manager`. New sessions use the new version.
 - **Google Antigravity App**: quit the app, stop its separate engine if you started one, and repeat the [setup](#google-antigravity-app) from the new release folder with the same data directory and port. Keep the new folder in place.
 
+**Missing tools or panel after an update?** A running Codex MCP process can reconnect when the engine restarts. If the old plugin cache disappears, tools already loaded may still work while the panel or project tools fail to load. Finish active work, fully quit Codex and reopen it to start a fresh plugin process. If the problem persists, check `cam status` from the matching source version and repeat the installation from the original source. For a [local Git snapshot](#install-from-local-source), rerun `cam install` in that checkout.
+
 ## Uninstall
 
 ### Codex
@@ -380,7 +400,7 @@ node "$HOME/context-attachment-manager/plugin/src/cam.ts" disconnect <agent>
 
 Remove the plugin only after this: an agent still pointed at the engine cannot connect once nothing starts it.
 
-### Visual handoff
+## Visual handoff
 
 With this build installed in both clients, discuss a set of PNG mockups, choose a version, then open the same working directory in the other client. Ask “Which version did we approve for the review page?” to recall the decision. Ask “Check the four-digit code on the approved version” to let the agent fetch the original. The first client can be closed. No import, pairing or marking images is needed.
 
@@ -389,7 +409,7 @@ Use the same CAM engine, signed-in main conversations and Auto-select. CAM check
 Each handoff covers up to **20 PNGs in one set**. A verified larger replacement set blocks the older choice for that design. The [50-page test](eval/validation/retrieval/README.md) took place within a single Codex conversation.
 
 - **Codex ↔ Gemini in Antigravity App** uses ChatGPT and a personal, unmanaged Google sign-in. Launch the App through CAM with a single project folder and use Gemini. After an engine restart, fully quit and reopen the App through CAM so the engine can verify the Google session. When starting in the App, name the page and list its project PNGs in order, one per line. CAM can follow the files the App actually reads. Incidental tool screenshots are excluded. [Windows tests with two live models](eval/validation/handoff/antigravity.md) used the App's built-in conversation API. Drag-and-drop in the desktop chat has not been verified.
-- **Codex ↔ Claude Code** uses ChatGPT and Anthropic's official service. [Windows tests](eval/validation/handoff/integration.md) used a live Codex model and a local model simulator for Claude Code. Claude and Gemini have separate indexes and cannot look up one another's work.
+- **Codex ↔ Claude Code** uses ChatGPT and Anthropic's official service. [Windows tests](eval/validation/handoff/integration.md) used a live Codex model and a local model simulator for Claude Code. For a direct exchange between Claude Code and Gemini, use the [project library](#project-library) with separate grants.
 
 If the App already runs separately, quit it and run the previously printed `disconnect antigravity` command using that installation's data directory. Keep the old folder. From the same CAM release as Codex, run `node ./plugin/src/cam.ts connect antigravity --apply` using Codex's CAM environment. Follow the printed launch instructions. Previous image indexes are not imported.
 
@@ -399,21 +419,51 @@ If the App already runs separately, quit it and run the previously printed `disc
 
 **For all projects**, run `./cam handoff off` from the CAM checkout on macOS or Linux, or `.\cam.cmd handoff off` on Windows. Global off takes precedence. Both `cam handoff status` and the `handoffEnabled` field of `cam status` show the global setting, which can be on while a particular project is off. Use `cam handoff on` to restore global access. Turning off Auto-select in Codex or Claude Code also stops handoffs involving that client.
 
-### Your data
+The `handoff off` command also stops [automatic review continuation](docs/projects.md#privacy) and clears the affected local references. Explicit project tools and SDK grants remain active until revoked.
 
-#### Repeated tool calls
+## Project library
+
+Use **Project → Manage project in browser** where available. Alternatively, open your own interactive terminal outside the agent, change to the **project folder** and run the following with Node.js 24+ and the absolute path to CAM 0.22.0.
+
+```sh
+node "/path/to/CAM/plugin/src/cam.ts" project open
+```
+
+The URL gives owner access. Keep it out of chats, agent tools and screenshots. Use the same physical directory and CAM data directory across clients. **Restart the clients after first setup** to load project tools.
+
+1. In a signed-in main chat on the official service, ask for `cam_project_list` and the approval fingerprint. In an SDK host, use `turn.list()`. The first request registers a pending identity.
+2. Under **Access → Check requests**, verify each fingerprint, grant only the required permissions and check expiry. Approval carries across chats. For [manual imports](docs/projects.md#library), select recipients under **Edit sharing**. New manual imports start private.
+3. To [share selections and feedback](docs/projects.md#share-review), each participant needs image **List**, **Read** and **Carry selections and feedback across chats**. Updating a review also requires **Allow changing decisions**. With image **Publish** as well, an eligible desktop chat can automatically save the uploaded PNG you explicitly choose and its feedback without an inbox. All clients with matching grants can receive it by default. Narrow recipients under **Edit sharing**.
+
+The library can retain complete images, PDFs, logs, audio and video locally while allowing a client to request only a page, lines, frames or a short clip. For PDF pages put Poppler's `pdftoppm` on the executable search path. MP3 and MP4 need compatible FFmpeg and FFprobe builds. See [media dependencies and limits](docs/projects.md#library). The [Codex WAV](#project-wav-files) and [local MP4](#local-mp4-versions) controls below have separate permissions.
+
+**Check what reached the model.** A local copy or a set of video frames alone cannot tell you whether the model received the soundtrack. In Codex Code Mode, forward the returned text, image and audio blocks in order to a model that accepts them. Claude Code saves WAV as a local attachment. Its reference contains no sound. In Antigravity, request one clip at a time and check for `audioDelivery: "attached"` in the outgoing request. The SDK host chooses which parts to forward.
+
+### Stop sharing
+
+Closing the panel or pressing Ctrl+C leaves grants in place.
+
+- **One review** · Choose **Progress → Withdraw selection and feedback**. The automatic copy becomes owner-only. Existing manual sharing stays in place.
+- **One identity** · Choose **Access → Revoke**. If a contributor loses a required permission or their grant expires, the reviews they helped write also stop being shared.
+- **Entire library** · In the project folder, replace `project open` in the command above with `project off` to revoke all grants and clear auto-import settings. Check with `project status`.
+
+[Saved versions and decisions](docs/projects.md#revoke) remain under `state/projects/v1`. These actions leave [visual handoff](#visual-handoff) and same-client reviews under their own settings. Nothing can recall material already sent.
+
+## Your data
+
+### Repeated tool calls
 
 CAM checks for loops in verified Codex reads of images, conversation audio, log pages and authorized project media. For example, after three consecutive reads of the same clip, a fourth request can return a short status without attaching that clip again. A comparison in one result counts as one group. Two alternating groups can trigger this on the fifth request. Asking for a different range, a new version or the next page still works. If you need an explicit recheck, ask in a new message.
 
 The check uses bounded records in the running process. It does not add a media archive, change access permissions or stop the host from making calls. If the client keeps retrying, stop that turn and continue with a new message. Claude Code and compatible Chat Completions clients can also omit excess copies of verified tool results when the same material is present in the request.
 
-#### Conversation audio
+### Conversation audio
 
 In a Codex main thread with Auto-select and the `cam_read_audio` tool available, CAM can replace previous inline audio with references once the conversation advances, even within a turn. After compaction, ask to hear a previous clip again. CAM reads the original from this thread's local history. No project grant is needed. WAV excerpts take both `startMs` and `endMs` (exclusive). A single playback can return up to 4 MiB. MP3 playback requires the whole clip to fit. Mixed video results stay together. If you installed the update while Codex was open, restart it to load the new tool. See the [replay checks](eval/validation/retrieval/native-audio_CN.md).
 
 During consecutive replays, CAM can keep up to two earlier comparison groups alongside the latest one, using up to 8 MiB of additional audio when there is room. In Code Mode, inspect the result type before forwarding it. Send audio blocks with `audio(part)` and text, including duplicate statuses, with `text(part.text)`.
 
-#### Project WAV files
+### Project WAV files
 
 Project file access is opt-in. For signed-in `gpt-6.3-astra` main threads with Auto-select and Code Mode, CAM can offer `cam_listen` and send the requested audio to the official model. Granting access alone does not scan a directory, monitor writes or import old exports.
 
@@ -427,7 +477,7 @@ Managed reads keep the entire authorized PCM16 WAV, including metadata, even for
 
 Windows requires a local fixed NTFS volume and permission to compile the file reader. CAM uses PowerShell 7 when installed in the system drive's `Program Files\PowerShell\7` directory. Otherwise it uses Windows PowerShell. Linux support is experimental. macOS project reads are disabled.
 
-#### Local MP4 versions
+### Local MP4 versions
 
 In a separate terminal, open the CAM checkout and run `.\cam.cmd video grant <thread-id>` on Windows or `./cam video grant <thread-id>` on Linux (experimental). Project video access is unavailable on macOS. Choose a signed-in main thread and check the project directory before confirming. Fully restart Codex the first time to refresh the panel tools. The project and its subdirectories need a separate video grant. An existing WAV grant does not enable video.
 
@@ -437,8 +487,8 @@ This requires local FFmpeg and FFprobe on the executable search path. The suppor
 
 Use `cam video status <thread-id>` to check access. Replace `status` with `revoke` to stop access while keeping the local copies, or `clear` to revoke and delete them. Reauthorizing starts a new history. Both destructive commands accept `--all` instead of a thread ID for all local video projects and accounts. Neither changes project files or WAV permissions. Panel playback and previews stay local. The model video path is disabled by default and has only been tested offline.
 
-#### Storage and privacy
+### Storage and privacy
 
-Your selections and logs stay in the data folder: `%USERPROFILE%\.codex-attachment-manager` on Windows, `~/Library/Application Support/codex-attachment-manager` on macOS, `~/.local/share/codex-attachment-manager` on Linux. It holds selections, request statistics (sizes and counts, never content), logs (no conversation content or credentials) and the backup of `config.toml`. Delete it if you don't need it.
+Your selections and logs stay in the data folder: `%USERPROFILE%\.codex-attachment-manager` on Windows, `~/Library/Application Support/codex-attachment-manager` on macOS, `~/.local/share/codex-attachment-manager` on Linux. It holds selections, request statistics (sizes and counts, never content), logs (no conversation content or credentials) and the backup of `config.toml`. It can also hold saved files and the active marketplace for a local Git installation. Before deleting it, uninstall dependent plugins and keep any versions you still need.
 
-The private `state/handoff` directory holds a local signing key, opt-out settings and a small index of session and turn references, verification hashes and expiry times. CAM reads original uploads and decisions from the clients’ own records. It stores no extra image library or transcript in this index. Entries expire seven days after the upload or a linked change of decision. A lookup does not extend that period. The CLI’s `off` command clears the affected references.
+The private `state/handoff` directory holds a local signing key, opt-out settings and indexes of session and turn references, verification hashes and timing data. CAM reads original uploads and decisions from the clients’ own records. It stores no extra image library or transcript in these indexes. Review references expire seven days after the last recorded change. PNG handoff entries expire seven days after the upload or a linked change of decision. A lookup does not extend that period. The CLI’s `handoff off` command clears the affected references.

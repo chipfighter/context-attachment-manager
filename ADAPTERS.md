@@ -1,8 +1,20 @@
 # Connecting an agent
 
-For the optional [local project catalog](docs/projects.md), use the [SDK project bridge](sdk/README.md#same-machine-projects) from the same source checkout as CAM. The host binds its own authenticated tenant, project directory and session. A generic proxy adapter alone cannot claim a desktop identity or read the catalog.
+If you control the model loop, start with the [Node.js SDK](sdk/README.md). Install the [SDK 0.2.0 archive](https://github.com/chipfighter/context-attachment-manager/releases/download/v0.22.0/context-attachment-manager-sdk-0.2.0.tgz) from GitHub Releases or [build from source](sdk/README.md#install-from-this-checkout). Its in-memory manager accepts native request bodies and handles ordered image retrieval within a host-authorized task. The [example](sdk/examples/orders.mjs) switches providers without a proxy.
 
-If you control the model loop, start with the [Node.js SDK preview](sdk/README.md). It runs in memory, accepts native request bodies and handles ordered image retrieval within a host-authorized task. The [example](sdk/examples/orders.mjs) switches providers without a proxy. For an existing client whose requests go through CAM, use the adapter guide below.
+For a persistent library or review progress across approved clients, use the [project bridge](#project-bridge). For an existing client whose requests go through CAM, use a [platform adapter](#platform-adapters).
+
+## Project bridge
+
+The SDK archive requires a separate trusted CAM 0.22.0 source tree or plugin installation for [`connectProject()`](sdk/README.md#same-machine-projects). The bridge runs in a local Node.js process. The host binds the code and project paths, authenticated tenant, session, turn and private secret. Keep these out of model arguments. A generic proxy adapter cannot claim a desktop identity or read the library by itself.
+
+1. Have the owner [open the project](docs/projects.md#access). Call `turn.list()` and show the pending fingerprint in your host UI. The owner verifies each identity and grants permissions by file type. Sessions of the same identity share grants.
+2. Use `turn.read(id, view)` for the authorized page, lines, image or media excerpt. Forward only supported parts to the model. The host can export [unrestricted originals](sdk/README.md#same-machine-projects) privately. Receiving a file, frames or an audio reference in the host does not establish that the model received sound.
+3. For [automatic review updates](sdk/README.md#follow-a-design-review), pass `turn.review()` the direct user message and shared image version IDs in display order. This requires separate review approval plus image listing and reading. Changes also require decision permission. The SDK uses existing shared versions. Only an eligible desktop chat with additional image publishing permission can [automatically save a selected upload](docs/projects.md#share-review).
+
+Use the observed revision for edits. On conflict, refresh and confirm the choice. Handle [withdrawal and revocation](docs/projects.md#revoke) on every read and discard interrupted exports. Turning off desktop handoff leaves explicit project access in place.
+
+## Platform adapters
 
 Context Attachment Manager can work with any agent through a thin adapter: earlier turns' images go out as short placeholders, and the model pulls back the one it needs by its id. The plugin has three layers:
 
@@ -10,7 +22,7 @@ Context Attachment Manager can work with any agent through a thin adapter: earli
 - **Request-format translators** (`plugin/src/adapters/protocols`) find the images in a request and put the core's decision into it. Four formats today: OpenAI Responses, OpenAI Chat Completions, Anthropic Messages, Gemini generateContent.
 - **Platform adapters** (`plugin/src/adapters/<name>`) are thin: where the platform's requests go, how they name their session, how the user connects it.
 
-The panel (pick images, pin, search) is only in Codex and Claude Desktop. Every other agent uses the core alone: auto-select is always on, and the model fetches an image with `cam_view_image` when it needs it.
+The image panel (pick images, pin, search) is available in Codex and Claude Desktop. Codex, Claude Code and Gemini in Antigravity App also support [same-client review continuation](docs/projects.md#review) and separately authorized [project tools](INSTALL.md#project-library). Check the outgoing request for actual audio blocks. Claude Code can save WAV locally while sending only a reference to the model.
 
 ## Agents you can connect now
 
@@ -51,7 +63,7 @@ A pull request that adds an agent touches these places:
    ```
 
 2. **`plugin/src/platforms.ts`**: one line in `CORE_PLATFORMS`.
-3. **Tests**: in `spike/src/platforms.test.ts`, a request as your agent sends it, rewritten as expected; in `spike/src/connect.test.ts`, what `detect` and `setup` read and write. Run `node --test` from the repository root.
+3. **Tests** · Check the request rewrite in `spike/src/platforms.test.ts` and what `detect` and `setup` read and write in `spike/src/connect.test.ts`. Run `node --test --test-concurrency=1 spike/src/platforms.test.ts spike/src/connect.test.ts spike/src/contract.test.ts` from the repository root.
 4. **The "Works with" table** at the bottom of `README.md` (and `README_CN.md`, `README_JA.md` if you can; we will fill them in otherwise): one row with a link, one line on what your agent is, and how far it is tested.
 
 What the engine needs from an agent:

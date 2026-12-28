@@ -2,7 +2,22 @@
 
 [简体中文](projects_CN.md) · [Setup and permissions](../../../docs/projects.md) · [Tests](../../../spike/README.md#本机项目协作)
 
-Source preview tested on Windows with Node.js 24.14.0 on 2026-12-27. Each client used isolated directories and synthetic media. The four-client sequence used local stand-ins for host identities and services. The live model runs were separate.
+## Automatic design review
+
+Tested on Windows with Node.js 24.14.0 on 2026-12-28. All images, user feedback and project identities used in the offline checks were synthetic.
+
+| Path | What happened | Limits |
+| --- | --- | --- |
+| [Codex CLI and a live model](../../../spike/src/review-codex-probe.ts) | Four fresh conversations per language with GPT-6.2 Sol at low reasoning effort. Across 14 user turns and 22 model requests, both languages recovered version 2 and the two outstanding edits. After a correction, a new chat recovered version 1. The four checks of digits in the originals were correct. | An earlier English run retrieved both versions after the correction. The revised run offered only the selected original on that question. Receipts and image bytes were checked in the outgoing request. The unrelated arithmetic prompt received no review. |
+| [Claude Code CLI](../../../spike/src/review-claude-probe.ts) | Version 2.1.331 used two conversations per language. Each second conversation first received only the recap, then the selected original, with byte equality checked. | Local model replies and test identity. This verifies the client and Messages requests, not a live Claude response. |
+| [Cross-client access](../../../spike/src/review-sharing.test.ts) | Codex picked a PNG, Claude Code confirmed feedback, Gemini read the revision and the SDK retrieved, edited and withdrew it. [Merge and removal checks](../../../spike/src/review-sharing-merge.test.ts) cover stale revisions, revocation and feedback from before consent. | Simulated host traffic and a real local bridge. The original is visible only to approved participants. |
+| [Continuation after restart](../../../spike/src/review-continuation.test.ts) | Covered interrupted or absent evidence, privacy requests, changing the subject, stale references, a user correction within one task, repeat reads and restoring an original on demand. | The [offline demo](../../../spike/src/review-demo.ts) uses a temporary project. It does not classify arbitrary speech or test model quality. |
+
+The language checks cover explicit choices and individual comments. Two unnamed tasks can remain ambiguous. A new name supplied only in a later conversation can also prevent a match. Ask about the original design by its earlier name.
+
+## Media library and decisions
+
+The initial project build was tested on Windows with Node.js 24.14.0 on 2026-12-27. Each client used isolated directories and synthetic media. The four-client sequence used local stand-ins for host identities and services. The live model runs were separate.
 
 | Path | Observed result | Coverage |
 | --- | --- | --- |

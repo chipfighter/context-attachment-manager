@@ -85,7 +85,15 @@ Codex và Claude Code đã được thử nghiệm, và bảng duyệt ảnh có
 
 Trong **Antigravity App**, sau khi Gemini đọc toàn bộ tệp MP3 hoặc MP4 trên máy bằng `read_file`, CAM có thể bỏ qua việc gửi lại tệp đủ điều kiện khi bạn hỏi tiếp. Hãy giữ tệp gốc ở nguyên đường dẫn để Gemini có thể đọc lại đúng tệp cần dùng. Cách xử lý âm thanh và video bạn tải lên trực tiếp vẫn như cũ.
 
-Trên máy tính, [tính năng bàn giao bản thiết kế đã chọn (bản xem trước)](INSTALL.md#visual-handoff) chỉ hỗ trợ **Codex ↔ Claude Code** và **Codex ↔ Gemini (Antigravity App)**. Hai ứng dụng phải mở cùng thư mục làm việc, dùng chung một engine CAM và bật **Auto-select**. Hiện tính năng này chỉ nhận diện một số yêu cầu bằng tiếng Anh và tiếng Trung. Khi cần, CAM có thể gửi quyết định của bạn và ảnh PNG gốc của bản đã chọn cho nhà cung cấp mô hình khác. Mỗi bên giữ lịch sử trò chuyện riêng. Âm thanh và video không được bàn giao.
+**[Tiếp tục duyệt thiết kế trong cuộc trò chuyện mới](docs/projects.md#review) · v0.22.0**
+
+Bạn đã tải lên ba mẫu trang duyệt ở định dạng PNG, chọn bản thứ hai và yêu cầu phóng to tiêu đề, đổi nút sang màu xanh lá. Sau khi xác nhận đã sửa xong tiêu đề, hãy mở cuộc trò chuyện chính mới và hỏi “Which version of the review page did we choose? What's left to change?” CAM tự động nhắc lại bản đã chọn và phần việc còn lại. Bản thứ hai vẫn cần đổi màu nút sang xanh lá.
+
+Dùng cùng máy, thư mục dự án, tài khoản và hồ sơ trong cùng một ứng dụng từ đầu đến cuối, chẳng hạn Codex, Claude Code hoặc Gemini (Antigravity App). **Auto-select** và `handoff` được bật mặc định. CAM nhận diện một số cách diễn đạt bằng tiếng Anh và tiếng Trung.
+
+Để [chia sẻ bản đã chọn và góp ý giữa các ứng dụng](docs/projects.md#share-review), người quản lý dự án cần cấp quyền riêng cho từng danh tính. Agent Node.js tự xây dựng còn cần [tích hợp CAM SDK](sdk/README.md#follow-a-design-review). [Thư viện dự án](docs/projects.md#library) lưu các phiên bản hình ảnh, âm thanh, video, PDF và tệp nhật ký. Một số ứng dụng chỉ cung cấp âm thanh dưới dạng tệp đính kèm.
+
+Tính năng [tự động chuyển PNG](INSTALL.md#visual-handoff) được bật mặc định ngay cả khi chưa tạo thư viện. Khi chuyển giữa Codex và Claude Code hoặc giữa Codex và Antigravity, lựa chọn và hình ảnh có thể được gửi đến nhà cung cấp mô hình khác.
 
 [Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Google Antigravity App](https://antigravity.google/) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
 
