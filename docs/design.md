@@ -49,6 +49,7 @@
 桌面端按出现位置保存选择，用内容指纹校验图片。显示编号只在所属会话有意义。自动固定与手动取消分别存储，默认值和用户显式设置分开。[Codex 继承](../plugin/src/adapters/codex/selection.ts)与 [Claude 继承](../plugin/src/adapters/claude/selection.ts)各自处理分叉或前序会话。
 
 - [session.ts](../plugin/src/core/session.ts) 的 `autoChoice` 计算候选及待补特征的例外，`inTurnOut` 处理同轮工具图。分组边界来自协议历史。省略范围恰好落在组尾时，下一组完整保留。落在组内时要检查整组退出后是否仍保留足够的图。验证时跑[两端完整请求用例](../spike/src/in-turn.test.ts)，只按张数构造的用例覆盖不到并行分组。
+- 宿主已压缩移出的图另用 `canArchiveCompacted` 判断是否只列清单。各端先核对取图声明和当前请求可见的最后一次模型动作。共享规则只接受动作之前、同轮、可替换、未固定的内联图。无需存储“上次发送”的全局状态，重试根据当时的历史前缀重新判断。
 - [plan.ts](../plugin/src/core/plan.ts) 按出现位置一次分类，区分原图、仍有相同内容在发的重复项、取回副本。仅在需要查重时建立仍在发送的内容索引和分尺寸的像素索引，按需读取，字节或像素匹配均指向最早的合格原图。自动模式避免引用只在本轮暂时出现的同图。[长历史用例](../spike/src/plan-scale.test.ts)核对描述读取、像素核对次数和重复位置的顺序。
 - [words.ts](../plugin/src/core/words.ts) 生成提示，[notes.ts](../plugin/src/core/notes.ts) 从模型回复解析特征、更正和评价。面板、旧占位和压缩清单可能需要不同时间点的记录。对照[特征行测试](../spike/src/notes.test.ts)与[改写快照](../spike/src/rewrite-golden.test.ts)，不能只看最新面板。
 
@@ -65,6 +66,10 @@
 `inTurnTriggers` 复用同轮分批规则，按第一次达到省略条件的结果限制旧占位可读的记录。只用于显示，不参与授权。压缩后改读边界快照。[截图前缀](../spike/src/codex-screenshot-prefix.test.ts)覆盖晚写、更正、缺失回复及重试。[压缩清单](../spike/src/compact-ratings.test.ts)在每图最近三条之前另给较早评价共 1,024 个 UTF-16 代码单元，含标题、换行和遗漏提示。逐图轮流从近到远挑完整记录，再按轮次展示。遇到不安全字段或后续记录截断就停止补该图的更早条目。原位上传、重发原图和 Claude 清单不扩展。
 
 [取回记录](../plugin/src/adapters/codex/recalled.ts)归并可验证的副本和旧编号别名。[Responses 改写](../plugin/src/adapters/protocols/openai-responses/rewrite.ts)配合[截图分组](../plugin/src/adapters/codex/screenshot-groups.ts)补回被压缩的原件或清单，相关回归包括[重新取图](../spike/src/screenshot-refetch.test.ts)和[相似版本](../spike/src/revision-match.test.ts)。模型取图核验宿主给出的任务身份，不能沿用面板切换目标。[生成图省略](../plugin/src/adapters/codex/generated.ts)还需要嵌入宿主提供当轮能力证据。普通代理没有这个实验授权。
+
+[压缩后补图](../plugin/src/adapters/codex/compacted-history.ts)在常规选图之后、容量试算之前按请求计算一次。注册的 Responses 端点、官方 HTTP 和托管 WS 完整输入共用同一判断。索引排除本地生成摘要的助手消息，压缩后的动作还要与实际输入相符。旧图和取回副本各按自己的出现位置判断。仍待交付的副本可以让原图补回。已常规省略的截图无需再次读盘。统计中的 `compacted.resent` 是实际补回的编号，`archivedImages` 记录本次依赖取图能力转为清单或占位的图数。WS 前缀记录工具声明摘要，明确失去取图能力时要求重放。见[完整请求](../spike/src/codex-compaction-resend.test.ts)与[增量重连](../spike/src/codex-ws-compaction-resend.test.ts)。
+
+[取图能力](../plugin/src/adapters/codex/history-readers.ts)检查函数参数或 Code Mode 声明。延迟发现要求能输出图片、有本机读图进程，并且请求里的开发者工具通知链与本次替换历史及其后续记录一致。重建的摘要前通知可以缺少轮次字段，冲突的字段不予采信。只公开命名空间的宿主若另行屏蔽单个函数，代理无法仅凭命名空间识别这一限制。详见[能力回归](../spike/src/codex-compaction-reader.test.ts)。
 
 <a id="transport"></a>
 ### HTTP、WebSocket 与大请求
@@ -129,6 +134,8 @@ Codex HTTP 主任务只在没有显式上限时多给一份 256 MiB 的历史预
 [Claude 引擎](../plugin/src/adapters/claude/engine.ts)结合记录与请求处理续接和压缩。先核对保留片段，避免给已保留的图再次编号。[缓存标记](../plugin/src/adapters/protocols/anthropic-messages/cache.ts)要计入消息外的标记。只有特定[思考签名错误](../plugin/src/adapters/protocols/anthropic-messages/thinking.ts)触发相应重试，最终可能回到原请求。测试见[签名](../spike/src/claude-thinking.test.ts)与[缓存](../spike/src/claude-cache.test.ts)。
 
 [请求对齐](../plugin/src/adapters/claude/claude-rewrite.ts)按顺序匹配助手文本块和工具标识，遇到失配即停止推进特征记录。核实末条用户输入时限制旧请求的轮次及粘贴图范围，延后统计只传截止位置。文件名依据图片出现时或压缩边界前已知的同图记录，面板可用完整历史。摘要必须匹配开头且能区分压缩边界。同轮截图冻结特征，沿用 Claude 自己的说明位置与标题。见[请求回归](../spike/src/claude-rewrite.test.ts)与[压缩回归](../spike/src/claude-compaction.test.ts)。
+
+[Claude 记录](../plugin/src/adapters/claude/claude-index.ts)按助手消息 ID 识别同一回复的并行调用。只有匹配到的后续模型动作才能让已移出的原图退出。重试仅有摘要及宿主提醒的请求时，使用摘要所在轮次。延迟读图还需可直接使用的 ToolSearch。若本轮刚取回上轮原图就发生压缩，须核对调用、参数、成功结果、编号、媒体类型与内容摘要才能补发该图。
 
 区分原始 PDF 和取回页。自动选图可以省略早先读入的原件。两种模式下，只要请求仍包含配对的取页调用和结果标记，[文档改写](../plugin/src/adapters/protocols/anthropic-messages/documents.ts)就会在原结果位置重新注入页面。[页面提取](../plugin/src/core/pdf.ts)失败时由 [Claude PDF 适配器](../plugin/src/adapters/claude/claude-pdfs.ts)回退整份。排查时比较取页当轮和追问时实际发给上游的文档内容。
 

@@ -2,6 +2,34 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.22.1] - 2026-12-28
+
+With Auto-select on, Codex and Claude Code can now keep earlier images available by ID without uploading them again at every step after a long turn is compacted.
+
+### Fixes
+
+- **Repeated uploads after compaction ([#40](https://github.com/chipfighter/context-attachment-manager/issues/40)).** When the client removes images from context, CAM checks whether the model has had a chance to see them and can fetch them again. Eligible images stay in the list by ID, even with just a few screenshots. This also works with registered custom Responses endpoints in Codex.
+- **First delivery and retries.** Pinned originals stay attached. A tool result or a freshly retrieved image can still come back as an original if compaction interrupted delivery. Retrying an earlier request preserves what was available at that point. Manual selections still apply.
+
+### After updating
+
+[Update CAM](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.1/INSTALL.md#update), fully quit your client and reopen it. Leave Auto-select on. No new setting is required. If CAM cannot verify that the image reader is available, it keeps the previous recovery behavior.
+
+<details>
+<summary>What we measured</summary>
+
+We replayed 61 full HTTP requests in one turn through a local custom Responses endpoint with synthetic images and the image reader available. The turn had three uploads and eight tool screenshots before compaction. One new screenshot arrived afterward.
+
+| Across 61 requests | v0.22.0 | v0.22.1 |
+| --- | ---: | ---: |
+| Request bodies before CAM | 31.26 MB | 31.26 MB |
+| Request bodies sent upstream | 443.06 MB | 31.51 MB |
+| Times a pre-compaction original was sent | 671 | 1 |
+
+Upstream request bodies were **92.89% smaller** in this replay. CAM sent the last pending screenshot once and kept all 11 IDs available. With the reader removed, both versions sent all 11 originals on each request. The [replay script](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.1/spike/src/eval-compaction-resend.ts) checks actual image bytes. This test did not measure provider latency, token usage or billing.
+
+</details>
+
 ## [0.22.0] - 2026-12-28
 
 Pick a draft, ask for edits and confirm what's done in chat. Open a new conversation in the same project and ask which version you chose and what still needs work. For a walkthrough, see [Continue a design review](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.0/docs/projects.md#review) or [中文指南](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.0/docs/projects_CN.md#review).

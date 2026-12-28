@@ -53,6 +53,29 @@ export const AWAITING_MAX = 5;
 export const KEEP_IN_TURN = 5;
 export const BATCH_IN_TURN = 10;
 
+// A host compaction has already taken these originals out of the request.
+// Their lifetime need not extend to the next user prompt or screenshot wave.
+// Each adapter proves the reader, missing occurrence and last model action
+// using only the history visible to this request, in its own item coordinates.
+export function canArchiveCompacted(image: IndexedImage & { item: number }, current: number,
+  pinned: Record<string, unknown>, lastAction: number): boolean {
+  return image.compacted === true && image.turn === current && image.item < lastAction &&
+    image.replaceable && image.base64Chars > 0 && !!image.mime?.startsWith("image/") && !pinned[image.key];
+}
+
+// The image list must be actionable with just one ID. Optional arguments
+// such as Claude's PDF page selector are fine. Unknown schema constraints
+// could forbid the requested ID or require a different invocation.
+export function acceptsImageIds(schema: Json): boolean {
+  const ids = schema?.properties?.ids;
+  return schema?.type === "object" && Array.isArray(schema.required) &&
+    schema.required.length === 1 && schema.required[0] === "ids" &&
+    Object.keys(schema).every(k => ["type", "properties", "required", "additionalProperties", "description", "title"].includes(k)) &&
+    ids?.type === "array" && (ids.minItems == null || ids.minItems === 1) && ids.items?.type === "string" &&
+    Object.keys(ids).every(k => ["type", "minItems", "items", "description", "title"].includes(k)) &&
+    Object.keys(ids.items).every(k => ["type", "description", "title"].includes(k));
+}
+
 // When the ordinary window does not fit, rank whole actions by what would
 // remain visible. The adapter verifies availability and measures each actual
 // request. A note only affects priority and cannot authorize a removal.

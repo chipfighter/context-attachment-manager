@@ -96,7 +96,7 @@ test("after a Codex compaction, the images it dropped come back right after its 
   // A developer message with the note and the list, right after the compaction; the new message after it.
   const note = items[at + 1];
   assert.equal(note.role, "developer");
-  assert.match(note.content[0].text, /^上下文管理说明（来自用户安装的上下文素材管理工具）：这个任务压缩过对话。压缩时，之前各轮里工具查看、生成或返回的 1 张图片没有保留下来/);
+  assert.match(note.content[0].text, /^上下文管理说明（来自用户安装的上下文素材管理工具）：这个任务压缩过对话。压缩时移出了 1 张图片，下面按原编号列出。/);
   assert.match(note.content[0].text, /调用 cam_view_image 工具/);
   assert.match(note.content[0].text, /\nIMG-002｜c\.png｜[^｜]+｜第 2 轮｜街道｜蓝色方块，雨夜｜评价：第 3 轮“很好”$/);
   assert.equal(items[at + 2].content[0].text, "现在呢");

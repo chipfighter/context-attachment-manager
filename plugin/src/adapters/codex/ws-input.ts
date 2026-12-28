@@ -45,6 +45,8 @@ export type WsPrefix = {
   // Current-turn screenshots already replaced in a confirmed full replay.
   // Independent of the normal 15/25/... schedule and its retry fingerprint.
   omitted?: ReadonlySet<string>;
+  // Only when this prefix relies on a reader for newly archived images.
+  readerTools?: string;
   // Only a completed, unmodified text response on this very socket can
   // fill in answer. No transcript or response ID is kept in this proof.
   text?: { settings:string; request:string; answer?:string };
@@ -149,7 +151,8 @@ function screens(index: ThreadIndex, input: Json[], pinned: Record<string, unkno
   }
   const retired = inTurnOut(index, index.turns, pinned, () => ({
     request: { actions: screenshots.map(() => true), images: screenshots.flatMap((keys, item) => keys.map(key => ({ key, item }))) },
-    compacted: index.compaction && { actions: index.items!.slice(0, index.compaction.before).map(action),
+    compacted: index.compaction && { actions: index.items!.slice(0, index.compaction.before)
+      .map((item, i) => !index.compaction?.summaries?.has(i) && action(item)),
       images: index.images.filter(image => image.compacted) },
   }));
   // The schedule includes compacted groups, while screenshots contains
@@ -178,6 +181,18 @@ function deferredNotice(item: Json, turnId: string): boolean {
   const meta = item.internal_chat_message_metadata_passthrough;
   const kinds = meta?.content_item_kinds;
   return meta?.turn_id === turnId && Array.isArray(kinds) && kinds.length === 1 && kinds[0] === "tools.deferred_namespaces";
+}
+
+// Missing tools inherit the verified declaration. A changed tool list or
+// namespace notice needs a full request to establish reader access again.
+function readerChanged(prior: WsPrefix, json: Json, end: number, extension: Parsed[]) {
+  if (!prior.readerTools) return false;
+  if (json.tool_choice != null && json.tool_choice !== "auto") return true;
+  if ("tools" in json && (!Array.isArray(json.tools) || fingerprint([json.tools]) !== prior.readerTools)) return true;
+  if (end !== json.input.length) return true;
+  return extension.some(({ type, payload }) => type === "turn_context" &&
+    (payload.turn_id ?? prior.turnId) === prior.turnId && Array.isArray(payload.disabled_plugin_ids) &&
+    payload.disabled_plugin_ids.some((id: unknown) => typeof id === "string" && id.split("@")[0] === "codex-attachment-manager"));
 }
 
 function suffixEnd(history: Parsed[], through: number, input: Json[], start: number, turnId: string): number {
@@ -410,7 +425,7 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
       if (!through || index.turnNumbers.get(turnId) !== index.turns) return pending();
       const next = { ...json };
       const { changed, report } = rewriteIndexedInput(next, index, saved, sessionsDir, turnId, null, {
-        nativeDir: ctx.native === false ? undefined : dir,
+        nativeDir: ctx.native === false ? undefined : dir, readerDir: dir,
         featureAfterTools: ctx.featureAfterTools, checkOmissions: ctx.checkOmissions, budget: ctx.fullLimit && ctx.stageReplay
           ? { dir, limit: ctx.fullLimit, group: "ws", stage: ctx.stageReplay, confirmedOnly: ctx.confirmedOnly } : undefined });
       if (report.skipped === "full replay exceeds limit") return reject(report.skipped);
@@ -421,14 +436,14 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
       const refs=findImages(input);
       const {batch} = screens(index, input, pinned, refs);
       let omitted: Set<string> | undefined;
-      if (report.replayOmitted) {
+      if (report.replayOmitted || report.compacted) {
         const ids = new Set(report.replaced.map((r: Json) => r.id));
-        if(report.compacted) {
-          // A manifest can replace a pre-compaction original without a
-          // live placeholder. Resent originals still occupy the prefix.
-          const present=new Set(refs.map(r=>r.key));
-          for(const im of index.images)if(im.compacted&&!present.has(im.key))ids.add(im.id);
-          for(const id of report.compacted.resent)ids.delete(id);
+        if (report.compacted) {
+          // A manifest can cover a future batch even without replay
+          // pressure. Resent originals still occupy the prefix.
+          const present = new Set(refs.map(r => r.key));
+          for (const im of index.images) if (im.compacted && !present.has(im.key)) ids.add(im.id);
+          for (const id of report.compacted.resent) ids.delete(id);
         }
         omitted = new Set(index.images.filter(im => im.turn === index.turns && im.kind === "tool" && ids.has(im.id))
           .map(im => im.key));
@@ -447,6 +462,7 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
       }
       return { ok: true, changed, json: next, report,
         prefix: { ...prefix, through, attemptedImage, features: report.featureAt !== undefined, ...(text?{text}:{}),
+          ...(report.archivedImages > 0 ? { readerTools: fingerprint([json.tools]) } : {}),
           sharedInstructions: !index.requestTurn.disabled?.some(id => id.split("@")[0] === "codex-attachment-manager"),
           pages: pagesThrough(history, through), ...(omitted?.size ? { omitted } : {}), ...batch } };
     }
@@ -469,9 +485,11 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
     const through = suffixEnd(history, deltaEnd(history, prior.through, group, ctx.calls), input, end, turnId);
     if (!through) return pending();
     if (through < 0) return reject("unverified tool group");
+    const extension = history.slice(prior.through, through);
+    if (readerChanged(prior, json, end, extension)) return reject("image reader changed");
     const pages = pagesThrough(history, through, prior);
     const refs = findImages(input);
-    const results = history.slice(prior.through, through).flatMap(r => r.type === "response_item" && output(r.payload) ? [r.payload] : []);
+    const results = extension.flatMap(r => r.type === "response_item" && output(r.payload) ? [r.payload] : []);
     const recorded = findImages(results);
     if (recorded.length !== refs.length || refs.length !== imageCount(input) ||
       refs.some((ref, i) => ref.item !== recorded[i].item || !same(ref, recorded[i]))) return reject("image mismatch");

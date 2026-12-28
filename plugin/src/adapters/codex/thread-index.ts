@@ -37,14 +37,17 @@ type Json = Record<string, any>;
 export type IndexedImage = ImageRef & SessionImage;
 // compaction (0.11.2): Codex's latest compaction: how many items of the history came before it, and the notes as they
 // stood then.
-type CodexCopy = FetchedCopy & { compacted?: boolean; alias?: string };
+type CodexCopy = FetchedCopy & { compacted?: boolean; item?: number; alias?: string };
 export type ThreadIndex = Omit<SessionIndex<IndexedImage>, "copies"> & {
   copies: Map<string, CodexCopy>;
   // Legacy flat tool frames keep their original panel IDs and manual marks.
   // They are not independently recoverable screenshots.
   nativeVideoKeys?: ReadonlySet<string>;
   aliases?: Map<string, IndexedImage>;
-  compaction?: { before: number; notes: Map<string, Notes>; marker?: Json };
+  compaction?: {
+    before: number; notes: Map<string, Notes>; marker?: Json; replacement?: Json[]; summaries?: Set<number>;
+    lastAction?: number; readerDisabled?: boolean;
+  };
   requestAmbiguous?: boolean;
   // Only a matched MCP invocation has a known action and a trustworthy
   // start for consecutive reads. The invocation itself stays out of items.
@@ -727,21 +730,44 @@ export function pixelHashOf(items: Json[], ref: ImageRef): string | null {
   return value === null ? null : pixelHashOfData(ref, value);
 }
 
+// Local summarization can write its own assistant response just before
+// 'compacted'. It is not the next task step for the last batch of images.
+// Match the actual summary instead of depending on a localized preamble.
+function summaryReply(item: Json | undefined, message: unknown) {
+  if (typeof message !== "string" || !message || item?.type !== "message" ||
+      item.role !== "assistant" || !Array.isArray(item.content)) return false;
+  const parts = item.content.flatMap((part: Json) =>
+    part?.type === "output_text" && typeof part.text === "string" ? [part.text] : []);
+  const summary = message.trim();
+  return ["", "\n"].some(separator => {
+    const raw = parts.join(separator);
+    const text = raw.trim();
+    return text && (message.endsWith("\n" + raw) || summary === text || summary.endsWith("\n" + text));
+  });
+}
+
 export function buildIndex(threadId: string, history: Parsed[], options: { chronologicalNames?: boolean; strict?: boolean } = {}): ThreadIndex {
   const turnNumbers = new Map<string, number>();
   const items: Json[] = [];
   const activeTurn: Array<string | null> = [];
   const notes = new Map<string, Notes>();
   let current: string | null = null;
+  const summaries = new Set<number>();
+  let recentReply = -1;
+  const latest = history.findLast(record => record.type === "compacted" && Array.isArray(record.payload.replacement_history));
   // v0.10: the latest compaction of Codex: how many items came before it, and the images of the history it kept.
   let compaction: { before: number; kept: Set<string>; notes: Map<string, Notes> } | null = null;
   const interrupted = new Set<number>();
   for (const record of history) {
     if (record.type === "compacted" && Array.isArray(record.payload.replacement_history)) {
-      compaction = { before: items.length, kept: new Set(findImages(record.payload.replacement_history).map((ref) => ref.key)), notes: copyNotes(notes) };
+      if (recentReply >= 0 && summaryReply(items[recentReply], record.payload.message)) summaries.add(recentReply);
+      recentReply = -1;
+      if (record === latest)
+        compaction = { before: items.length, kept: new Set(findImages(record.payload.replacement_history).map((ref) => ref.key)), notes: copyNotes(notes) };
     }
     if (record.type === "event_msg" && record.payload.type === "task_started" && record.payload.turn_id) {
       current = record.payload.turn_id;
+      recentReply = -1;
       if (!turnNumbers.has(current!)) turnNumbers.set(current!, turnNumbers.size + 1);
     }
     if (record.type === "event_msg" && record.payload.type === "turn_aborted" && current) interrupted.add(turnNumbers.get(current)!);
@@ -751,6 +777,7 @@ export function buildIndex(threadId: string, history: Parsed[], options: { chron
     // v0.8: only the model's own replies.
     const { type, role, content } = record.payload;
     if (type === "message" && role === "assistant" && Array.isArray(content)) {
+      recentReply = items.length - 1;
       const turn = current ? turnNumbers.get(current) ?? null : null;
       for (const part of content) if (part?.type === "output_text" && typeof part.text === "string") addNotes(notes, part.text, turn, undefined, items.length - 1);
     }
@@ -790,7 +817,7 @@ export function buildIndex(threadId: string, history: Parsed[], options: { chron
       if (alias) aliases.set(alias, original);
       copies.set(ref.key, { key: ref.key, of: original.id, turn,
         ...(alias ? { alias } : {}),
-        ...(compaction && ref.item < compaction.before ? { compacted: !compaction.kept.has(ref.key) } : {}) });
+        ...(compaction && ref.item < compaction.before ? { compacted: !compaction.kept.has(ref.key), item: ref.item } : {}) });
       continue;
     }
     const entry: IndexedImage = { ...ref, id: nextId(), turn, bytes: Math.floor((ref.base64Chars * 3) / 4), pixelSha256 };
@@ -813,7 +840,7 @@ export function buildIndex(threadId: string, history: Parsed[], options: { chron
   if (compaction) for (const entry of images) if (entry.item < compaction.before && !compaction.kept.has(entry.key)) entry.compacted = true;
   return { threadId, images, byKey, turns: turnNumbers.size, turnNumbers, copies, notes, items, interrupted,
     ...(nativeVideoKeys?.size ? { nativeVideoKeys } : {}),
-    ...(aliases.size ? { aliases } : {}), ...(compaction ? { compaction: { before: compaction.before, notes: compaction.notes } } : {}) };
+    ...(aliases.size ? { aliases } : {}), ...(compaction ? { compaction: { before: compaction.before, notes: compaction.notes, summaries } } : {}) };
 }
 
 // The first line alone (session_meta can be long), read in chunks without parsing the rest of the file.

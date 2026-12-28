@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Selection } from "../../core/selection.ts";
+import { acceptsImageIds } from "../../core/session.ts";
 import type { ThreadIndex } from "./thread-index.ts";
 
 type Json = Record<string, any>;
@@ -89,8 +90,11 @@ export function deferredReader(json: Json, index: ThreadIndex, turn: string, dir
     return !audio || ((!t.namespace || t.namespace === "functions") && typeof t.description === "string" &&
       /\baudio\(/.test(t.description) && /\bALL_TOOLS\b/.test(t.description));
   })) return false;
+  return matchingNamespace(json, index, turn, audio ? "audio" : "recent") && liveReader(dir, audio);
+}
 
-  function notices(items: Json[], from: number) {
+function matchingNamespace(json: Json, index: ThreadIndex, turn: string, mode: "recent" | "audio" | "image") {
+  function notices(items: Json[], from: number, summaryEnd = 0) {
     const chain = [];
     const close = "\n</tools>";
     for (let i = items.length - 1; i >= from; i--) {
@@ -100,8 +104,18 @@ export function deferredReader(json: Json, index: ThreadIndex, turn: string, dir
         const part = item.content[j];
         if (part?.type !== "input_text" || typeof part.text !== "string" || !part.text.startsWith("<tools>")) continue;
         const text: string = part.text;
-        const source = item.internal_chat_message_metadata_passthrough?.turn_id;
-        if (!source || !index.turnNumbers.has(source) || !text.endsWith(close) || chain.length >= 64) return;
+        const summary = i < summaryEnd;
+        const meta = item.internal_chat_message_metadata_passthrough;
+        const inner = meta?.turn_id;
+        const source = mode === "image" ? inner ?? item.turn_id : inner;
+        if (mode === "image") {
+          const kind = meta?.content_item_kinds?.[j], origin = meta?.content_item_metadata?.[j]?.provenance;
+          if ((item.turn_id != null && source !== item.turn_id) ||
+              (kind != null && kind !== "tools.deferred_namespaces") ||
+              (origin != null && (origin.type !== "tool" || origin.namespace !== "tool_search"))) return;
+        }
+        if (!(summary && source == null) && (!source || !index.turnNumbers.has(source))) return;
+        if (!text.endsWith(close) || chain.length >= 64) return;
         const [open, kind, ...rows] = text.slice(0, -close.length).split("\n");
         if (open !== "<tools>" || !rows.length || rows.some(s => !s.startsWith("- "))) return;
         const full = kind === "Deferred tool namespaces:";
@@ -109,32 +123,72 @@ export function deferredReader(json: Json, index: ThreadIndex, turn: string, dir
         const name = "- mcp__codex_attachment_manager";
         const own = rows.filter(line => line.trimStart().startsWith(name));
         if (own.length > 1 || own.some(line => line !== name)) return;
-        chain.push({ id: item.id, source, text,
+        chain.push({ id: item.id, source, text, summary,
           enabled: own.length ? kind !== "Removed deferred tool namespaces:" : undefined });
         if (full) return chain;
       }
     }
   }
 
-  // Codex can retain the original tool notices before the compaction marker.
-  // For audio, compare their complete chain with the original rollout too.
-  const wire = notices(json.input, audio ? 0 : lastCompaction(json.input, index.compaction?.marker) + 1);
+  // A rebuilt tools header can lack turn metadata. Only pair such notices
+  // inside the matched replacement, never with the pre-compaction rollout.
+  const marker = mode === "audio" ? -1 : lastCompaction(json.input, index.compaction?.marker);
+  const wire = notices(json.input, mode === "recent" ? marker + 1 : 0, mode === "image" ? marker : 0);
   if (!wire || !wire.find(n => n.enabled !== undefined)?.enabled || index.turnNumbers.get(turn) !== index.turns) return false;
-  const stored = notices(index.items ?? [], audio ? 0 : index.compaction?.before ?? 0);
+  const before = index.compaction?.before ?? 0;
+  const items = index.items ?? [];
+  const replacement = index.compaction?.replacement ?? [];
+  const stored = mode === "image" ? notices([...replacement, ...items.slice(before)], 0, replacement.length)
+    : notices(items, mode === "recent" ? before : 0);
   return !!stored && stored.length === wire.length && wire.every((n, i) => {
     const local = stored[i];
-    return n.source === local.source && n.text === local.text && (!n.id || !local.id || n.id === local.id);
-  }) && liveReader(dir, audio);
+    const sameTurn = n.source === local.source || (n.summary && local.summary && (n.source == null || local.source == null));
+    return sameTurn && n.text === local.text && (!n.id || !local.id || n.id === local.id);
+  });
+}
+
+const imageNamespace = "mcp__codex_attachment_manager";
+const imageNames = ["cam_view_image", imageNamespace + "__cam_view_image"];
+
+// Restoring a same-turn original as an ID requires a current, usable reader.
+// Require the actual IDs schema, including any restrictions on its elements.
+export function hasCompactionReader(json: Json, index: ThreadIndex, turn: string, dir: string): boolean {
+  if (!Array.isArray(json.input) || (json.tool_choice != null && json.tool_choice !== "auto") ||
+      !index.compaction?.marker || index.compaction.readerDisabled || !json.input.includes(index.compaction.marker) ||
+      !index.requestTurn?.compactionThrough || index.requestAmbiguous ||
+      index.turnNumbers.get(turn) !== index.turns ||
+      index.requestTurn.disabled?.some(id => id.split("@")[0] === "codex-attachment-manager")) return false;
+  let declared = false, discoverable = false;
+  function direct(t: Json) {
+    if (t?.type !== "function" || !imageNames.includes(t.name) ||
+        (t.namespace != null && !(t.namespace === imageNamespace && t.name === imageNames[0]))) return false;
+    declared = true;
+    return acceptsImageIds(t.parameters);
+  }
+  const available = declaresTool(json, t => {
+    if (t?.type === "namespace" && t.name === imageNamespace && Array.isArray(t.tools))
+      return t.tools.some((fn: Json) => fn?.name === imageNames[0] && direct(fn));
+    if (t?.type !== "custom" || t.name !== "exec") return direct(t);
+    if ((t.namespace && t.namespace !== "functions") || typeof t.description !== "string") return false;
+    const description: string = t.description;
+    if (/\bimage\(/.test(description) && /\bALL_TOOLS\b/.test(description)) discoverable = true;
+    return imageNames.some(name => {
+      const signature = codeModeSignature(description, name);
+      if (!signature) return false;
+      declared = true;
+      const { at, args } = signature;
+      return /\bimage\(/.test(description.slice(0, at)) && args.length === 1 &&
+        /^ids:\s*(?:string\[\]|Array<string>)(?: \/\* minItems: 1 \*\/)?$/.test(args[0]);
+    });
+  });
+  return available || (!declared && discoverable && !!dir && matchingNamespace(json, index, turn, "image") && liveReader(dir, false));
 }
 
 export function hasCopyReader(json: Json, index: ThreadIndex, turn: string, dir: string) {
   if (json.tool_choice != null && json.tool_choice !== "auto") return false;
-  const explicit = Array.isArray(json.tools) && json.tools.some((tool: Json) => {
-    const required = tool?.parameters?.required, ids = tool?.parameters?.properties?.ids;
-    return tool?.type === "function" && !tool.namespace &&
-      ["cam_view_image", "mcp__codex_attachment_manager__cam_view_image"].includes(tool.name) &&
-      tool.parameters?.type === "object" && Array.isArray(required) && required.length === 1 && required[0] === "ids" &&
-      ids?.type === "array" && ids.items?.type === "string";
-  });
-  return explicit || deferredReader(json, index, turn, dir);
+  if (index.compaction?.readerDisabled) return false;
+  const explicit = Array.isArray(json.tools) ? json.tools.filter((tool: Json) =>
+    tool?.type === "function" && !tool.namespace && imageNames.includes(tool.name)) : [];
+  if (explicit.length) return explicit.length === 1 && acceptsImageIds(explicit[0].parameters);
+  return deferredReader(json, index, turn, dir);
 }

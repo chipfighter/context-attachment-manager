@@ -27,6 +27,7 @@ import { autoChoice, earlierCopies, inTurnOut, inTurnTriggers } from "../../core
 import { pixelHashOf, sessionMetaOf, sideChatOrigin, verifiedImages, writesNotes, type IndexedImage, type ThreadIndex } from "./thread-index.ts";
 import { sideChatIndex } from "./side-chat.ts";
 import { canonicalSelection, compactedImages, inferSideRecalled } from "./recalled.ts";
+import { compactedHistory } from "./compacted-history.ts";
 import { screenshotGroups } from "./screenshot-groups.ts";
 import { loadRequestIndex } from "./request-index.ts";
 import type { CheckOmissions } from "./request-reader.ts";
@@ -203,7 +204,7 @@ export function rewriteCodexInput({ json, text }: Pick<ParsedBody, "json" | "tex
     return { changed: false, report: { historyUnavailable: true } };
   }
   const replay = resumeGroups && saved.auto && !origin && !index.requestAmbiguous;
-  const result = rewriteIndexedInput(json, index, saved, sessionsDir, turnId, origin, { access,
+  const result = rewriteIndexedInput(json, index, saved, sessionsDir, turnId, origin, { access, readerDir: dir,
     nativeDir: native && !forkedFrom ? dir : undefined, featureAfterTools: replay || undefined, checkOmissions,
     budget: replayBudget && { ...replayBudget, group: replay ? "replay" : undefined } });
   // External images live only in this outbound result, never in local numbering.
@@ -225,6 +226,7 @@ export function rewriteCodexInput({ json, text }: Pick<ParsedBody, "json" | "tex
 // A managed full frame has already verified the request prefix. Use that
 // exact snapshot for both the rewrite and the next continuation's cursor.
 type RewriteOptions = {
+  readerDir?: string;
   nativeDir?: string;
   access?: Access; featureAfterTools?: boolean; checkOmissions?: CheckOmissions;
   budget?: ReplayBudget;
@@ -236,6 +238,7 @@ type RewriteOptions = {
 type RenderContext={
   index:ThreadIndex; selection:Selection; sessionsDir:string; turnId:string|null; origin:string|null;
   requestImages:ImageRef[];
+  history?: (omitted: ReadonlySet<string>) => ReturnType<typeof compactedHistory>;
 };
 const audioNote = (text: string) => ({ type: "message", role: "developer", content: [{ type: "input_text", text }] });
 export function rewriteIndexedInput(json: Json, index: ThreadIndex, saved: Selection, sessionsDir: string,
@@ -300,7 +303,16 @@ function rewriteVisualInput(json: Json, index: ThreadIndex, saved: Selection, se
       refs = refs.filter(ref => !nativeVideoKeys.has(ref.key));
     }
   }
-  const context={index,selection,sessionsDir,turnId,origin,requestImages:refs};
+  // Price exactly the same manifest in every trial, including HTTP requests
+  // to registered providers which have no official replay budget.
+  const dir = options.readerDir;
+  let plan: ReturnType<typeof compactedHistory> | null;
+  const history = index.compaction && turnId && !origin && !options.access && dir
+    ? (omitted: ReadonlySet<string>) => {
+        if (plan === undefined) plan = compactedHistory(json, index, selection, turnId, dir, refs, omitted) ?? null;
+        return plan ?? undefined;
+      } : undefined;
+  const context={index,selection,sessionsDir,turnId,origin,requestImages:refs,history};
   const budget=options.budget;
   if (budget && turnId && !origin && !options.access && !options.replayUploads &&
       replayTurn(index,turnId,selection) && isUserThread(sessionMetaOf(sessionsDir,saved.threadId))) {
@@ -361,12 +373,16 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
     request: { actions: (end === undefined ? json.input : json.input.slice(0, end)).map(action),
       images: end === undefined ? requestImages : requestImages.filter(ref => ref.item < end) },
     compacted: index.compaction && index.items ? {
-      actions: index.items.slice(0, index.compaction.before).map(action),
+      actions: index.items.slice(0, index.compaction.before).map((item, i) => !index.compaction?.summaries?.has(i) && action(item)),
       images: index.images.filter(image => image.compacted),
     } : undefined,
   });
   const chosen = selection.auto ? autoChoice(index, current, selection.pinned ?? {}, features, undefined, batches) : null;
   const leaveOut = chosen?.leaveOut ?? new Set(Object.keys(selection.unchecked));
+  const history = chosen && features ? context.history?.(leaveOut) : undefined;
+  for (const key of history?.archived ?? []) leaveOut.add(key);
+  const folded = history?.copies.size
+    ? new Set([...history.copies, ...(options.folded ?? [])]) : options.folded;
   if (chosen && origin) {
     const originals = verifiedImages(index);
     for (const ref of requestImages) {
@@ -411,7 +427,7 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
       // Only the exact immutable trial can be reused for the final output.
       last = result.report.trialOversize ? undefined : { input: candidate.input, proposed, ...result };
       return { json: candidate, report: result.report };
-    },options.folded);
+    },folded);
     if (last && last.proposed === cuts && !options.checkOmissions) {
       json.input = last.input;
       return { changed: last.changed, report: last.report };
@@ -489,7 +505,7 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
     ...(selection.auto ? { auto: { currentTurn: current, numberedScreens: primary, sharedInstructions, temporary } } : {}) },editable);
   const { report } = rewritten;
   const needed = features && index.compaction ?
-    compactedImages(index, current, !!selection.auto, requestImages, report.replaced, leaveOut,options.folded) : null;
+    compactedImages(index, current, !!selection.auto, requestImages, report.replaced, leaveOut, folded) : null;
   if (needed?.resend.length) {
     // Never materialize a pile of pinned pre-compaction images to learn
     // that their base64 alone is already over budget. Provisional HTTP/WS
@@ -565,6 +581,15 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
       }
     }
   }
+  // Count only decisions that actually reached the wire. An unused copy
+  // may have forced the corresponding original back into this request.
+  let archivedImages = 0;
+  if (history?.ids.size) {
+    const replaced = new Set(report.replaced.map(entry => entry.id));
+    const restored = new Set(compacted?.resent);
+    for (const id of history.ids)
+      if (manifest?.has(id) || (replaced.has(id) && !restored.has(id))) archivedImages++;
+  }
   const summary: Json = {
     images: report.images,
     replaced: report.replaced.map(({ key: _key, ...rest }) => rest),
@@ -572,6 +597,7 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
     sentImageHashes: report.sentContentIds.map((id) => id.slice(0, 16)),
     ...(selection.auto ? { auto: true } : {}),
     ...(cuts?.size ? { replayOmitted: cuts.size } : {}),
+    ...(archivedImages ? { archivedImages } : {}),
     ...(uploadBatch ? { uploadBatch: true } : {}),
     ...(conflict.length ? { revisionConflict: conflict } : {}),
     ...(report.copies.length ? { copies: report.copies } : {}),

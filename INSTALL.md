@@ -2,7 +2,7 @@
 
 **Before you install** · With Auto-select on, CAM can [continue a design review in a new chat](docs/projects.md#review) in the same client. [Visual handoff](#visual-handoff) between Codex and Claude Code or Gemini in Antigravity App can also send feedback and requested PNGs to another model provider. Both are on by default for eligible chats in the same physical project folder. This can affect confidentiality and model usage.
 
-**Optional in CAM 0.22.0** · The [project library](#project-library) saves versions and shares files or review progress with approved identities on this machine. Sharing through the library requires separate approval. Custom Node.js agents can use the [SDK 0.2.0](sdk/README.md).
+**Optional since CAM 0.22.0** · The [project library](#project-library) saves versions and shares files or review progress with approved identities on this machine. Sharing through the library requires separate approval. Custom Node.js agents can use the [SDK 0.2.0](sdk/README.md).
 
 The easy way: paste this to your agent (Codex, Claude Desktop's Code tab, WorkBuddy, OpenCode, Gemini CLI, pi, DeepSeek Harness, Hermes Agent, Qwen Code, Cline, Kilo Code or goose; for Cherry Studio, see [Other agents](#other-agents)) and let it do the steps below for you.
 
@@ -111,7 +111,7 @@ curl -fsSL https://github.com/chipfighter/context-attachment-manager/releases/la
 
 The command installs the plugin with Codex's own command line and points Codex at the plugin's local engine. Restart Codex afterwards. Run it again later to upgrade.
 
-The GitHub release installers target the release commit. For this version, [v0.22.0](https://github.com/chipfighter/context-attachment-manager/releases/tag/v0.22.0) also provides **Source code (zip)** for the terminal commands below. Extracting the source alone leaves your installation unchanged.
+The GitHub release installers target the release commit. For this version, [v0.22.1](https://github.com/chipfighter/context-attachment-manager/releases/tag/v0.22.1) also provides **Source code (zip)** for the terminal commands below. Extracting the source alone leaves your installation unchanged.
 
 What it changes in Codex:
 
@@ -423,7 +423,7 @@ The `handoff off` command also stops [automatic review continuation](docs/projec
 
 ## Project library
 
-Use **Project → Manage project in browser** where available. Alternatively, open your own interactive terminal outside the agent, change to the **project folder** and run the following with Node.js 24+ and the absolute path to CAM 0.22.0.
+Use **Project → Manage project in browser** where available. Alternatively, open your own interactive terminal outside the agent, change to the **project folder** and run the following with Node.js 24+ and the absolute path to CAM 0.22.0 or later.
 
 ```sh
 node "/path/to/CAM/plugin/src/cam.ts" project open

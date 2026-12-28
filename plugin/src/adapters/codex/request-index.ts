@@ -142,6 +142,19 @@ function anchor(item: Json): string | null {
   return words.length || images.length ? JSON.stringify([item.role, words, images]) : null;
 }
 
+// A tool result, a reasoning item or the summary itself is not evidence that
+// the model got another step. The request index ends at the matched prefix,
+// so retrying a marker cannot use a later step from the same rollout.
+function modelAction(item: Json, turn: string) {
+  const owner = item.internal_chat_message_metadata_passthrough?.turn_id;
+  if ((owner != null && owner !== turn) || (item.turn_id != null && item.turn_id !== turn) ||
+      (item.status != null && item.status !== "completed") || item.error || item.isError || item.is_error) return false;
+  if (item.type === "function_call" || item.type === "custom_tool_call")
+    return typeof item.call_id === "string" && !!item.call_id && typeof item.name === "string" && !!item.name;
+  return item.type === "message" && item.role === "assistant" && Array.isArray(item.content) &&
+    item.content.some((part: Json) => part?.type === "output_text" && typeof part.text === "string" && !!part.text.trim());
+}
+
 export function requestIndex(threadId: string, history: Parsed[], input: Json[], turnId: string | null): ThreadIndex {
   const started = (r: Parsed) => r.type === "event_msg" && r.payload.type === "task_started";
   const start = turnId ? history.findIndex(r => started(r) && r.payload.turn_id === turnId) : -1;
@@ -169,6 +182,7 @@ export function requestIndex(threadId: string, history: Parsed[], input: Json[],
   let end = Math.min(limit, Math.max(boundary + 1, start + 1));
   let last = marker;
   let gap = false;
+  const matchedActions = new WeakSet<Json>();
   for (let i = boundary + 1; i < limit && pending.size; i++) {
     const r = history[i];
     if (r.type !== "response_item") continue;
@@ -191,19 +205,38 @@ export function requestIndex(threadId: string, history: Parsed[], input: Json[],
       gap = false;
     }
     last = position;
+    // Matching a call ID places the request in history. Treating this as
+    // evidence of a later step also requires both versions to agree.
+    if (boundary >= 0 && turnId && modelAction(candidate, turnId) &&
+        candidate.name === r.payload.name && candidate.namespace === r.payload.namespace &&
+        candidate.input === r.payload.input && candidate.arguments === r.payload.arguments)
+      matchedActions.add(r.payload);
     if (++queue.next === queue.positions.length) pending.delete(key);
     end = Math.max(end, i + 1);
   }
   if (pending.size || end <= start) ambiguous = true;
   // Retain every original response preceding the endpoint, including images
   // absent from the request. Only the matched compaction may supply a manifest.
-  const prefix = history.slice(0, end).filter((r, i) => r.type !== "compacted" || i === boundary);
+  // Keep earlier boundaries only to identify prior summary-generation
+  // messages. buildIndex uses only the last one for the kept image set.
+  const prefix = history.slice(0, end).filter((r, i) => r.type !== "compacted" || i <= boundary);
   const index = buildIndex(threadId, prefix, { chronologicalNames: true, strict: true });
-  if (index.compaction && resolved.anchorPos >= 0) index.compaction.marker = input[resolved.anchorPos];
+  if (index.compaction && resolved.anchorPos >= 0) {
+    index.compaction.marker = input[resolved.anchorPos];
+    // A compacted history can regenerate developer tool notices. Compare
+    // against this exact boundary, never the newest declarations on disk.
+    index.compaction.replacement = history[boundary].payload.replacement_history.filter((item: Json) => item?.role === "developer");
+    // Fetching is refused for the entire requesting turn on explicit
+    // revocation, even when the request ends immediately at the marker.
+    index.compaction.readerDisabled = history.some((r, i) => i >= end && r.type === "turn_context" &&
+      r.payload.turn_id === turnId && Array.isArray(r.payload.disabled_plugin_ids) &&
+      r.payload.disabled_plugin_ids.some((id: unknown) => typeof id === "string" && id.split("@")[0] === "codex-attachment-manager"));
+  }
   if (ambiguous) index.requestAmbiguous = true;
   if (start >= 0 && start < end) {
     let first = 0, count = 0;
     const compactions: number[] = [];
+    const calls = new Set<string>();
     let disabled: string[] | null = null;
     const earlier: ThreadIndex["earlierTurns"] = !ambiguous && index.turns > 1 && index.notes.size ? new Map() : undefined;
     let prior: string | undefined, from = 0;
@@ -219,7 +252,15 @@ export function requestIndex(threadId: string, history: Parsed[], input: Json[],
         from = count;
       }
       if (i === start) first = count;
-      if (r.type === "response_item") count++;
+      if (r.type === "response_item") {
+        if (index.compaction && turnId && i > start && modelAction(r.payload, turnId)) {
+          const id = r.payload.call_id;
+          if ((!id || !calls.has(id)) && !index.compaction.summaries?.has(count) &&
+              (i < boundary || matchedActions.has(r.payload))) index.compaction.lastAction = count;
+          if (id) calls.add(id);
+        }
+        count++;
+      }
       // Only the last matched marker supplies a manifest. Prior completed
       // boundaries still matter when replaying when each group became eligible.
       if (i > start && i <= boundary && r.type === "compacted" && Array.isArray(r.payload.replacement_history)) {
