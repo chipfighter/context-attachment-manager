@@ -226,11 +226,19 @@ export function requestIndex(threadId: string, history: Parsed[], input: Json[],
     // A compacted history can regenerate developer tool notices. Compare
     // against this exact boundary, never the newest declarations on disk.
     index.compaction.replacement = history[boundary].payload.replacement_history.filter((item: Json) => item?.role === "developer");
-    // Fetching is refused for the entire requesting turn on explicit
-    // revocation, even when the request ends immediately at the marker.
-    index.compaction.readerDisabled = history.some((r, i) => i >= end && r.type === "turn_context" &&
-      r.payload.turn_id === turnId && Array.isArray(r.payload.disabled_plugin_ids) &&
-      r.payload.disabled_plugin_ids.some((id: unknown) => typeof id === "string" && id.split("@")[0] === "codex-attachment-manager"));
+  }
+  // Match loadFetchIndex even if the retry ends before a turn_context
+  // update. Only a revocation can cross this boundary, never a new grant,
+  // response item or attachment from the suffix.
+  for (let i = end; turnId && i < history.length; i++) {
+    const r = history[i];
+    if (r.type !== "turn_context") continue;
+    const owner = r.payload.turn_id ?? (next < 0 || i < next ? turnId : null);
+    if (owner === turnId && Array.isArray(r.payload.disabled_plugin_ids) &&
+        r.payload.disabled_plugin_ids.some((id: unknown) => typeof id === "string" && id.split("@")[0] === "codex-attachment-manager")) {
+      index.readerDisabled = true;
+      break;
+    }
   }
   if (ambiguous) index.requestAmbiguous = true;
   if (start >= 0 && start < end) {

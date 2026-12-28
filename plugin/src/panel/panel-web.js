@@ -55,7 +55,8 @@
     }
     if (name === "cam_image") {
       const image = await api(`/__cam/claude/image?${query({ id: String(args.id ?? ""), max: String(args.maxSide ?? 160) })}`);
-      return { content: [], structuredContent: { id: image.id, available: image.dataUrl !== null }, _meta: { dataUrl: image.dataUrl } };
+      return { content: [], structuredContent: { id: image.id, available: image.dataUrl !== null },
+        _meta: { dataUrl: image.dataUrl, threadId: image.threadId, revision: image.revision } };
     }
     // v0.13: the switch for automatic updates, and the update message the user has seen.
     if (name === "cam_update") {

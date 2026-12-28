@@ -1,12 +1,12 @@
 // Extra space only on a verified automatic full request. Use the same
 // image renderer for every candidate. Keep the receipt for the winner only.
 import { lastCompaction } from "../protocols/openai-responses/compaction.ts";
-import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { Selection } from "../../core/selection.ts";
 import { findImages } from "../protocols/openai-responses/images.ts";
-import { copyPlans, type CopyCandidate } from "./copy-policy.ts";
-import { verifiedImages, verifiedToolText, toolText, type ThreadIndex } from "./thread-index.ts";
+import { copyPlans } from "./copy-policy.ts";
+import { copyGroups, type CopyGroup } from "./copy-groups.ts";
+import { verifiedToolText, toolText } from "./thread-index.ts";
 import { groupOriginals } from "./ws-images.ts";
 import { nativeVideoPositions } from "./video-native.ts";
 import { replayBytes, stageReplay, type ReplayBudget, type ReplayIndex, type ReplayReceipt } from "./replay.ts";
@@ -16,7 +16,6 @@ import { anchor, prepareHistory, historyFile, logSource, logId, preview, savedHi
 
 type Json = Record<string,any>;
 type Log = { item:number; wire:number; id:string; replacement:Json; bytes:number; important:boolean };
-type Copy = CopyCandidate & { key:string; token:string; eligible:boolean };
 type Result = { changed:boolean; report:Json };
 type Render = (body:Json, budget:ReplayBudget, folded:ReadonlySet<string>)=>Result;
 
@@ -49,35 +48,11 @@ function pairs(items:Json[],start:number) {
   return found;
 }
 
-const copyToken=(scope:string,pos:number,id:string,key:string,original:{id:string;contentId:string})=>
-  createHash("sha256").update(JSON.stringify([scope,pos,id,key,original.id,original.contentId])).digest("hex");
-function standalone(call:Json,alias:string|undefined,id:string) {
-  if(!call)return false;
-  if(alias)return call.type==="custom_tool_call"&&call.name==="exec"&&(!call.namespace||call.namespace==="functions");
-  if(call.type!=="function_call"||call.namespace||
-     !["cam_view_image","mcp__codex_attachment_manager__cam_view_image"].includes(call.name))return false;
-  try {
-    const args=JSON.parse(call.arguments);
-    return Object.keys(args).length===1&&Array.isArray(args.ids)&&args.ids.length===1&&args.ids[0]===id;
-  } catch {return false;}
-}
-function candidates(index:ThreadIndex,input:Json[],selection:Selection,scope:string,logsAllowed:boolean,
+function candidates(index:ReplayIndex,input:Json[],selection:Selection,scope:string,logsAllowed:boolean,
   known:ReadonlySet<string>,canReadImages:boolean) {
-  const items=index.items!;
+  const items=index.items;
   const source=pairs(items,index.compaction?.before??0),wire=pairs(input,lastCompaction(input,index.compaction?.marker)+1);
-  const logs:Log[]=[],copies:Copy[]=[];
-  const original=new Map(index.images.map(im=>[im.id,im]));
-  // An earlier receipt proves which copy was folded, never that the
-  // current request can fetch it. Apply the same gate across compaction.
-  const recorded=canReadImages?new Map(findImages(items).map(r=>[r.key,r])):undefined;
-  const seen=new Map<string,number>();
-  const tools=new Map<number,ReturnType<typeof findImages>>();
-  if(recorded)for(const ref of findImages(input)) {
-    const group=tools.get(ref.item)??[];
-    group.push(ref);
-    tools.set(ref.item,group);
-  }
-  for(const c of index.copies.values())if(c.turn===index.turns)seen.set(c.of,(seen.get(c.of)??0)+1);
+  const logs:Log[]=[];
   const matches=[...source].flatMap(([id,pos])=>{
     const at=wire.get(id);
     if(at===undefined)return [];
@@ -87,51 +62,13 @@ function candidates(index:ThreadIndex,input:Json[],selection:Selection,scope:str
        (row.id&&sent.id&&row.id!==sent.id)||(call.id&&actual.id&&call.id!==actual.id))return [];
     return [{pos,at,call,row,sent}];
   });
-  let age=0;
-  const verify=verifiedImages(index);
-  if(recorded && index.compaction && known.size) for (const copy of index.copies.values()) {
-    const r=recorded.get(copy.key),im=original.get(copy.of);
-    if(!copy.compacted || copy.turn!==index.turns || !im || selection.pinned?.[im.key] ||
-       !r || r.contentId!==im.contentId || r.mime!==im.mime || !standalone(items[r.item-1],copy.alias,copy.of))continue;
-    const token=copyToken(scope,r.item,items[r.item].call_id,copy.key,im);
-    if(known.has(token)&&verify.available(im))copies.push({item:r.item,key:copy.key,token,ids:[im.id],
-      age:0,bytes:r.base64Chars,eligible:false});
-  }
-  for(let i=matches.length-1;i>=0;i--) {
+  const copies=canReadImages?copyGroups(index,input,selection,scope,known,matches,
+    index.compaction&&known.size?pairs(items,index.requestTurn.start):new Map()):[];
+  if(logsAllowed)for(let i=matches.length-1;i>=0;i--) {
     const {pos,at,call,row,sent}=matches[i];
-    const images=tools.get(at);
-    if(images?.length&&pos>=index.requestTurn!.start) {
-      const validParts=(out:Json)=>Array.isArray(out.output) &&
-        out.output.every((p:Json)=>p?.type==="input_image"||p?.type==="input_text") &&
-        out.output.filter((p:Json)=>p.type==="input_image").length===images.length;
-      if(!validParts(sent)||!validParts(row))continue;
-      if(images.every(r=>{
-        const im=index.byKey.get(r.key);
-        return im?.item===pos && im.turn===index.turns && im.kind==="tool" && im.source==="tool" &&
-          r.kind===im.kind && r.source===im.source && !!r.base64Chars && r.base64Chars===im.base64Chars &&
-          r.part===im.part&&r.contentId===im.contentId&&r.mime===im.mime;
-      })) {age++;continue;}
-      if(images.length!==1)continue;
-      const ref=images[0],copy=index.copies.get(ref.key),stored=recorded!.get(ref.key);
-      const im=copy&&original.get(copy.of);
-      if(!copy||copy.turn!==index.turns||!im||im.kind!=="tool"||im.source!=="tool"||im.turn!==index.turns||
-        selection.pinned?.[im.key]||im.item>=pos||!ref.base64Chars||ref.mime!==im.mime||ref.contentId!==im.contentId||
-        stored?.item!==pos||stored.part!==ref.part||stored.contentId!==ref.contentId||stored.mime!==ref.mime||
-        stored.fetchedId!==ref.fetchedId)continue;
-      // Only a standalone invocation. An inferred Code Mode alias has
-      // already been matched by the narrow forwarder in recalled.ts.
-      if(!standalone(call,copy.alias,im.id)||(!copy.alias&&ref.fetchedId!==im.id))continue;
-      if(row.output.length!==sent.output.length||sent.output.some((part:Json,j:number)=>j===ref.part ?
-          part?.type!=="input_image":part?.type!=="input_text"||part.text!==row.output[j]?.text))continue;
-      const token=copyToken(scope,pos,call.call_id,ref.key,im);
-      const eligible=age>=((seen.get(copy.of)??0)>1?15:5);
-      if((eligible||known.has(token))&&verify.available(im))
-        copies.push({item:pos,key:ref.key,token,ids:[im.id],age,bytes:ref.base64Chars,eligible});
-      continue;
-    }
     // A later, completed action or a new user turn must already be on
     // the wire. Never remove the result currently being delivered.
-    if(!logsAllowed||(!matches[i+1]&&pos>=index.requestTurn!.start))continue;
+    if(!matches[i+1]&&pos>=index.requestTurn.start)continue;
     const text=logSource(call,row);
     if(!text||text!==toolText(sent)||Array.isArray(row.output)!==Array.isArray(sent.output))continue;
     const id=logId(scope,pos,call,row,text);
@@ -176,16 +113,16 @@ export function fitHistory(json:Json,index:ReplayIndex,
   const folded=copies.filter(c=>prior?.copies.has(c.token));
   const target=Math.min(budget.limit,pressure?.limit??Infinity);
   const source=json.input as Json[];
-  function measure(extra:Log[],expired:Copy[]) {
+  function measure(extra:Log[],expired:CopyGroup[]) {
     const input=source.slice();
     for(const log of [...active,...extra])input[log.wire]=log.replacement;
-    const hidden=new Set([...folded,...expired].map(c=>c.key));
+    const hidden=new Set([...folded,...expired].flatMap(c=>c.keys));
     let receipt:ReplayReceipt|undefined;
     const body={...json,input};
     const result=render(body,{...budget,stage:(_,value)=>{receipt=value;}},hidden);
     const valid=!result.report.unknown&&!result.report.skipped&&!result.report.locked?.length;
     const bytes=valid&&(!budget.confirmedOnly||pressure)?historyBytes(body,budget):Infinity;
-    return {result,bytes,body,receipt,extra,expired};
+    return {result,bytes,body,receipt,extra,expired,hidden};
   }
   function accept(p:ReturnType<typeof measure>):Result {
     const {body,result,receipt,extra,expired}=p;
@@ -195,7 +132,7 @@ export function fitHistory(json:Json,index:ReplayIndex,
     if(history)stageReplay(budget,{...receipt,history});
     else if(receipt)stageReplay(budget,receipt);
     if(active.length+extra.length)result.report.omittedLogs=active.length+extra.length;
-    if(folded.length+expired.length)result.report.foldedCopies=folded.length+expired.length;
+    if(p.hidden.size)result.report.foldedCopies=p.hidden.size;
     if(result.report.omittedLogs||result.report.foldedCopies)result.changed=true;
     if(result.changed)json.input=body.input;
     return result;

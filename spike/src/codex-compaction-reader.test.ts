@@ -79,6 +79,23 @@ test("Code Mode needs the image helper and a compatible signature", () => {
   assert(!check({ ...exec, description: exec.description + qualified }));
 });
 
+test("live comparisons require a callable image reader, including inline Code Mode declarations", () => {
+  const { input, index } = fixture(opaque);
+  const reader = inline(qualified, "ids: string[] /* minItems: 1 */");
+  const check = (tools: Json[], more = {}) => hasCopyReader({ input, tools, ...more }, index, "now", "");
+  assert(check([reader]));
+  assert(check([group(namespace, fn)]));
+  assert(check([], { input: [...input, additional(group("functions", reader))] }));
+  assert(!check([], { input: [...input, additional(reader), additional()] }));
+  assert(!check([reader], { tool_choice: "none" }));
+  assert(!check([inline(name, "ids: string[], target: string")]));
+  assert(!check([{ ...reader, description: reader.description.replace("image(", "text(") }]));
+  assert(!check([fn, fn]));
+  assert(!check([{ ...fn, parameters: {} }, reader]));
+  assert(!hasCopyReader({ input, tools: [reader] }, index, "earlier", ""));
+  assert(!hasCopyReader({ input, tools: [reader] }, fixture(opaque, [], [], ["codex-attachment-manager"]).index, "now", ""));
+});
+
 for (const marker of [local, opaque]) test("deferred image discovery checks the matched " + marker.type + " header", () => {
   using dir = mkdtempDisposableSync(join(tmpdir(), "cam-image-reader-"));
   const { input, index } = fixture(marker, [header, full]);

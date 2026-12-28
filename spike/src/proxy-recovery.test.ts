@@ -16,10 +16,11 @@ import { assistant, line, red, startThread, THREAD, turn, upload } from "./testf
 const path = "/backend-api/codex/responses";
 const done = JSON.stringify({ object: "response", status: "completed", id: "r" });
 const { NGHTTP2_INTERNAL_ERROR, NGHTTP2_ENHANCE_YOUR_CALM, NGHTTP2_CANCEL } = http2.constants;
-const resets = { internal: NGHTTP2_INTERNAL_ERROR, calm: NGHTTP2_ENHANCE_YOUR_CALM, cancel: NGHTTP2_CANCEL };
+const resets = { internal: NGHTTP2_INTERNAL_ERROR, calm: NGHTTP2_ENHANCE_YOUR_CALM,
+  cancel: NGHTTP2_CANCEL, protocol: http2.constants.NGHTTP2_PROTOCOL_ERROR };
 type Outcome = keyof typeof resets | 200 | 413 | 503;
 type Item = Record<string, any>;
-type Sent = { version: string; input: Item[] };
+type Sent = { version: string; input: Item[]; connection?: number };
 const notices = (sent: Sent) => sent.input.filter(item => item.role === "developer");
 const image = red.toString("base64");
 
@@ -30,14 +31,16 @@ async function fixture(t: TestContext) {
   let outcome: Outcome | ((stream: http2.ServerHttp2Stream) => void) = 200;
   const h1 = http.createServer();
   const h2 = http2.createServer();
+  let sessions = 0;
   h2.on("session", session => {
+    const connection = ++sessions;
     session.on("error", () => {});
     session.on("stream", async (stream, headers) => {
       stream.on("error", () => {});
       assert.equal(headers[":method"], "POST");
       assert.equal(headers[":authority"], "chatgpt.com");
       assert.equal(headers[":path"], path);
-      seen.push({ version: "2", input: JSON.parse((await buffer(stream)).toString()).input });
+      seen.push({ version: "2", input: JSON.parse((await buffer(stream)).toString()).input, connection });
       if (typeof outcome === "function") return outcome(stream);
       if (typeof outcome === "string") return stream.close(resets[outcome]);
       stream.respond({ ":status": outcome, "content-type": "application/json" });
@@ -66,7 +69,7 @@ async function fixture(t: TestContext) {
   }
   const port = await engineTestPort("h2");
   const child = spawn(process.execPath, [join(import.meta.dirname, "proxy-http-fixture.ts")], {
-    cwd: root, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
+    cwd: root, windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"],
     env: {
       SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, PATH: root, HOME: root, USERPROFILE: root,
       LOCALAPPDATA: root, APPDATA: root, TMP: root, TEMP: root, TMPDIR: root, NO_PROXY: "*",
@@ -87,8 +90,8 @@ async function fixture(t: TestContext) {
   await new Promise<void>((resolve, reject) => {
     child.once("error", reject);
     child.once("exit", () => reject(new Error("test proxy exited: " + output)));
-    child.stderr.on("data", data => { output += data; });
-    child.stdout.on("data", data => {
+    child.stderr!.on("data", data => { output += data; });
+    child.stdout!.on("data", data => {
       output += data;
       if (output.includes(`http://127.0.0.1:${port}/`)) resolve();
     });
@@ -123,12 +126,31 @@ async function fixture(t: TestContext) {
       assert.equal(response.statusCode, 426);
       assert.equal(upgrades, before, "recovery must decline the upgrade locally");
     }
+    const newPost = () => http.request({ host: "127.0.0.1", port, path, method: "POST", agent: false, headers: {
+      "content-type": "application/json", "chatgpt-account-id": "synthetic",
+      "x-codex-turn-metadata": metadata,
+    } });
+    async function holdProbe() {
+      const before = seen.length;
+      const request = newPost();
+      const receive = once(request, "response");
+      const held = new Promise<http2.ServerHttp2Stream>(resolve => { outcome = resolve; });
+      request.end(body);
+      const stream = await held;
+      assert.equal(seen.length, before + 1);
+      return async () => {
+        const count = seen.length;
+        stream.respond({ ":status": 200, "content-type": "application/json" });
+        stream.end(done);
+        const [response] = await receive as [http.IncomingMessage];
+        assert.equal((await buffer(response)).toString(), done);
+        assert.equal(seen.length, count);
+        return seen[before];
+      };
+    }
     async function post(result: Outcome | "abort") {
       const before = seen.length;
-      const request = http.request({ host: "127.0.0.1", port, path, method: "POST", agent: false, headers: {
-        "content-type": "application/json", "chatgpt-account-id": "synthetic",
-        "x-codex-turn-metadata": metadata,
-      } });
+      const request = newPost();
       if (result === "abort") {
         request.once("error", () => {});
         const closed = new Promise<number>(resolve => {
@@ -152,7 +174,12 @@ async function fixture(t: TestContext) {
       if (result === 200) assert.equal(bytes.toString(), done);
       return seen[before];
     }
-    return { post, upgrade, input };
+    async function advance(ms: number) {
+      const ack = once(child, "message");
+      child.send(ms);
+      await ack;
+    }
+    return { post, upgrade, input, advance, holdProbe };
   };
 }
 
@@ -175,6 +202,75 @@ function recovery(sent: Sent, original: Item[]) {
 
 test("Codex HTTP recovery across fresh client attempts", { timeout: 30000 }, async t => {
   const thread = await fixture(t);
+  await t.test("a protocol reset bypasses only this thread's old connection and reuses a healthy replacement", async () => {
+    const { post } = thread();
+    const original = await post("protocol");
+    automatic(original);
+    const replacement = await post(200);
+    automatic(replacement);
+    assert.notEqual(replacement.connection, original.connection);
+    assert.equal((await post(200)).connection, replacement.connection);
+    assert.equal((await thread().post(200)).connection, original.connection);
+  });
+  await t.test("concurrent requests cannot claim another initial probe or override its result", async () => {
+    const { post, holdProbe } = thread();
+    const original = await post("protocol");
+    const release = await holdProbe();
+    let probe: Sent;
+    try {
+      const sibling = await post(200);
+      assert.equal(sibling.version, "1.1");
+      assert.deepEqual(sibling.input, original.input);
+      assert.equal((await thread().post(200)).connection, original.connection);
+      assert.equal((await post(503)).version, "1.1");
+    } finally { probe = await release(); }
+    automatic(probe);
+    assert.notEqual(probe.connection, original.connection);
+    assert.equal((await post(200)).connection, probe.connection);
+  });
+  await t.test("two protocol resets on different handshakes isolate the link without suspending selection", async () => {
+    const { post, advance } = thread();
+    const first = await post("protocol");
+    const second = await post("protocol");
+    automatic(first);
+    automatic(second);
+    assert.notEqual(first.connection, second.connection);
+    for (const status of [413, 200, 200] as const) {
+      const sent = await post(status);
+      assert.equal(sent.version, "1.1");
+      assert.deepEqual(sent.input, first.input);
+    }
+    automatic(await thread().post(200));
+    await advance(31_000);
+    const probe = await post(200);
+    automatic(probe);
+    assert.notEqual(probe.connection, first.connection);
+    assert.notEqual(probe.connection, second.connection);
+    assert.equal((await post(200)).connection, probe.connection);
+  });
+  await t.test("CANCEL without a client abort cools down the initial test and the subsequent probe", async () => {
+    const { post, advance } = thread();
+    automatic(await post("protocol"));
+    automatic(await post("cancel"));
+    assert.equal((await post(200)).version, "1.1");
+    await advance(31_000);
+    automatic(await post("cancel"));
+    assert.equal((await post(200)).version, "1.1");
+    await advance(31_000);
+    assert.equal((await post(200)).version, "1.1");
+    await advance(31_000);
+    automatic(await post(200));
+  });
+  await t.test("fast recovery preserves manual exclusions", async () => {
+    const { post } = thread(true);
+    for (const result of ["protocol", "protocol", 200] as const) {
+      const sent = await post(result);
+      assert.equal(sent.version, result === 200 ? "1.1" : "2");
+      assert(!JSON.stringify(sent.input).includes(image));
+      assert.match(JSON.stringify(sent.input), /IMG-001/);
+      assert.doesNotMatch(JSON.stringify(notices(sent)), /CAM status update|CAM 状态通知/);
+    }
+  });
   await t.test("three pre-header resets switch only this thread and notify once after completion", async () => {
     const { post, upgrade, input } = thread();
     for (let i = 0; i < 3; i++) automatic(await post("internal"));

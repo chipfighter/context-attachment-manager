@@ -1,10 +1,10 @@
-// Rank only whole, already verified, expired screenshot fetches. The replay
+// Rank only whole, already verified, expired image comparisons. The replay
 // solver owns eligibility, exact rendering and confirmation. These byte
 // estimates omit labels and separators and cannot authorize an omission.
 export type CopyCandidate = {
   item: number;
   bytes: number;
-  age: number; // subsequent complete screenshot actions
+  age: number; // subsequent complete non-fetch tool actions
   ids: readonly string[];
 };
 

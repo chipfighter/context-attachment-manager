@@ -22,7 +22,7 @@ export type McpHost<Result extends Json | Promise<Json> = Json> = {
   tools: () => Json[];
   resources: () => Json[];
   readResource?: (uri: string) => Json;
-  callTool: (name: string, args: Json, meta: Json | undefined) => Result;
+  callTool: (name: string, args: Json, meta: Json | undefined, resultBytes?: number) => Result;
   shouldLogCall?: (name: string, meta: Json | undefined) => boolean;
   fromModel?: (meta: Json | undefined) => boolean;
 };

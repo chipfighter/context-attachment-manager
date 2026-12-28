@@ -32,17 +32,102 @@ async function loopback(t: TestContext, receive: (stream: http2.ServerHttp2Strea
     await new Promise<void>(resolve => server.close(() => resolve()));
   });
   const target = { host: "example.test", port: 443, secure: true, via: null };
-  const send = async (body: Buffer | null, signal = AbortSignal.timeout(8000), details?: Record<string, unknown>) => {
+  const send = async (body: Buffer | null, signal = AbortSignal.timeout(8000), details?: Record<string, unknown>,
+    h2Connection?: "fresh" | number) => {
     const path = body ? "/backend-api/codex/responses" : "/backend-api/codex/models";
     const headers: Record<string, string> = { host: target.host };
     if (body) headers["content-length"] = String(body.length);
-    const reply = await sendUpstream(target, { method: body ? "POST" : "GET", path, headers, body }, signal, details);
+    const reply = await sendUpstream({ ...target, h2Connection }, { method: body ? "POST" : "GET", path, headers, body }, signal, details);
     return { status: reply.status, text: await text(reply.body), retries: reply.retries };
   };
   return { sessions, send };
 }
 
 const ok = { status: 200, text: "ok", retries: 0 };
+
+test("a fresh HTTP/2 probe remains private until complete while other requests proceed", async t => {
+  let probe: http2.ServerHttp2Stream | undefined;
+  const { send, sessions } = await loopback(t, stream => {
+    stream.resume();
+    if (probe) return stream.end("ok");
+    probe = stream;
+    stream.write("o");
+  });
+  const first: Record<string, unknown> = {};
+  const pending = send(Buffer.from("{}"), undefined, first, "fresh");
+  await t.waitFor(() => assert.ok(probe));
+  const other: Record<string, unknown> = {};
+  assert.deepEqual(await send(null, undefined, other), ok);
+  assert.notEqual(other.connectionId, first.connectionId);
+  assert.equal(sessions.size, 2);
+  probe!.end("k");
+  assert.deepEqual(await pending, ok);
+  const next: Record<string, unknown> = {};
+  assert.deepEqual(await send(null, undefined, next, Number(first.connectionId)), ok);
+  assert.equal(next.connectionId, first.connectionId);
+  assert.equal(next.reused, true);
+});
+
+test("a full pool retains only proven replacements and never evicts active streams", async t => {
+  const busy: http2.ServerHttp2Stream[] = [];
+  let fail = false;
+  const { send, sessions } = await loopback(t, (stream, path) => {
+    stream.resume();
+    if (fail) return stream.close(http2.constants.NGHTTP2_PROTOCOL_ERROR);
+    if (path.endsWith("responses")) busy.push(stream);
+    else stream.end("ok");
+  });
+  for (let i = 0; i < 4; i++) assert.deepEqual(await send(null, undefined, {}, "fresh"), ok);
+  const pending = Array.from({ length: 4 }, () => send(Buffer.from("{}")));
+  await t.waitFor(() => assert.equal(busy.length, 4));
+  assert.equal(sessions.size, 4);
+  assert.equal(new Set(busy.map(stream => stream.session)).size, 4);
+  const healthy: Record<string, unknown> = {};
+  assert.deepEqual(await send(null, undefined, healthy, "fresh"), ok);
+  assert.equal(sessions.size, 5);
+  for (const stream of busy) stream.end("ok");
+  assert.deepEqual(await Promise.all(pending), [ok, ok, ok, ok]);
+  fail = true;
+  await assert.rejects(send(null, undefined, {}, "fresh"), { code: "ERR_HTTP2_STREAM_ERROR" });
+  fail = false;
+  for (const session of [...sessions].slice(0, 4)) assert.equal(session.closed, false);
+  const confirmed: Record<string, unknown> = {};
+  assert.deepEqual(await send(null, undefined, confirmed, Number(healthy.connectionId)), ok);
+  const next: Record<string, unknown> = {};
+  assert.deepEqual(await send(null, undefined, next, Number(confirmed.connectionId)), ok);
+  assert.equal(next.connectionId, confirmed.connectionId);
+  assert.equal(next.reused, true);
+});
+
+test("an HTTP/1.1 answer to a scoped HTTP/2 offer does not downgrade another thread", async t => {
+  const one = http.createServer((request, response) => { request.resume(); response.end("one"); });
+  const two = http2.createServer();
+  two.on("stream", stream => { stream.resume(); stream.end("two"); });
+  for (const server of [one, two]) {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+  }
+  t.after(async () => {
+    closeConnections();
+    await Promise.all([one, two].map(server => new Promise<void>(resolve => server.close(() => resolve()))));
+  });
+  let offers = 0;
+  t.mock.method(tls, "connect", (options: tls.ConnectionOptions, ready: () => void) => {
+    assert.deepEqual(options.ALPNProtocols, ["h2", "http/1.1"]);
+    const h2 = ++offers > 2;
+    const port = ((h2 ? two : one).address() as net.AddressInfo).port;
+    return Object.assign(net.connect(port, "127.0.0.1", ready), { alpnProtocol: h2 ? "h2" : "http/1.1" });
+  });
+  const target = { host: "example.test", port: 443, secure: true, via: null };
+  const request = { method: "GET", path: "/", headers: { host: target.host }, body: null };
+  const first = await sendUpstream({ ...target, h2Connection: "fresh" }, request, AbortSignal.timeout(3000));
+  assert.equal(await text(first.body), "one");
+  const second = await sendUpstream({ ...target, h2Connection: 100 }, request, AbortSignal.timeout(3000));
+  assert.equal(await text(second.body), "one");
+  const next = await sendUpstream(target, request, AbortSignal.timeout(3000));
+  assert.equal(await text(next.body), "two");
+  assert.equal(offers, 3);
+});
 
 test("two stalled uploads exceeding the shared HTTP/2 budget leave room for models and a small POST", async t => {
   const uploads: http2.ServerHttp2Stream[] = [];

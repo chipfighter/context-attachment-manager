@@ -5,10 +5,11 @@ import { join } from "node:path";
 import test, {type TestContext} from "node:test";
 import { WsTurn } from "../../plugin/src/adapters/codex/ws.ts";
 import { rewriteBody } from "../../plugin/src/adapters/codex/engine.ts";
+import { imageBatchPlan } from "../../plugin/src/adapters/codex/image-batch.ts";
 import { callTool,toolsFor } from "../../plugin/src/mcp-codex.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
-import { capacityFixture } from "./eval-v20-capacity.ts";
-import { line,THREAD } from "./testfixtures.ts";
+import { capacityFixture, capacityPng } from "./eval-v20-capacity.ts";
+import { line,THREAD,turn } from "./testfixtures.ts";
 
 type Json=Record<string,any>;
 const bytes=(v:Json)=>Buffer.from(JSON.stringify(v));
@@ -31,28 +32,196 @@ function fixture(t:TestContext) {
     input.push(...items);
     appendFileSync(file,items.map(i=>line("response_item",i)).join(""));
   };
-  const claim=(callId:string)=>({threadId:THREAD,callId,"x-codex-turn-metadata":{thread_id:THREAD,turn_id:"t"}});
-  function fetch(call_id:string,alias=false) {
-    const args={ids:["IMG-001"]};
+  const claim=(callId:string)=>({threadId:THREAD,callId,"x-codex-turn-metadata":{thread_id:THREAD,turn_id:ctx.turnId}});
+  function fetch(call_id:string,alias:boolean|"helper"=false,ids=["IMG-001"]) {
+    const args={ids};
     add(alias?{type:"custom_tool_call",namespace:"functions",name:"exec",call_id,
-      input:'const r=await tools.cam_view_image({ids:["IMG-001"]});for(const p of r.content)if(p.type==="image")image(p);'}:
+      input:alias==="helper"?"await compare("+JSON.stringify(ids)+");":
+        "const r=await tools.cam_view_image("+JSON.stringify(args)+');for(const p of r.content)if(p.type==="image")image(p);'}:
       {type:"function_call",name:"cam_view_image",call_id,arguments:JSON.stringify(args)});
     const result=callTool("cam_view_image",args,claim(call_id),ctx.sessionsDir);
     assert.equal(result.isError,false);
-    const output=result.content.filter((p:Json)=>!alias||p.type==="image").map((p:Json)=>p.type==="text"
+    const output=result.content.filter((p:Json)=>alias!==true||p.type==="image").map((p:Json)=>p.type==="text"
       ?{type:"input_text",text:p.text}:{type:"input_image",image_url:"data:"+p.mimeType+";base64,"+p.data});
-    assert.deepEqual(output.at(-1),input[2].output[0]);
+    if(alias==="helper")output.unshift({type:"input_text",text:"Script completed\nWall time: 0.1 seconds\nOutput:"});
+    assert.equal(output.filter((p:Json)=>p.type==="input_image").length,ids.length);
+    if(ids.length===1&&ids[0]==="IMG-001"&&ctx.turnId==="t")assert.deepEqual(output.at(-1),input[2].output[0]);
     add({type:alias?"custom_tool_call_output":"function_call_output",call_id,output});
+  }
+  function work(n:number) {
+    for(let i=0;i<n;i++){
+      const call_id="work"+input.length;
+      add({type:"function_call",name:"inspect_layout",call_id,arguments:"{}"},
+        {type:"function_call_output",call_id,output:"checked "+call_id});
+    }
   }
   function http(limit:number,items=input,opts:Json={}) {
     let confirm:(()=>void)|undefined;
-    const result=rewriteBody(bytes({tools,input:items,...opts}),undefined,THREAD,ctx.sessionsDir,ctx.dir,"t",
+    const result=rewriteBody(bytes({tools,input:items,...opts}),undefined,THREAD,ctx.sessionsDir,ctx.dir,ctx.turnId,
       null,undefined,{replayBudget:{dir:ctx.dir,limit,stage:fn=>{assert(!confirm);confirm=fn;}}});
     return {...result,confirm,images:visible(result.body)};
   }
-  const frame=(items=input)=>bytes({type:"response.create",tools,input:items,client_metadata:{thread_id:THREAD,turn_id:"t"}});
-  return {ctx,input,file,append,add,claim,fetch,http,frame};
+  const frame=(items=input)=>bytes({type:"response.create",tools,input:items,client_metadata:{thread_id:THREAD,turn_id:ctx.turnId}});
+  return {ctx,input,file,append,add,claim,fetch,http,frame,work};
 }
+
+function comparison(t:TestContext) {
+  const f=fixture(t);
+  const originals=Array.from({length:8},(_,i)=>({type:"input_image",image_url:
+    "data:image/png;base64,"+capacityPng(i+1,52+i).toString("base64")}));
+  f.add({type:"message",role:"user",id:"uploads",content:originals.slice(0,4)},
+    {type:"function_call",name:"imagegen",call_id:"gen",arguments:"{}"},
+    {type:"function_call_output",call_id:"gen",output:originals.slice(4)});
+  f.ctx.turnId="review";
+  appendFileSync(f.file,turn("review")+line("turn_context",{turn_id:"review",disabled_plugin_ids:[]}));
+  f.add({type:"message",role:"user",content:[{type:"input_text",text:"Compare all eight in reverse order."}]});
+  const ids=originals.map((_,i)=>"IMG-00"+(i+1)).reverse();
+  for(let i=0;i<4;i++){
+    if(i===2)f.add({type:"message",role:"assistant",phase:"commentary",content:[
+      {type:"output_text",text:"Fetching the next two pairs."}]});
+    f.fetch("pair"+i,"helper",ids.slice(2*i,2*i+2));
+  }
+  const normal=f.http(500000);
+  const pairs=(body:Buffer)=>JSON.parse(body.toString()).input.filter((v:Json)=>
+    v.type==="custom_tool_call_output"&&v.call_id.startsWith("pair")).flatMap((v:Json)=>
+      v.output.filter((p:Json)=>p.type==="input_image").map((p:Json)=>p.image_url));
+  assert.deepEqual(pairs(normal.body),originals.map(p=>p.image_url).reverse());
+  return {...f,limit:normal.body.length-1000,pairs};
+}
+
+test("eight earlier uploads and generated images stay together across helper calls, retry and revocation",t=>{
+  const f=comparison(t);
+  const tight=()=>f.http(f.limit);
+  assert.equal(f.pairs(tight().body).length,8);
+  f.work(4);
+  const prefix=f.input.slice();
+  assert.equal(f.pairs(tight().body).length,8);
+  f.work(1);
+  for(const bad of [{turn_id:"foreign"},{status:"in_progress"},{error:true},{output:"changed"}]){
+    const input=structuredClone(f.input);
+    Object.assign(input.at(-1)!,bad);
+    assert.equal(f.pairs(f.http(f.limit,input).body).length,8);
+  }
+  const out=tight();
+  assert.equal(out.report.foldedCopies,8);
+  assert.equal(f.pairs(out.body).length,0);
+  assert(out.body.length<=f.limit);
+  assert.equal(f.pairs(f.http(500000).body).length,8);
+  assert(out.body.equals(tight().body));
+  out.confirm!();
+  assert(out.body.equals(f.http(500000).body));
+  assert.equal(f.pairs(f.http(f.limit,prefix).body).length,8);
+  for(const opts of [{tools:[]},{tool_choice:"none"}])assert.equal(f.pairs(f.http(f.limit,f.input,opts).body).length,8);
+  f.fetch("revisit","helper",["IMG-008","IMG-001"]);
+  assert.deepEqual(f.http(500000).images.filter((id:string)=>id!=="gen"),["revisit"]);
+  const at="2026-09-24T10:00:00Z";
+  writeSelection({threadId:THREAD,auto:true,autoSince:at,unchecked:{},pinned:{"uploads#1":{id:"IMG-002",at}}},f.ctx.dir);
+  assert.equal(f.pairs(tight().body).length,8);
+});
+
+test("a later reader revocation bars retiring a group on an uncompressed retry", t => {
+  const f=comparison(t);
+  f.work(5);
+  const exec={type:"custom",name:"exec",description:"Use image(item).\n### `cam_view_image`\n"+
+    "declare const tools: { cam_view_image(args: { ids: string[] }): Promise<unknown> };"};
+  const inline=()=>f.http(f.limit,f.input,{tools:[exec]});
+  const out=inline();
+  assert.equal(out.report.foldedCopies,8);
+  out.confirm!();
+  const revoke=(turn_id:string)=>line("turn_context",{turn_id,disabled_plugin_ids:["codex-attachment-manager@local"]});
+  appendFileSync(f.file,revoke("unrelated"));
+  assert.equal(inline().report.foldedCopies,8);
+  appendFileSync(f.file,revoke("review")+line("turn_context",{turn_id:"review",disabled_plugin_ids:[]}));
+  assert.equal(f.pairs(inline().body).length,8);
+  assert.equal(f.pairs(f.http(f.limit).body).length,8);
+});
+
+test("a helper returning only a split plan cannot close a pending comparison", t => {
+  const f=comparison(t);
+  const plan=imageBatchPlan(["IMG-001","IMG-002"].map(id=>({
+    id,label:id,image:{mime:"image/png",base64Chars:3000}
+  })),5000,"zh")!;
+  for(let n=0;n<5;n++){
+    const call_id="plan"+n;
+    f.add({type:"custom_tool_call",name:"exec",call_id,input:"await compare(ids)"},
+      {type:"custom_tool_call_output",call_id,output:[{type:"input_text",text:plan.content[0].text}]});
+  }
+  assert.equal(f.pairs(f.http(f.limit).body).length,8);
+  const kept=[{type:"compaction",id:"batching",encrypted_content:"summary"}];
+  appendFileSync(f.file,line("compacted",{replacement_history:kept}));
+  assert.equal(f.http(500000,kept).report.compacted.resent.length,8);
+});
+
+test("a screenshot too large for a single MCP reply survives both pressure and regular rollover",t=>{
+  const f=fixture(t);
+  const url="data:image/jpeg;base64,"+"A".repeat(16*1024**2);
+  const id="oversize";
+  f.add({type:"function_call",name:"screenshot",call_id:id,arguments:"{}"},
+    {type:"function_call_output",call_id:id,output:[{type:"input_image",image_url:url}]});
+  f.append();
+  assert(f.http(40000).images.includes(id));
+  for(let i=0;i<15;i++)f.append();
+  const result=f.http(32*1024**2);
+  assert(result.images.includes(id));
+  assert(result.images.length<17,"ordinary screenshots still roll over");
+  assert(result.body.includes(url));
+  writeSelection({threadId:THREAD,auto:false,unchecked:{"function_call_output:oversize#0":
+    {id:"IMG-001",at:"2026-09-24T10:00:00Z"}}},f.ctx.dir);
+  assert(!f.http(40000).images.includes(id),"an explicit exclusion still wins");
+});
+
+test("an incomplete, relabelled or mixed comparison cannot cut the other batches",t=>{
+  const f=comparison(t);
+  f.work(5);
+  for(const edit of [(p:Json[])=>p.pop(),(p:Json[])=>p[1].text+=" altered",
+      (p:Json[])=>p[2].image_url=p[4].image_url,(p:Json[])=>p.push({type:"input_file",file_id:"extra"})]){
+    const input=structuredClone(f.input);
+    edit(input.find(item=>item.call_id==="pair1"&&item.output)!.output);
+    assert.equal(f.http(f.limit,input).report.foldedCopies,undefined);
+  }
+  assert.equal(f.http(f.limit).report.foldedCopies,8);
+});
+
+test("compaction between the final page and the first comparison retains all eight originals",t=>{
+  const f=comparison(t);
+  const kept=[{type:"compaction",id:"all-eight",encrypted_content:"summary"}];
+  appendFileSync(f.file,line("compacted",{replacement_history:kept}));
+  const initial=f.http(500000,kept);
+  assert.deepEqual(initial.report.compacted.resent,Array.from({length:8},(_,i)=>"IMG-00"+(i+1)));
+  f.work(1);
+  const advanced=[...kept,...f.input.slice(-2)];
+  assert.deepEqual(f.http(500000,advanced).report.compacted.resent,[]);
+  assert.equal(f.http(500000,advanced,{tools:[]}).report.compacted.resent.length,8);
+  assert(initial.body.equals(f.http(500000,kept).body));
+});
+
+test("a committed comparison survives compaction only while its originals are readable",t=>{
+  const f=comparison(t);
+  f.work(5);
+  f.http(f.limit).confirm!();
+  const kept=[{type:"compaction",id:"old-eight",encrypted_content:"summary"}];
+  appendFileSync(f.file,line("compacted",{replacement_history:kept}));
+  const out=f.http(500000,kept);
+  assert.equal(out.report.foldedCopies,8);
+  assert.deepEqual(out.report.compacted.resent,[]);
+  const disabled=f.http(500000,kept,{tool_choice:"none"});
+  assert.equal(disabled.report.foldedCopies,undefined);
+  assert.equal(disabled.report.compacted.resent.length,8);
+});
+
+for(const alias of [false,true])test("direct and unlabelled two-image fetches expire as a unit "+alias,t=>{
+  const f=fixture(t);
+  f.append();f.append();
+  f.fetch("pair",alias,["IMG-002","IMG-001"]);
+  f.work(5);
+  assert.equal(f.http(34000).report.foldedCopies,2);
+  f.fetch("again",alias,["IMG-001","IMG-002"]);
+  assert.equal(f.http(70000).report.foldedCopies,undefined);
+  f.work(10);
+  const out=f.http(70000);
+  assert.equal(out.report.foldedCopies,2);
+  assert(out.images.includes("again")&&!out.images.includes("pair"));
+});
 
 for(const alias of [false,true])test("old copies only fold under pressure, stay gone on refetch, new copy survives "+alias,async t=>{
   const f=fixture(t);

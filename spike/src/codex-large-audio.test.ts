@@ -1,0 +1,150 @@
+// Synthetic full HTTP replays. Scale the ingress budget, not the rules for
+// earning image credit, matching the audio timeline or authorizing playback.
+import assert from "node:assert/strict";
+import { mkdtempDisposableSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import test from "node:test";
+import { zstdCompressSync } from "node:zlib";
+import { rewriteCodexInput } from "../../plugin/src/adapters/codex/engine.ts";
+import { readNativeAudio } from "../../plugin/src/adapters/codex/native-audio.ts";
+import { nativeToolFor } from "../../plugin/src/adapters/codex/native-reader.ts";
+import { codexRequestReader, type CheckOmissions } from "../../plugin/src/adapters/codex/request-reader.ts";
+import { BodyTooLarge, readManagedBody } from "../../plugin/src/core/engine/request-body.ts";
+import { writeSelection } from "../../plugin/src/core/selection.ts";
+import { capacityPng } from "./eval-v20-capacity.ts";
+import { line, startThread, THREAD, turn } from "./testfixtures.ts";
+
+type Row = Record<string, any>;
+const tool = nativeToolFor("en");
+const tools = [{ type: "function", name: tool.name, parameters: tool.inputSchema }];
+const selection = { threadId: THREAD, auto: true, unchecked: {}, autoSince: "2026-09-24T10:00:00Z" };
+const call = (call_id: string) => ({ type: "function_call", name: "sample", call_id, arguments: "{}" });
+const pair = (call_id: string, ...output: Row[]) => [call(call_id), { type: "function_call_output", call_id, output }];
+const picture = (n: number, side: number) => pair("s" + n, {
+  type: "input_image", image_url: "data:image/png;base64," + capacityPng(n, side).toString("base64"),
+});
+function audio(seed: number) {
+  const header = Buffer.from("524946462420000057415645666d74201000000001000100803e0000007d0000020010006461746100200000", "hex");
+  const wav = Buffer.concat([header, Buffer.alloc(8192)]);
+  for (let i = header.length; i < wav.length; i += 2) {
+    seed = Math.imul(seed, 1664525) + 1013904223;
+    wav.writeUInt16LE(seed >>> 16, i);
+  }
+  return { type: "input_audio", audio_url: "data:audio/wav;base64," + wav.toString("base64") };
+}
+const heard = (input: Row[]) => input.flatMap(item =>
+  (item.output ?? []).filter((p: Row) => p.type === "input_audio").map((p: Row) => p.audio_url));
+const user = { type: "message", role: "user", content: [{ type: "input_text", text: "Listen and compare." }] };
+const serialize = (input: Row[], reader = true) => Buffer.from(JSON.stringify({ input, tools: reader ? tools : [] }));
+
+function session(root: string, input: Row[], archived?: Row[]) {
+  const sessions = join(root, "sessions"), dir = join(root, "selection");
+  const records = (items: Row[]) => items.map(item => line("response_item", item)).join("");
+  const history = archived ? records(archived) + line("compacted", { replacement_history: [input[0]] }) +
+    records(input.slice(1)) : records(input);
+  const file = startThread(sessions, THREAD, {}, 0, turn("t") + line("turn_context", { turn_id: "t", disabled_plugin_ids: [] }) +
+    history + records([call("fetch")]));
+  writeSelection(selection, dir);
+  const rewrite = (parsed: { json: Row; text: string }, limit: number, check?: CheckOmissions) => {
+    const { report } = rewriteCodexInput(parsed, THREAD, sessions, dir, "t", null, undefined, false, null, check,
+      { dir, limit, stage() {} });
+    return { report, input: parsed.json.input as Row[], raw: Buffer.from(JSON.stringify(parsed.json)) };
+  };
+  const small = (bytes: Buffer, limit: number, over = true) => {
+    const reader = codexRequestReader(sessions, THREAD, null, true, true);
+    reader.write(bytes);
+    const parsed = reader.finish();
+    const proof = over ? reader.check(parsed.json.input, bytes.length - limit) : undefined;
+    const out = rewrite(parsed, limit, proof && ((...args) => {
+      proof.verify(...args);
+      if (args[4] === "trial") assert.throws(() => proof.assertApproved(), BodyTooLarge);
+    }));
+    proof?.assertApproved();
+    return out;
+  };
+  return { sessions, dir, file, small, rewrite };
+}
+
+test("streamed zstd keeps image proof and native replay across the decoded limit", async t => {
+  using root = mkdtempDisposableSync(join(tmpdir(), "cam-large-audio-"));
+  const input = [user, ...Array.from({ length: 92 }, (_, i) => pair("a" + i, audio(i))).flat(),
+    ...Array.from({ length: 27 }, (_, i) => picture(i, 512)).flat(), ...pair("now", audio(99))];
+  const { sessions, dir, file, rewrite } = session(root.path, input);
+  const before = readFileSync(file);
+  const bytes = serialize(input), wire = zstdCompressSync(bytes);
+  async function send(limit: number) {
+    const reader = codexRequestReader(sessions, THREAD, null, true);
+    const request = await readManagedBody(Readable.from([wire]), "zstd", limit, () => {}, () => reader, limit);
+    assert(request.streamed && request.decodedBytes === bytes.length);
+    assert.equal(request.historyRequired, bytes.length > limit ? bytes.length - limit : undefined);
+    const proof = request.historyRequired ? reader.check(request.parsed.json.input, request.historyRequired) : undefined;
+    const out = rewrite(request.parsed, limit, proof?.verify);
+    proof?.assertApproved();
+    assert(out.raw.length <= limit);
+    return out;
+  }
+  const normal = await send(bytes.length);
+  const large = await send(bytes.length - 1);
+  assert(large.raw.equals(normal.raw));
+  assert.equal(large.report.nativeAudio.omitted, 92);
+  assert.equal(large.report.replaced.length, 20);
+  const sent = zstdCompressSync(large.raw);
+  assert(sent.length < wire.length);
+  t.diagnostic(`zstd bytes across threshold: ${wire.length} -> ${sent.length} (${large.report.nativeAudio.savedBytes} decoded audio bytes saved)`);
+  assert.deepEqual(heard(large.input), [audio(99).audio_url]);
+  const id = large.raw.toString().match(/AUD-\d+-\d+-[a-f0-9]{24}/)?.[0];
+  assert(id);
+  assert.equal(readNativeAudio(sessions, dir, selection, "t", { id }, undefined, "fetch")?.data,
+    audio(0).audio_url.split(",")[1]);
+  assert(before.equals(readFileSync(file)));
+});
+
+test("audio savings cannot replace image credit or retire the latest comparison on retry", () => {
+  using root = mkdtempDisposableSync(join(tmpdir(), "cam-audio-credit-"));
+  const input = [user, ...pair("original", audio(1), audio(2), audio(3)),
+    ...Array.from({ length: 6 }, (_, i) => picture(i, 64)).flat(),
+    ...pair("previous", audio(1)), ...pair("latest", audio(2))];
+  const { small } = session(root.path, input);
+  const bytes = serialize(input), limit = bytes.length - 4096;
+  const ordinary = small(bytes, limit, false);
+  assert(ordinary.raw.length < limit);
+  assert.equal(ordinary.report.replaced.length, 0);
+  const large = small(bytes, limit);
+  assert.equal(large.report.replayOmitted, 1);
+  assert.equal(large.report.replaced.length, 1);
+  assert(large.raw.length <= limit);
+  assert.deepEqual(heard(large.input), [audio(1).audio_url, audio(2).audio_url]);
+  assert(large.raw.equals(small(bytes, limit).raw));
+  const prefix = serialize(input.slice(0, -2));
+  assert.deepEqual(heard(small(prefix, prefix.length - 4096).input), [audio(1).audio_url]);
+  const missing = serialize(input, false);
+  assert.deepEqual(heard(small(missing, missing.length - 4096).input), heard(input));
+  const altered = serialize(input.with(2, pair("original", audio(7))[1]));
+  assert.deepEqual(heard(small(altered, altered.length - 4096).input), [audio(7).audio_url, audio(2).audio_url]);
+});
+
+test("unrecoverable image credit refuses the request even when the audio alone would fit", () => {
+  using root = mkdtempDisposableSync(join(tmpdir(), "cam-audio-deny-"));
+  const input = [user, ...pair("original", audio(1), audio(2)), ...picture(0, 64), ...pair("latest", audio(3))];
+  const { small } = session(root.path, input);
+  const bytes = serialize(input), limit = bytes.length - 4096;
+  assert(small(bytes, limit, false).raw.length < limit);
+  assert.throws(() => small(bytes, limit), BodyTooLarge);
+});
+
+test("a compacted audio manifest does not move the image slots used for ingress proof", () => {
+  using root = mkdtempDisposableSync(join(tmpdir(), "cam-audio-manifest-"));
+  const input = [{ type: "compaction", id: "summary" }, ...pair("old", audio(5)),
+    ...Array.from({ length: 6 }, (_, i) => picture(i, 64)).flat(), ...pair("latest", audio(7))];
+  const { small } = session(root.path, input, [user, ...pair("archived", audio(4))]);
+  const bytes = serialize(input), limit = bytes.length - 4096;
+  const out = small(bytes, limit);
+  assert.equal(out.report.nativeAudio.listed, 1);
+  assert.equal(out.report.nativeAudio.omitted, 1);
+  assert.equal(out.report.replaced.length, 1);
+  assert.match(out.input[1].content[0].text, /AUD-/);
+  assert.deepEqual(heard(out.input), [audio(7).audio_url]);
+  assert(out.raw.length <= limit);
+});

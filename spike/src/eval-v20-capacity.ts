@@ -34,13 +34,13 @@ export function capacityPng(n: number, side = 64): Buffer {
   });
 }
 
-export function capacityFixture(root: string, side = 64, mode: Mode = "auto") {
-  const ctx = { threadId: THREAD, turnId: "t", sessionsDir: join(root, "sessions"), dir: join(root, "selection") };
+export function capacityFixture(root: string, side = 64, mode: Mode = "auto", turnId = "t") {
+  const ctx = { threadId: THREAD, turnId, sessionsDir: join(root, "sessions"), dir: join(root, "selection") };
   const input: Json[] = [{ type: "message", role: "user", content: [
     { type: "input_text", text: "每次按顺序读取本批各图左上角的 RGB 色值。" },
   ] }];
-  const file = startThread(ctx.sessionsDir, THREAD, { source: "cli" }, 0, turn("t") +
-    line("turn_context", { turn_id: "t", disabled_plugin_ids: mode === "disabled" ? ["codex-attachment-manager@local"] : [] }) +
+  const file = startThread(ctx.sessionsDir, THREAD, { source: "cli" }, 0, turn(turnId) +
+    line("turn_context", { turn_id: turnId, disabled_plugin_ids: mode === "disabled" ? ["codex-attachment-manager@local"] : [] }) +
     line("response_item", input[0]));
   const at = "2026-09-24T10:00:00Z";
   writeSelection({ threadId: THREAD, auto: mode !== "manual", autoSince: at, unchecked: {},

@@ -20,7 +20,12 @@ import type tls from "node:tls";
 import { connectUpstream, HOP_BY_HOP } from "./transport.ts";
 
 export type Via = { host: string; port: number } | null;
-export type Target = { host: string; port: number; secure: boolean; via: Via; http1Only?: boolean };
+export type Target = {
+  host: string; port: number; secure: boolean; via: Via; http1Only?: boolean;
+  // A recovery request can require a new handshake. After it succeeds, only
+  // reuse that generation of connections or newer ones for this caller.
+  h2Connection?: "fresh" | number;
+};
 // headers: as the engine forwards them, `host` included; body: the whole body, or null when the request has none.
 export type Outgoing = { method: string; path: string; headers: Record<string, string | string[]>; body: Buffer | null };
 export type Answer = {
@@ -48,7 +53,7 @@ const NOT_IN_H2 = new Set(["http2-settings"]);
 
 type Pooled = {
   session: http2.ClientHttp2Session; active: number; idleSince: number; heard: number; closing: boolean;
-  connectionId: number; goaway?: { goawayCode: number; goawayLastStreamId: number }; silent?: boolean;
+  connectionId: number; testing?: boolean; goaway?: { goawayCode: number; goawayLastStreamId: number }; silent?: boolean;
 };
 let nextConnectionId = 0;
 const pools = new Map<string, Pooled[]>();
@@ -58,7 +63,7 @@ const http1Until = new Map<string, number>();
 type Retryable = Error & { retryable?: boolean };
 const retryable = (error: unknown): Retryable => Object.assign(error instanceof Error ? error : new Error(String(error)), { retryable: true });
 
-const keyOf = (target: Target) => `${target.host}:${target.port}|${target.via ? `${target.via.host}:${target.via.port}` : "direct"}`;
+export const upstreamKey = (target: Target) => `${target.host}:${target.port}|${target.via ? `${target.via.host}:${target.via.port}` : "direct"}`;
 export const authorityOf = (target: Pick<Target, "host" | "port" | "secure">) => {
   const host = target.host.includes(":") ? `[${target.host}]` : target.host;
   return target.port !== (target.secure ? 443 : 80) ? `${host}:${target.port}` : host;
@@ -90,13 +95,13 @@ export async function sendUpstream(target: Target, out: Outgoing, signal: AbortS
 
 type Attempt = ReturnType<typeof trackAttempt>;
 async function sendOnce(target: Target, out: Outgoing, signal: AbortSignal, attempt?: Attempt): Promise<Omit<Answer, "retries">> {
-  const key = keyOf(target);
+  const key = upstreamKey(target);
   const now = Date.now();
   const h1Until = http1Until.get(key) ?? 0;
   if (h1Until > 0 && h1Until <= now) http1Until.delete(key);
   const h2 = H2_ENABLED && !target.http1Only && target.secure && h1Until <= now;
-  if (h2) {
-    const pooled = pick(key);
+  if (h2 && target.h2Connection !== "fresh") {
+    const pooled = pick(key, target.h2Connection);
     if (pooled) return onHttp2(pooled, target, out, signal, true, 0, attempt);
   }
   const started = Date.now();
@@ -109,7 +114,9 @@ async function sendOnce(target: Target, out: Outgoing, signal: AbortSignal, atte
   }
   const connectMs = Date.now() - started;
   if (h2 && (socket as tls.TLSSocket).alpnProtocol === "h2") return onHttp2(adopt(key, target, socket), target, out, signal, false, connectMs, attempt);
-  if (h2) {
+  // A scoped recovery handshake, including one enforcing a minimum
+  // connection id after recovery, must never downgrade other callers.
+  if (h2 && target.h2Connection === undefined) {
     if (http1Until.size >= 64) {
       const cutoff = Date.now();
       for (const [entryKey, until] of http1Until) if (until <= cutoff) http1Until.delete(entryKey);
@@ -122,21 +129,41 @@ async function sendOnce(target: Target, out: Outgoing, signal: AbortSignal, atte
 
 const usable = (pooled: Pooled) => !pooled.closing && !pooled.session.closed && !pooled.session.destroyed;
 
-function pick(key: string): Pooled | null {
+function pick(key: string, minimum?: number): Pooled | null {
   const pool = (pools.get(key) ?? []).filter(usable);
   if (!pool.length) {
     pools.delete(key);
     return null;
   }
   pools.set(key, pool);
-  const best = pool.reduce((a, b) => (b.active < a.active ? b : a));
+  // Never remove another caller's usable connections from the shared pool.
+  let best: Pooled | undefined;
+  for (const entry of pool) {
+    if (minimum !== undefined && entry.connectionId < minimum) continue;
+    if (!best || entry.active < best.active || (entry.active === best.active && entry.connectionId === minimum)) best = entry;
+  }
+  if (!best) return null;
   const limit = Math.min(best.session.remoteSettings?.maxConcurrentStreams ?? 100, 100);
   if (best.active >= limit || (best.active >= SHARE_UP_TO && pool.length < MAX_CONNECTIONS)) return null;
   return best;
 }
 
-// An HTTP/2 connection over a socket that has just agreed on h2: into the pool, unless the pool is full, in which
-// case it serves the request that opened it and then closes.
+// Only a proven replacement may retire an older idle connection. When
+// everyone is busy, the extra connection still serves its request once.
+function retain(key: string, pooled: Pooled, minimum?: number) {
+  const pool = (pools.get(key) ?? []).filter(usable);
+  if (pool.length >= MAX_CONNECTIONS && minimum !== undefined) {
+    const idle = pool.findIndex(entry => entry.active === 0 && entry.connectionId < minimum);
+    if (idle >= 0) {
+      const [old] = pool.splice(idle, 1);
+      old.closing = true;
+      old.session.close();
+    }
+  }
+  if (pool.length >= MAX_CONNECTIONS) pooled.closing = true;
+  else pools.set(key, [...pool, pooled]);
+}
+
 function adopt(key: string, target: Target, socket: net.Socket): Pooled {
   const session = http2.connect(`https://${authorityOf(target)}`, {
     createConnection: () => socket,
@@ -145,6 +172,7 @@ function adopt(key: string, target: Target, socket: net.Socket): Pooled {
     maxSessionMemory: 64,
   });
   const pooled: Pooled = { session, connectionId: ++nextConnectionId, active: 0, idleSince: Date.now(), heard: Date.now(), closing: false };
+  if (target.h2Connection !== undefined) pooled.testing = true;
   // A broken connection ends its requests with their own errors; the connection's error needs no handling of its own.
   session.on("error", () => {});
   session.once("connect", () => { try { session.setLocalWindowSize(32 << 20); } catch { /* the default window still works */ } });
@@ -168,9 +196,7 @@ function adopt(key: string, target: Target, socket: net.Socket): Pooled {
       else pools.delete(key);
     }
   });
-  const pool = (pools.get(key) ?? []).filter(usable);
-  if (pool.length >= MAX_CONNECTIONS) pooled.closing = true;
-  else pools.set(key, [...pool, pooled]);
+  if (!pooled.testing) retain(key, pooled);
   return pooled;
 }
 
@@ -266,6 +292,7 @@ function onHttp2(pooled: Pooled, target: Target, out: Outgoing, signal: AbortSig
     signal.removeEventListener("abort", cancel);
     pooled.active--;
     pooled.idleSince = Date.now();
+    if (pooled.testing) pooled.closing = true;
     if (pooled.closing && pooled.active === 0 && !pooled.session.closed) pooled.session.close();
   });
   return new Promise((resolve, reject) => {
@@ -297,9 +324,18 @@ function onHttp2(pooled: Pooled, target: Target, out: Outgoing, signal: AbortSig
       stream.pipe(body, { end: false });
       const status = Number(received[HTTP2_HEADER_STATUS]);
       const declared = out.method !== "HEAD" && status !== 204 && status !== 304 && back["content-length"] !== undefined ? Number(back["content-length"]) : NaN;
-      stream.once("close", () => {
+      // Confirm the whole first response before the pool's close handler
+      // releases a new recovery connection to unrelated requests.
+      stream.prependOnceListener("close", () => {
         const whole = Number.isFinite(declared) ? bytes === declared : endedWithState;
-        if (stream.rstCode === NGHTTP2_NO_ERROR && stream.readableEnded && whole) body.end();
+        if (stream.rstCode === NGHTTP2_NO_ERROR && stream.readableEnded && whole) {
+          if (pooled.testing && usable(pooled)) {
+            pooled.testing = false;
+            retain(upstreamKey(target), pooled,
+              typeof target.h2Connection === "number" ? target.h2Connection : pooled.connectionId);
+          }
+          body.end();
+        }
         else body.destroy(new Error(`upstream answer broke off (HTTP/2 code ${stream.rstCode}, ${bytes} bytes)`));
       });
       resolve({ status, headers: back, body, proto: "h2", reused, connectMs, cancel });

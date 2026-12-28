@@ -32,7 +32,7 @@ export function codexHistoryLimit(limit:number) {
   return process.env.CAM_MAX_BODY_MIB?.trim() || limit!==256*1024**2 ? 0 : limit;
 }
 
-export type CheckOmissions=(index:ThreadIndex, refs:ImageRef[], replaced:Replacement[], resend:ImageRef[])=>void;
+export type CheckOmissions=(index:ThreadIndex, refs:ImageRef[], replaced:Replacement[], resend:ImageRef[], mode?:"trial")=>void;
 
 // For ordinary uploads yield the input bytes back on demand. They are already
 // on hand, and the selection pass will read a fresh, verified history. Keep
@@ -142,7 +142,9 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
     check(input:Json[],required:number) {
       if(!trackHistory || members!==parsedMembers || required>historyBytes)throw new BodyTooLarge();
       let approved=false;
-      const verify:CheckOmissions=(index,refs,replaced,resend)=>{
+      const verify:CheckOmissions=(index,refs,replaced,resend,mode)=>{
+        const trial = mode === "trial";
+        if (!trial) approved = false;
         if(index.threadId!==threadId || !index.requestTurn || index.requestAmbiguous)throw new BodyTooLarge();
         const unique=new Map<string,ImageRef>();
         let matched=0;
@@ -157,7 +159,9 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
         }
         // Metadata can also contain an image_url. It is never a slot.
         if(matched!==historyBytes)throw new BodyTooLarge();
-        const originals=verifiedImages(index);
+        // Trials without a resend only price credit. Avoid rereading the
+        // entire archive for each candidate. Never approve a trial.
+        const originals=trial && !resend.length ? undefined : verifiedImages(index);
         // A compacted image restored in this turn is still sent. Any
         // additional pinned originals must also fit before loading them.
         const restored=new Set(resend.map(r=>r.key));
@@ -174,12 +178,12 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
           // credit to a different output (including after compaction).
           if(!recorded || recorded.type!==item.type || recorded.role!==item.role || recorded.call_id!==item.call_id ||
             (recorded.id!=null && item.id!=null && recorded.id!==item.id) ||
-            (ref.turnId && im.turnId && ref.turnId!==im.turnId) || !originals.available(im))throw new BodyTooLarge();
+            (ref.turnId && im.turnId && ref.turnId!==im.turnId) || (originals && !originals.available(im)))throw new BodyTooLarge();
           const part=(item.type==="message"?item.content:item.output)?.[ref.part];
           if(!restored.has(row.key) && backed.has(part))credit+=ref.base64Chars;
         }
         if(credit<required)throw new BodyTooLarge();
-        approved=true;
+        if(!trial)approved=true;
       };
       return {verify,assertApproved(){if(!approved)throw new BodyTooLarge();}};
     },

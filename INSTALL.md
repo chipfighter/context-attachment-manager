@@ -298,7 +298,9 @@ When possible, CAM keeps the latest five groups of tool screenshots. If those ca
 
 If a full replay still exceeds the target, CAM can replace older, verified command or test logs with numbered excerpts when the Codex task has access to `cam_read_log`. Ask for the relevant test or measurement in your own words. Codex can retrieve a line range or search for literal text in that task. A successful search with no match returns `matched=false`. For a long line, the first page includes the match. The latest result stays intact. Logs do not raise the input limits.
 
-If space is still tight, CAM may fold an older copy of a screenshot the agent retrieved earlier in the same turn. It rechecks access to the original and the retrieval tool on each full replay. Pinned and recently retrieved images stay visible. Restart Codex after upgrading so it can discover the new tool.
+If space is still tight, CAM may fold older copies of images retrieved earlier in the turn. It keeps consecutive batches together and checks access to each original and the retrieval tool on every full replay. Pinned images and recent comparisons stay visible.
+
+For Codex local images, a single `cam_view_image` reply must fit a 16 MiB JSON-RPC line. If a request is too large, the reply contains a plan with no images. In Code Mode, follow the returned groups in order and forward both text and images. Skip and report any single item marked `tooLarge`. Splitting a reply does not shrink later requests that still contain the complete comparison.
 
 If the provider returns HTTP 413, CAM can use the rejected size to shrink a client retry within the next minute in the same turn. CAM does not issue retries itself. A request can still fail if the required images and tool output alone exceed the limit, or if the client cannot send the request to CAM.
 
@@ -338,9 +340,9 @@ Stats are local and best effort. Only dates and counters are kept under `state/u
 
 ### If a Codex chat repeatedly gets a local 502
 
-When Codex uses ChatGPT, CAM counts failures that occur before it receives response headers. Three consecutive failures within five minutes put that managed chat on a separate connection for two minutes. Cancellations and HTTP error responses from the service do not count. Other chats keep their settings.
+When Codex uses ChatGPT, an HTTP/2 protocol reset before response headers prompts CAM to try a fresh connection on the next request in that chat. If the new connection also resets, CAM temporarily uses separate HTTP/1.1 connections and tests HTTP/2 again after a cooldown. Automatic attachment processing stays on during this switch. CAM does not resubmit requests that may already have reached the service.
 
-During recovery, CAM pauses automatic processing for full requests within the replay budget when there are no manual exclusions. The original input may include older attachments and use more tokens. Manual exclusions and size checks remain in force. CAM may ask the model to mention the interruption once in a regular reply.
+Other transport failures before response headers have a separate recovery path. Three consecutive failures within five minutes put that managed chat on a separate connection for two minutes. Cancellations and HTTP error responses do not count. During those two minutes CAM can pause automatic processing for full requests within the replay budget when there are no manual exclusions. The original input may include older attachments and use more tokens. Manual exclusions and size checks remain in force. CAM may ask the model to mention the interruption once in a regular reply.
 
 This requires a running engine and a working network. To connect directly if errors persist, disable CAM in the panel and restart Codex.
 

@@ -16,15 +16,17 @@
 // and statistics; reading a platform's records is its adapter's (adapters/<platform>/panel.ts).
 // Input: a session's index, selection and statistics. Output: PanelState as plain JSON, selection changes.
 
+import { createHash } from "node:crypto";
 import type { ImageSource } from "../core/images.ts";
 import { lineParts, withoutRecords, type Category, type Notes } from "../core/notes.ts";
 import type { RequestStats } from "../core/request-stats.ts";
 import type { Mark, Selection } from "../core/selection.ts";
 import type { IndexedImage, SessionIndex } from "../core/session.ts";
-import { pngThumbnail } from "../core/thumbnail.ts";
+import { jpegThumbnail, pngThumbnail } from "../core/thumbnail.ts";
 
 export type PanelImage = {
   id: string; kind: string; name: string | null; label: string | null; turn: number | null;
+  revision?: string;
   // v0.2 — what the panel filters by; a PDF comment screenshot also says its page and the PDF's name when known.
   source: ImageSource; pdfPage: number | null; pdfName: string | null;
   width: number | null; height: number | null; bytes: number; base64Chars: number;
@@ -191,7 +193,7 @@ export function panelStateOf(threadId: string, index: SessionIndex, unchecked: S
     const together = auto && grouped && inNext;
     const notes = index.notes?.get(image.id);
     return {
-      id: image.id, kind: image.kind, name: image.name, label: image.label, turn: image.turn,
+      id: image.id, revision: imageRevision(threadId, image), kind: image.kind, name: image.name, label: image.label, turn: image.turn,
       source: image.source, pdfPage: image.pdfPage ?? null, pdfName: image.pdfName ?? null,
       width: image.width, height: image.height, bytes: image.bytes, base64Chars: image.base64Chars,
       sameAs: sameContent(index, image),
@@ -259,12 +261,18 @@ export function changedSelection(threadId: string, index: SessionIndex, selectio
   return pins ? { ...next, pinned: marks } : { ...next, unchecked: marks };
 }
 
-// One image for the panel: a PNG larger than maxSide is scaled down; smaller PNGs and other formats (which the
-// browser scales itself) are passed through as they are. A PNG our decoder cannot read (e.g. interlaced) is still
-// shown, just not scaled down first.
+// A panel can outlive a change to the underlying history. Scope the cache
+// validator to this thread without exposing the raw image digest.
+export function imageRevision(threadId: string, image: Pick<IndexedImage, "mime" | "contentId">): string {
+  return createHash("sha256").update(JSON.stringify([threadId, image.mime, image.contentId])).digest("base64url").slice(0, 22);
+}
+
+// Leave full-size JPEG previews and formats we cannot shrink to the browser.
 export function imageUrl(image: Pick<IndexedImage, "mime" | "width" | "height">, data: string | null, maxSide: number): string | null {
   if (!data || !image.mime?.startsWith("image/")) return null;
   const original = `data:${image.mime};base64,${data}`;
-  const large = image.mime === "image/png" && Math.max(image.width ?? 0, image.height ?? 0) > maxSide;
-  return large ? pngThumbnail(data, maxSide) ?? original : original;
+  if (!Number.isFinite(maxSide) || maxSide <= 0 || Math.max(image.width ?? 0, image.height ?? 0) <= maxSide) return original;
+  if (image.mime === "image/png") return pngThumbnail(data, maxSide) ?? original;
+  if (image.mime === "image/jpeg" || image.mime === "image/jpg") return jpegThumbnail(data, maxSide) ?? original;
+  return original;
 }

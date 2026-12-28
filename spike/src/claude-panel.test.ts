@@ -127,6 +127,8 @@ test("images for thumbnails come from the transcript", () => {
   const { options } = setup();
   const { body } = get(`/__cam/claude/image?session=${session}&id=IMG-003&max=72`, options);
   assert.equal(body.dataUrl, `data:image/png;base64,${pngC}`);
+  assert.equal(body.threadId, session);
+  assert.equal(body.revision, get(`/__cam/claude/panel?session=${session}`, options).body.images[2].revision);
 });
 
 test("cam_view_image works only with automatic selection on, and returns the original after its label", () => {

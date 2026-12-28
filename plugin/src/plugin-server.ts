@@ -14,6 +14,7 @@ import { migrateDataOnce } from "./core/migrate-data.ts";
 import { DEFAULT_PORT, ensureEngine } from "./engine.ts";
 import { callPlatformTool, createCoreHost, logMcp, platformToolsFor, serverInfo, type Json, type McpHost } from "./mcp-core.ts";
 import { corePlatformOf } from "./platforms.ts";
+import { CODEX_IMAGE_LINE_BYTES, codexImageResultBudget, mcpLine } from "./core/mcp-line.ts";
 
 export { callPlatformTool, platformToolsFor, serverInfo };
 
@@ -54,7 +55,14 @@ async function main(): Promise<void> {
   // Hold stdin while loading the host module so an early initialize message is never dropped.
   process.stdin.pause();
   migrateDataOnce(); // v0.1-15: Windows moved the data folder
-  const send = (message: Json) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  const send = (message: Json, limit?: number) => {
+    const line = mcpLine(message);
+    if (limit === undefined || Buffer.byteLength(line) <= limit) return process.stdout.write(line);
+    // Also bound validation errors and malformed inputs outside the batch planner.
+    const error = { code: -32603, message: "Image reply too large. No images returned. Do not repeat this request." };
+    const failure = mcpLine({ id: message.id, error });
+    return process.stdout.write(Buffer.byteLength(failure) <= limit ? failure : mcpLine({ id: null, error }));
+  };
   logMcp({ event: "start", ppid: process.ppid, host: HOST });
   const { handler, setEngineRunning, codexHome } = await loadHost(HOST);
   let engineState = "";
@@ -126,20 +134,22 @@ async function main(): Promise<void> {
     } else if (method === "tools/call") {
       const started = performance.now();
       const fromModel = handler.fromModel?.(params._meta) ?? false;
+      const imageLimit = HOST === "codex" && params.name === "cam_view_image" ? CODEX_IMAGE_LINE_BYTES : undefined;
       try {
         const call = projectHost && typeof params.name === "string" && params.name.startsWith("cam_project_") && projectsEnabled()
           ? (await import("./project-tools.ts")).callProjectTool(enginePort,dataDir(),projectHost,params.name,params.arguments ?? {},params._meta)
-          : handler.callTool(params.name, params.arguments ?? {}, params._meta);
+          : handler.callTool(params.name, params.arguments ?? {}, params._meta,
+            imageLimit === undefined ? undefined : codexImageResultBudget(id));
         const result = call instanceof Promise ? await call : call;
         const ms = Math.round(performance.now() - started);
         // The open panel reads its state every few seconds and loads each image once; only changes, and slow calls
         // (v0.1-11), are worth a line.
         if (handler.shouldLogCall?.(params.name, params._meta)) logMcp({ event: "tools/call", name: params.name, fromModel, ms });
         else if (ms >= SLOW_MS) logMcp({ event: "slow", name: params.name, ms });
-        send({ id, result });
+        send({ id, result }, imageLimit);
       } catch (error) {
         logMcp({ event: "tools/call", name: params.name, fromModel, error: failureCode(error) });
-        send({ id, result: { isError: true, content: [{ type: "text", text: callError(error) }] } });
+        send({ id, result: { isError: true, content: [{ type: "text", text: callError(error) }] } }, imageLimit);
       }
     } else if (method === "ping") {
       send({ id, result: {} });

@@ -763,14 +763,28 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       const feedback=at===0&&!report?.handoff&&!report?.skipped?pendingFeedback:undefined;
       pendingFeedback=undefined;
       raw = undefined;
+      if (res.destroyed) { attempts.length = 0; return; }
       const target = { host: upstream, port: route.port ?? (route.protocol === "http:" ? 80 : 443), secure: route.protocol !== "http:", via: viaOf(upstream),
         ...(incident ? { http1Only: true } : {}) };
+      const link = main && !incident ? recovery.connection(main, target) : undefined;
+      if (link) {
+        Object.assign(target, link.options);
+        if (link.options.http1Only) extra.recovery = "protocol fallback";
+        if (link.options.h2Connection === "fresh") {
+          extra.recovery = "fresh connection";
+          res.once("close", () => { if (!res.writableFinished) link.finish("cancel", transport); });
+        }
+      }
       sendUpstream(target, { method: req.method ?? "GET", path: route.url, headers: outgoing, body }, connecting.signal, transport = {}).then((answer) => {
         if(feedback&&(answer.status!==200||answer.retries||res.destroyed))feedback();
         // The client can cancel while the request is on its way.
         if (res.destroyed) { attempts.length = 0; answer.cancel(); return; }
         status = answer.status;
-        if (main && !incident) recovery.record(main, false);
+        link?.headers();
+        if (link && (link.options.http1Only || link.options.h2Connection === "fresh")) {
+          answer.body.once("error", () => link.finish("cut", transport));
+          res.once("finish", () => link.finish(answer.body.readableEnded ? "complete" : "cut", transport));
+        }
         if (status !== 200) settleNotice(false);
         if (incident && status === 413 && report?.recovery) incident.keepSelection = true;
         if (status === 413 && report?.auto && !report.audio && !report.handoff && !report.unknown && !report.locked?.length) {
@@ -888,7 +902,10 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         attempts.length = 0;
         settleNotice(false);
         if (!res.destroyed) {
-          if (main && !incident && !connecting.signal.aborted && !error?.cancelled && recovery.record(main, true))
+          // Node can synthesize CANCEL on connection loss. Only a local
+          // abort should immediately release a probe without a cooldown.
+          const result = connecting.signal.aborted ? "cancel" : error?.cancelled ? "unknown-cancel" : "failure";
+          if (link?.finish(result, transport))
             extra.recovery = "started";
           if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain" });
           const reason = error?.code === "ERR_HTTP2_STREAM_ERROR" ? "HTTP/2 stream reset while forwarding to" : "cannot reach";

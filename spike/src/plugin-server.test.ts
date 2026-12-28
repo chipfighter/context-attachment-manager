@@ -76,6 +76,8 @@ test("image data stays in _meta, out of the model-visible content", () => {
   try {
     const result = callTool("cam_image", { id: "IMG-002" }, panelMeta, sessionsDir);
     assert.match(result._meta.dataUrl, /^data:image\/png;base64,/);
+    assert.equal(result._meta.threadId, THREAD);
+    assert.equal(result._meta.revision, callTool("cam_panel", {}, panelMeta, sessionsDir).structuredContent.images[1].revision);
     assert.doesNotMatch(JSON.stringify(result.content) + JSON.stringify(result.structuredContent), /base64/);
   } finally {
     delete process.env.CAM_DATA_DIR;

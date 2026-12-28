@@ -272,7 +272,7 @@ function fits(budget: ReplayBudget, render: Render, cuts: ReadonlyMap<string, nu
 // which automatic turn can make decisions about this history.
 export type ReplayIndex=ThreadIndex & Required<Pick<ThreadIndex,"items"|"requestTurn">>;
 export function replayTurn(index:ThreadIndex,turn:string,selection:Selection):index is ReplayIndex {
-  return !!index.items && !index.requestAmbiguous && !!selection.auto &&
+  return !!index.items && !index.requestAmbiguous && !index.readerDisabled && !!selection.auto &&
     index.turnNumbers.get(turn)===index.turns && selection.threadId===index.threadId &&
     !!index.requestTurn?.disabled && !index.requestTurn.disabled.some(id=>id.split("@")[0]==="codex-attachment-manager");
 }
