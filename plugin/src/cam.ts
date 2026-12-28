@@ -1,6 +1,6 @@
 // Purpose: the tool's command line. install / uninstall / status set up and remove every managed setting at once;
 // list / uncheck / check / check-all work on one thread from the terminal.
-// P5: install registers this repository as a plugin marketplace and installs the plugin with Codex's own command line
+// P5: install registers a local plugin marketplace and installs the plugin with Codex's own command line
 // (Codex copies it into its plugin cache and starts its MCP server, which keeps the engine running), checks that the
 // installed copy starts, and only then points Codex at the engine. uninstall goes the other way round. Either way
 // Codex is never left pointed at an engine that nothing would start.
@@ -33,7 +33,8 @@ import { dataDir, selectionDirOf } from "./core/paths.ts";
 import { readUsage } from "./core/usage.ts";
 import { doctor } from "./doctor.ts";
 import { handoffEnabled, handoffStore, setHandoff } from "./core/handoff/store.ts";
-import { matchesPluginCache, preservingPluginCache } from "./adapters/codex/plugin-cache.ts";
+import { installLocalMarketplace } from "./adapters/codex/local-marketplace.ts";
+import { matchesPluginCache, preservingPluginCacheAsync } from "./adapters/codex/plugin-cache.ts";
 import { backupConfig, connectDirectly, planEngine, readConfig, readEnv, useEngine } from "./adapters/codex/setup.ts";
 import { readRoute, registerRoute, routeBaseUrl, routingPort, validateBaseUrl } from "./core/routes.ts";
 import { applyEdits, undoEdits } from "./core/config-edit.ts";
@@ -257,27 +258,30 @@ async function main(): Promise<void> {
     // A conflict with the user's own settings stops everything before anything changes.
     routingPort(port);
     try { planEngine(port); } catch (error) { throw localized(error); }
-    backupConfig();
     const steps: string[] = [];
-    // Install the target version first. Removing first can partially delete a Windows runtime still in use.
-    const cacheRoot = join(codexHome(), "plugins", "cache", MARKETPLACE, PLUGIN);
-    // Windows locks a running plugin's folder. Codex may already have
-    // refreshed this local marketplace before the user runs cam install.
     const version = pluginVersion(), installed = pluginCacheDir(version);
-    const previous = pluginStatus(readConfig());
     let reuse = false;
-    if (process.platform === "win32" && previous.enabled && previous.marketplace &&
-        samePath(previous.marketplace,repository) && existsSync(installed)) {
-      const {codexPlatform} = await import("./adapters/codex/update.ts");
-      const current = await codexPlatform({cli,anySource:true}).inspect().catch(()=>null);
-      reuse = !!current?.eligible && current.version === version && matchesPluginCache(join(repository,"plugin"),installed);
+    if (existsSync(join(repository, ".git"))) {
+      reuse = installLocalMarketplace(repository, version, args => codex(cli, args)).reuse;
+    } else {
+      // Unpacked releases retain their normal marketplace registration. Even an inspection
+      // may refresh a package, so include it in the same backup window as the install.
+      backupConfig();
+      await preservingPluginCacheAsync(pluginCacheDir(""), version, async () => {
+        const previous = pluginStatus(readConfig());
+        if (process.platform === "win32" && previous.enabled && previous.marketplace &&
+            samePath(previous.marketplace, repository) && existsSync(installed)) {
+          const { codexPlatform } = await import("./adapters/codex/update.ts");
+          const current = await codexPlatform({ cli, anySource: true }).inspect().catch(() => null);
+          reuse = !!current?.eligible && current.version === version && matchesPluginCache(join(repository, "plugin"), installed);
+          if (reuse) return;
+        }
+        const registered = pluginStatus(readConfig()).marketplace;
+        if (registered && !samePath(registered, repository)) { codex(cli, ["plugin", "marketplace", "remove", MARKETPLACE]); steps.push(t("cli.step.oldMarketplace")); }
+        if (!registered || !samePath(registered, repository)) { codex(cli, ["plugin", "marketplace", "add", repository]); steps.push(t("cli.step.addMarketplace")); }
+        codex(cli, ["plugin", "add", PLUGIN_ID]);
+      });
     }
-    if (!reuse) preservingPluginCache(cacheRoot, version, () => {
-      const registered = pluginStatus(readConfig()).marketplace;
-      if (registered && !samePath(registered, repository)) { codex(cli, ["plugin", "marketplace", "remove", MARKETPLACE]); steps.push(t("cli.step.oldMarketplace")); }
-      if (!registered || !samePath(registered, repository)) { codex(cli, ["plugin", "marketplace", "add", repository]); steps.push(t("cli.step.addMarketplace")); }
-      codex(cli, ["plugin", "add", PLUGIN_ID]);
-    });
     steps.push(t(reuse ? "cli.step.reuse" : "cli.step.install"));
     if (handoffEnabled(dataDir())) steps.push(t("cli.handoff.enabled"));
     const test = await selfTest(installed);

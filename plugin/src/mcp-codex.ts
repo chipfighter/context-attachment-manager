@@ -375,7 +375,7 @@ export function callTool(name: string, args: Json, meta: Json | undefined, sessi
   throw new Error(`unknown tool ${name}`);
 }
 
-export function createCodexHost(port: number): { host: McpHost<Json | Promise<Json>>; setEngineRunning: (running: boolean) => void } {
+export function createCodexHost(port: number): { host: McpHost<Json | Promise<Json>>; setEngineRunning: (running: boolean) => void; codexHome: () => string } {
   let listed=false;
   const audio = audioPublisher(dataDir());
   const video = audioPublisher(dataDir(),"video");
@@ -389,6 +389,7 @@ export function createCodexHost(port: number): { host: McpHost<Json | Promise<Js
     onResult: (outcome) => { if (outcome.ran) logMcp({ event: "update", host: "codex", ...outcome.status }); },
   });
   return {
+    codexHome,
     setEngineRunning: (running) => { engineRunning = running; },
     host: {
       lang: () => currentLang(),
