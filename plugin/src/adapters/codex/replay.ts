@@ -2,7 +2,7 @@
 // ids, connections, tool text and image bytes) never enters these receipts.
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { KEEP_IN_TURN, recentImageCuts } from "../../core/session.ts";
 import type { Selection } from "../../core/selection.ts";
 import { findImages, type ImageRef } from "../protocols/openai-responses/images.ts";
@@ -10,9 +10,14 @@ import { groupOriginals } from "./ws-images.ts";
 import { compactedImages } from "./recalled.ts";
 import { replayItemBytes } from "./request-reader.ts";
 import { verifiedImages, type IndexedImage, type ThreadIndex } from "./thread-index.ts";
+import { commitHistory } from "./tool-logs.ts";
 
 type Json = Record<string, any>;
 type Group = { images: IndexedImage[]; token: string; eligible: boolean };
+// Only cache destinations and pre-serialized hashes/positions cross the worker
+// boundary. The transport can discard the entire request before confirmation.
+type Append = { file: string; line: string };
+export type ReplayReceipt = { images?: Append; history?: Append };
 export type ReplayBudget = {
   dir: string; limit: number; group?: "ws" | "replay";
   // Fixed additions inserted after position-sensitive edits.
@@ -22,7 +27,7 @@ export type ReplayBudget = {
   confirmedOnly?: boolean;
   pressure?: ReturnType<ReplayPressure["open"]>;
   // A caller confirms only after the upstream accepted this request.
-  stage: (confirm: () => void) => void;
+  stage: (confirm: () => void, receipt: ReplayReceipt) => void;
 };
 const digest = (values: unknown[]) => createHash("sha256").update(JSON.stringify(values)).digest("hex");
 
@@ -221,15 +226,20 @@ export function earlierReplayNotes(index: ThreadIndex, selection: Selection, nor
   return display;
 }
 
-function confirmReceipt(folder: string, file: string, line: string) {
+export function commitReplay({ images, history }: ReplayReceipt): void {
   // The reply has already been accepted. Do not interrupt its delivery if
   // the local cache is read-only. The next full request will re-price it.
-  return () => {
+  if (images) {
     try {
-      mkdirSync(folder, { recursive: true });
-      appendFileSync(file, line, { mode: 0o600 });
+      mkdirSync(dirname(images.file), { recursive: true });
+      appendFileSync(images.file, images.line, { mode: 0o600 });
     } catch { /* Cache unavailable. */ }
-  };
+  }
+  if (history) commitHistory(history);
+}
+
+export function stageReplay(budget: ReplayBudget, receipt: ReplayReceipt) {
+  budget.stage(() => commitReplay(receipt), receipt);
 }
 
 export function replayBytes(json: Json, input: Json[], budget: ReplayBudget, stopAfter = Infinity) {
@@ -359,7 +369,7 @@ export function fitReplay(index: ThreadIndex, turn: string, selection: Selection
       // A compaction can have the very same response-item count as the
       // preceding request. Never apply its decision to a pre-marker retry.
       const line = JSON.stringify([through,groups.at(-1)!.token,drop.map(g => g.token),...(marker ? [marker] : [])]) + "\n";
-      budget.stage(confirmReceipt(folder, file, line));
+      stageReplay(budget, { images: { file, line } });
       return trial;
     }
     function minimum(bound:ReplayBudget) {

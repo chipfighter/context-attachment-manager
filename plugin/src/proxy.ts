@@ -42,13 +42,16 @@ import { audioCompletion } from "./core/engine/audio-completion.ts";
 import { handleAudioRpc, handleVideoRpc } from "./audio-rpc.ts";
 import { CODEX_BASE, imageSizesOf, nativeRequest, needsRewrite, OPENAI_API_HOST, requestIdentity, rewriteBody, rewriteCodexInput, UPSTREAM_HOST, type RequestIdentity } from "./adapters/codex/engine.ts";
 import { codexHistoryLimit, codexRequestReader } from "./adapters/codex/request-reader.ts";
+import { HttpRewriters } from "./adapters/codex/http-pool.ts";
+import { withHistoryCache } from "./adapters/codex/thread-index.ts";
 import { manageSocket, type WsPreview } from "./adapters/codex/ws.ts";
 import { managedThread } from "./adapters/codex/ws-input.ts";
 import { WsRecovery, type WsAttempt } from "./adapters/codex/ws-recovery.ts";
 import { canPause, CodexRecovery, recoveryNotice } from "./adapters/codex/recovery.ts";
-import { ReplayPressure, replayTarget, type ReplayBudget } from "./adapters/codex/replay.ts";
+import { commitReplay, ReplayPressure, replayTarget, type ReplayBudget } from "./adapters/codex/replay.ts";
 import { effectiveSelection } from "./adapters/codex/selection.ts";
-import { knownImageDigest } from "./core/images.ts";
+import { describeBody } from "./core/engine/describe-body.ts";
+export { describeBody };
 import { connectDirectlyIfGone, keepRouted, pluginGone, usesEngine } from "./adapters/codex/setup.ts";
 import { setPixelCache } from "./core/pixels.ts";
 import { pruneDiskCaches, prunePlatformOrphans } from "./core/disk-cache.ts";
@@ -125,53 +128,6 @@ export function forwardHeaders(headers: IncomingHttpHeaders, upstream = UPSTREAM
   return out;
 }
 
-// Metadata only: counts and sizes, never text or image content.
-export function describeBody(path: string, json: Json): Json {
-  if (/\/responses$/.test(path)) {
-    const input: Json[] = Array.isArray(json.input) ? json.input : [];
-    let images = 0;
-    let imageBytes = 0;
-    const visit = (value: unknown) => {
-      if (Array.isArray(value)) return value.forEach(visit);
-      if (!value || typeof value !== "object") return;
-      const part = value as Json;
-      const digest = knownImageDigest(part);
-      if (part.type === "input_image") {
-        if (digest?.mime) { images++; imageBytes += digest.base64Chars + `data:${digest.mime};base64,`.length; }
-        else if (typeof part.image_url === "string") { images++; imageBytes += part.image_url.length; }
-      }
-      for (const key of Object.keys(part)) {
-        if (digest && key === "image_url") continue; // Do not read a deferred image just to count it.
-        if (typeof part[key] === "object") visit(part[key]);
-      }
-    };
-    visit(input);
-    return { kind: "responses", model: json.model ?? null, inputItems: input.length, images, imageBytes, stream: json.stream ?? null, promptCacheKey: json.prompt_cache_key ?? null };
-  }
-  if (/\/images\/(generations|edits)$/.test(path)) {
-    const inputs = Array.isArray(json.images) ? json.images : json.image ? [json.image] : [];
-    return { kind: path.endsWith("edits") ? "image_edit" : "image_generation", model: json.model ?? null, inputImages: inputs.length, size: json.size ?? null };
-  }
-  // v0.4: Anthropic Messages, with images in user messages and inside tool results.
-  if (path === "/v1/messages") {
-    const messages: Json[] = Array.isArray(json.messages) ? json.messages : [];
-    let images = 0;
-    let imageBytes = 0;
-    let thinkingBlocks = 0;
-    const visit = (blocks: unknown) => {
-      if (!Array.isArray(blocks)) return;
-      for (const block of blocks as Json[]) {
-        if (block?.type === "image" && typeof block.source?.data === "string") { images++; imageBytes += block.source.data.length; }
-        if (block?.type === "thinking" || block?.type === "redacted_thinking") thinkingBlocks++;
-        if (block?.type === "tool_result") visit(block.content);
-      }
-    };
-    for (const message of messages) visit(message?.content);
-    return { kind: "messages", model: json.model ?? null, messages: messages.length, images, imageBytes, thinkingBlocks, thinking: json.thinking?.type ?? null, stream: json.stream ?? null, tools: Array.isArray(json.tools) ? json.tools.length : 0 };
-  }
-  return { kind: "other" };
-}
-
 // Lab launcher only. No command-line, environment or network setting can
 // supply a callback to the ordinary engine.
 type TransportTrial = { transportTrial: true; rebaseFirstImage: boolean; guardToolImages: boolean; preview?: WsPreview };
@@ -216,6 +172,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
   const wsRecovery = new WsRecovery();
   const recovery = new CodexRecovery();
   const replayPressure = new ReplayPressure();
+  const rewriters = new HttpRewriters();
   const dumpDir = process.argv.includes("--dump-requests") ? join(dataDir(), "p2", "requests") : null;
   const sessionsDir = join(codexHome(), "sessions");
   const homes = { codex: codexHome(), claude: claudeHome(),
@@ -588,6 +545,18 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     let status = 0;
     let finished = false;
     let extra: Json = {};
+    let transport: Json = {};
+    let workerStatus: ((bytes?: number) => void) | undefined;
+    let workerNote: Uint8Array | null | undefined;
+    // A transport callback can run before an overdue timer fires. Include
+    // the last interval when the request finishes, too.
+    let tick = performance.now(), worstDelay = 0;
+    const sample = () => {
+      const now = performance.now();
+      worstDelay = Math.max(worstDelay, now - tick - 100);
+      tick = now;
+    };
+    const timer = setInterval(sample, 100).unref();
     if (incident) extra.recovery = "isolated connection";
     let notice = false;
     const settleNotice = (sent: boolean) => {
@@ -620,6 +589,14 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     const finish = (error?: string) => {
       if (finished) return;
       finished = true;
+      clearInterval(timer);
+      sample();
+      workerStatus?.();
+      if (worstDelay >= 10) extra.loopDelayMs = Math.round(worstDelay);
+      if (error || status >= 400) Object.assign(extra, transport);
+      else for (const key of ["connectionId","streamId","uploadMaxWaitMs","uploadWrittenBytes"]) {
+        if (transport[key] !== undefined) extra[key] = transport[key];
+      }
       try {
         if (resolveSizes && claudeSession) {
           try { imageSizes = resolveSizes(loadClaudeIndex(claudeSession, claudeHome(), stableIdTimes(claudeSelectionDirOf())), claudeRetryThrough); }
@@ -730,8 +707,9 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           !report?.handoff && !completeAudio && !report?.recovery && pendingNotice.notice === "pending" &&
           (raw?.length ?? decodedBytes ?? Infinity) <= replayBudget.limit && canPause(main, sessionsDir, selectionDir)) {
         try {
-          const parsed = (await parseBodyAsync(raw ?? body, raw ? undefined : encoding)).parsed;
-          const note = parsed && recoveryNotice(parsed, main, identity.turnId!, sessionsDir, currentLang(), replayBudget.limit);
+          const parsed = workerNote === undefined ? (await parseBodyAsync(raw ?? body, raw ? undefined : encoding)).parsed : null;
+          const note = workerNote ? Buffer.from(workerNote.buffer, workerNote.byteOffset, workerNote.byteLength) :
+            parsed && recoveryNotice(parsed, main, identity.turnId!, sessionsDir, currentLang(), replayBudget.limit);
           if (note) {
             const encoded = await encodeBodyAsync(note, encoding);
             if (encoded.length <= limit && !res.destroyed && recovery.pending(main) === pendingNotice &&
@@ -787,7 +765,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       raw = undefined;
       const target = { host: upstream, port: route.port ?? (route.protocol === "http:" ? 80 : 443), secure: route.protocol !== "http:", via: viaOf(upstream),
         ...(incident ? { http1Only: true } : {}) };
-      sendUpstream(target, { method: req.method ?? "GET", path: route.url, headers: outgoing, body }, connecting.signal).then((answer) => {
+      sendUpstream(target, { method: req.method ?? "GET", path: route.url, headers: outgoing, body }, connecting.signal, transport = {}).then((answer) => {
         if(feedback&&(answer.status!==200||answer.retries||res.destroyed))feedback();
         // The client can cancel while the request is on its way.
         if (res.destroyed) { attempts.length = 0; answer.cancel(); return; }
@@ -795,8 +773,11 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         if (main && !incident) recovery.record(main, false);
         if (status !== 200) settleNotice(false);
         if (incident && status === 413 && report?.recovery) incident.keepSelection = true;
-        if (status === 413 && report?.auto && !report.audio && !report.handoff && !report.unknown && !report.locked?.length)
-          replayBudget?.pressure?.reject(outboundBytes);
+        if (status === 413 && report?.auto && !report.audio && !report.handoff && !report.unknown && !report.locked?.length) {
+          if (workerStatus) workerStatus(outboundBytes);
+          else replayBudget?.pressure?.reject(outboundBytes);
+        }
+        workerStatus?.();
         if (status >= 200 && status < 300 && edited && report?.handoff) deliveredTransfer?.();
         if (status !== 400) withoutTransfer = validTransfer = deliveredTransfer = undefined;
         // v0.12: how the request went out, for diagnosing (connectMs is 0 on a connection already open).
@@ -971,6 +952,42 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       return true;
     };
     const handleBody = async () => {
+      // A live handoff or project-media peer owns synchronous grant callbacks
+      // in this isolate. Ordinary Codex requests (including composer turns)
+      // can move the entire streaming reader and rewrite to a worker.
+      if (rewrite && !peer && !dumpDir && identity.threadId) {
+        const startedWork = performance.now();
+        const { value, status: settle } = await rewriters.prepare(req, {
+          thread: identity.threadId, turn: identity.turnId, fork: identity.forkedFrom,
+          sessions: sessionsDir, dir: selectionDir, path, encoding, limit, native, resumeGroups,
+          replayLimit: replayBudget?.limit, pause: !!incident && !incident.keepSelection,
+          notice: !!pendingNotice && pendingNotice.notice === "pending",
+          historyLimit: identity.turnId && !identity.forkedFrom && !identity.parentThreadId && !identity.subagentKind
+            ? codexHistoryLimit(limit) : 0,
+        }, connecting.signal, bytes => { requestBytes = bytes; }, withNote => {
+          if (!main || !incident || incident.keepSelection || recovery.active(main) !== incident ||
+              !canPause(main, sessionsDir, selectionDir) || (withNote && incident.notice !== "pending")) return false;
+          if (withNote) { incident.notice = "sending"; notice = true; }
+          extra.recovery = "automatic processing paused";
+          extra.recoveryNotice = notice;
+          return true;
+        });
+        if (res.destroyed || finished) { settle(); settleNotice(false); return; }
+        workerStatus = settle;
+        workerNote = value.note ?? null;
+        extra.workerMs = Math.round(performance.now() - startedWork);
+        extra.rewriteMs = value.rewriteMs;
+        details = value.details;
+        decodedBytes = value.decodedBytes;
+        imageSizes = value.imageSizes ?? null;
+        const receipt = value.receipt;
+        if (receipt) confirmReplay = () => commitReplay(receipt);
+        const wrap = (data: Uint8Array) => Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+        const body = wrap(value.body);
+        await send([{ kind: "plain", body, raw: value.edited ? body : undefined,
+          edited: value.edited, report: value.report }], value.fallback ? wrap(value.fallback) : null);
+        return;
+      }
       const needsMeasure = req.method === "POST" && (
         (platform === "codex" && (/\/responses$/.test(path) || /\/images\/(generations|edits)$/.test(path))) ||
         (platform === "claude" && path === "/v1/messages")
@@ -1123,7 +1140,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         attempts[0].audio=stage(parsed.json,out.report,out.raw?.length ?? parsed.decoded.length,limit,replayBudget!.limit);
       void send(attempts, original).catch(block);
     };
-    void handleBody().catch(block);
+    void (rewrite && peer ? withHistoryCache(handleBody) : handleBody()).catch(block);
   };
 
   const onUpgrade = (req: http.IncomingMessage, client: Duplex, head: Buffer) => {
