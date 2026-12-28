@@ -1,15 +1,12 @@
-<h1 align="center"><img src="plugin/assets/logo.png" width="36" height="36" align="absmiddle" alt=""> Context Attachment Manager (CAM)</h1>
-
-<p align="center"><b>上次选了哪版？还有哪几处没改？换个对话，接着问。</b></p>
-
-**Context Attachment Manager（CAM）** 是运行在本机的 AI Agent 多模态上下文管理插件。它能从对话中接续选稿和反馈，并在[支持的客户端](#media)按需找回原图、回听音频、复核视频、查阅 PDF 页面和工具日志。
-
-对话压缩后，Codex 和 Claude Code 仍能找回原图。你可以在同一客户端[继续改稿](docs/projects_CN.md#review)，也可以让同一台电脑上的 Codex、Claude Code、Antigravity App 里的 Gemini 和自建 Agent [按授权共用项目素材](#handoff)。
-
-<p align="center"><b><a href="#install">安装插件</a></b> · <a href="#media">文件支持</a> · <a href="#platforms">14 个平台</a> · <a href="#sdk">接入 SDK</a> · <a href="#developers">架构图</a> · <a href="#handoff">交接演示</a> · <a href="#use-cases">适用场景</a> · <a href="#results">实测</a></p>
+<h1 align="center"><img src="plugin/assets/logo.png" width="34" height="34" align="absmiddle" alt=""> Context Attachment Manager (CAM)</h1>
 
 <p align="center">
-  <a href="README.md">English</a> &nbsp; <b>简体中文</b> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_TW.md">繁體中文</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_JA.md">日本語</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_KO.md">한국어</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_VI.md">Tiếng&nbsp;Việt</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_ES.md">Español</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_PT_BR.md">Português&nbsp;(Brasil)</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_FR.md">Français</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_DE.md">Deutsch</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_IT.md">Italiano</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_PL.md">Polski</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_RU.md">Русский</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_TR.md">Türkçe</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_AR.md">العربية</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_HI.md">हिन्दी</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_ID.md">Bahasa&nbsp;Indonesia</a> &nbsp; <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/README_TH.md">ไทย</a>
+  <b>上次选了哪一版？还有哪几处没改？</b><br>
+  CAM 在本机管理多模态素材，让 Agent 换个对话也能找到定稿和待办。
+</p>
+
+<p align="center">
+  <b><a href="#install">安装</a></b> &nbsp;·&nbsp; <a href="#review">选稿</a> &nbsp;·&nbsp; <a href="#handoff">四端协作</a> &nbsp;·&nbsp; <a href="#media">文件支持</a> &nbsp;·&nbsp; <a href="#sdk">SDK</a>
 </p>
 
 <p align="center">
@@ -19,11 +16,46 @@
   </picture>
 </p>
 
-<a name="developers"></a>
+<p align="center"><sub><a href="README.md">English</a> &nbsp;·&nbsp; 简体中文 &nbsp;·&nbsp; <a href="#languages">全部 18 种语言</a></sub></p>
 
-## 上下文压缩后，CAM 怎么找回之前的截图？
+<a name="install"></a>
 
-CAM 在本机给图片建索引，用简短编号替代旧图。上下文压缩后，Codex 和 Claude Code 仍能根据索引，从本地对话记录中一次取回一张或多张原图。你只管描述画面，不用记编号。
+## 开始使用
+
+[Codex](INSTALL.md#codex) 和 [Claude Code](INSTALL.md#claude-desktop) 可以按[指南](INSTALL.md)手动安装，也可以直接把下面这条消息发给 Agent。
+
+> **隐私提示**　CAM 只读原件，修改 Codex 连接设置前会备份配置。本机代理可读取请求正文和认证头，模型照常计费。默认开启的[桌面交接](INSTALL.md#visual-handoff)可能把描述、选稿、反馈原话和按需取回的原图发送给另一家模型服务商。
+
+```text
+请按这份指南帮我安装 CAM。
+https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
+```
+
+安装后请重启 Codex，或新开 Claude Code 会话。使用 **Antigravity App** 时，请通过 [CAM 启动器](INSTALL.md#google-antigravity-app)打开应用。
+
+[全部 14 个平台](#platforms) · [本地数据](INSTALL.md#your-data) · [自动更新](INSTALL.md#update) · [卸载](INSTALL.md#uninstall)
+
+<a name="review"></a>
+
+## 换个对话，接着改稿
+
+以 Codex 为例，用 ChatGPT 账号登录，在主对话中一次上传三张 PNG 设计稿。保持自动选图和交接开启，两次对话使用同一账号、客户端配置和项目目录。
+
+> **选稿**　审核页就定第二版。标题放大一点，按钮改成绿色，列表行距加宽。
+>
+> **确认进度**　标题已经放大了，这一项我确认完成了。
+>
+> **新开对话**　审核页最后定的是哪版？还剩哪些修改没做？
+
+**第二版，还剩两项。** 按钮改成绿色，列表行距加宽。上传新稿不会自动改选。
+
+CAM 能识别部分中英文选稿和反馈。助手说已改好，先记为待核对。经你确认后才算完成。本机索引连续 7 天没有改动就会过期。
+
+[免账号试用](docs/projects_CN.md#review) · [更正选稿](docs/projects_CN.md#选错了或没接上) · [关闭自动接续](docs/projects_CN.md#privacy)
+
+### 上下文压缩后，怎么核对原图？
+
+直接描述你想看的画面。Codex 和 Claude Code 可以按 CAM 留下的编号，从本机对话记录里取回一张或多张原图。
 
 <p align="center">
   <picture>
@@ -32,7 +64,137 @@ CAM 在本机给图片建索引，用简短编号替代旧图。上下文压缩�
   </picture>
 </p>
 
-<p align="center"><sub>「保留新版布局，把收藏按钮放回第一版的位置。」六张旧截图，Codex 只取回了第一张。</sub></p>
+<p align="center"><sub>「保留新版布局，把收藏按钮放回第一版的位置。」六张旧截图中，Codex 只取回了第一张。</sub></p>
+
+<a name="handoff"></a>
+
+## 在同一台电脑上换 Agent
+
+**交接选稿。** 在 Codex 选定第 7 版，再用 Antigravity App 打开同一项目。问 Gemini「上次选了哪版？」它可以根据选稿记录回答。追问「那版的状态标签是什么颜色？」时，它才需要看原图。
+
+[桌面交接预览版](INSTALL.md#visual-handoff)默认开启，支持 Codex ↔ Claude Code 和 Codex ↔ Antigravity 中的 Gemini。两端需共用项目目录和 CAM 引擎，并开启自动选图。每组最多 20 张 PNG，聊天记录各自独立。
+
+**共享项目文件和修改进度。** [项目库](docs/projects_CN.md#access)默认关闭。在 Codex 或 Claude Code 素材面板点「项目」，或用[终端命令](INSTALL.md#project-library)打开。首次启用后重启客户端，再给各端和通过 [SDK](#sdk) 接入的自建 Agent 分别授权。
+
+可以指定共享的图片版本、音视频片段、PDF 页面和日志行段。[选稿和逐条反馈的进度](docs/projects_CN.md#share-review)需单独授权。设置好后，关掉面板就能继续在对话中工作。
+
+<details>
+<summary>四端协作演示 · 从选稿到导出原图（SDK 示例）</summary>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/handoff-zh-dark.gif">
+    <img src="docs/images/handoff-zh-light.gif" width="100%" alt="CAM SDK 协作示例。Codex 选定第 7 版，Gemini 改选第 1 版，Claude Code 核对标签样式，Your Agent 导出第 1 版。">
+  </picture>
+</p>
+
+<p align="center"><sub>SDK 示例中，Gemini 把选择从第 7 版改为第 1 版，Claude Code 核对标签样式，自建 Agent 导出第 1 版原图。</sub></p>
+
+</details>
+
+<a name="media"></a>
+
+## 文件与平台支持
+
+CAM 支持图片、音频、视频、PDF 和工具日志。能回查哪些内容，取决于你使用的客户端。
+
+| 客户端 | 可以交给 Agent 的任务 |
+| --- | --- |
+| **Codex** | 找回原图，[按行查日志](INSTALL.md#long-screenshot-sessions)，[回听对话音频](INSTALL.md#conversation-audio)。WAV 可以指定区间，MP3 可以整段回听。 |
+| **Claude Code** | 回看原图，或从完整读过的 PDF 中取回指定页面，核对表格和脚注。 |
+| **Antigravity** | Gemini 用 `read_file` 完整读过[本机 MP3 或 MP4](INSTALL.md#google-antigravity-app) 后，可按原路径重读。直接上传的文件不变。 |
+| **自建 Agent** | 通过 [CAM SDK](#sdk) 管理图片历史，或按权限读取同一项目的素材、选稿和反馈。 |
+
+**Codex 项目音视频**需分别授权。支持的 Astra 模型可以对比 [PCM16 WAV 配音](INSTALL.md#project-wav-files)，本机面板可保存并对比 [MP4 版本](INSTALL.md#local-mp4-versions)。把视频片段发给模型仍属实验功能，默认关闭。
+
+即使模型原生支持音视频，能核对什么也取决于客户端实际发送的内容。视频抽帧没有声音，保存在磁盘上的 WAV 也可能只给模型留下文件名。[各端实际能收到什么](docs/projects_CN.md#clients)
+
+<a name="platforms"></a>
+
+<details>
+<summary>全部 14 个客户端和框架 · 接入方式与验证范围</summary>
+
+下表记录自动选图的适配情况。已用 7 款真实客户端测试原图取回，其中 4 款使用模拟回复。
+
+| 平台 | 接入方式 | 验证情况 |
+| --- | --- | --- |
+| [Codex](https://github.com/openai/codex) | [桌面版（带面板）和 CLI](INSTALL.md#codex) | 真实模型 |
+| [Claude Code](https://github.com/anthropics/claude-code) | [Code 标签页（带面板）和 CLI](INSTALL.md#claude-desktop) | 真实模型 |
+| [Google Antigravity App](https://antigravity.google/) | [用 CAM 启动器打开应用](INSTALL.md#google-antigravity-app) | 真实模型 |
+| [WorkBuddy](https://www.workbuddy.cn) | 本机代理与 MCP | 真实客户端，模拟回复 |
+| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | 本机代理与 MCP（API 密钥登录） | 真实客户端，模拟回复 |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | 原生 dsh 插件 | 真实客户端，模拟回复 |
+| [Hermes Agent](https://github.com/NousResearch/hermes-agent) | 原生 Python 插件 | 真实客户端，模拟回复 |
+| [OpenCode](https://github.com/anomalyco/opencode) | 模型服务配置与 MCP | 适配器已就绪 |
+| [pi](https://github.com/earendil-works/pi) | pi 扩展 | 适配器已就绪 |
+| [Qwen Code](https://github.com/QwenLM/qwen-code) | 模型服务配置与 MCP | 适配器已就绪 |
+| [Cline](https://github.com/cline/cline) | 自选模型服务与 MCP | 适配器已就绪 |
+| [Kilo Code](https://github.com/Kilo-Org/kilocode) | 自选模型服务与 MCP | 适配器已就绪 |
+| [goose](https://github.com/aaif-goose/goose) | 在 `config.yaml` 中配置扩展 | 适配器已就绪 |
+| [Cherry Studio](https://github.com/CherryHQ/cherry-studio) | 在设置里配置 API 地址与 MCP | 适配器已就绪 |
+
+[安装与登录要求](INSTALL.md#other-agents) · [哪些平台能互相交接？](INSTALL.md#visual-handoff) · [用 SDK 接入自建 Agent](#sdk)
+
+</details>
+
+<a name="controls"></a>
+
+<details>
+<summary>面板、手动选图、项目权限与更新</summary>
+
+- 在 Codex 桌面版打开「上下文素材」，或在 Claude 桌面版的 Code 标签页输入 `/cam`。固定参考图可让 Agent 每轮都看到它。
+- Codex 项目音视频读取需主动开启。Windows 支持，Linux 处于实验阶段，macOS 暂不支持。回听对话里已有的音频无需项目授权。
+- 从 GitHub 安装的 Codex 和 Claude Code 插件默认自动更新。[关闭更新](INSTALL.md#update)
+- [大请求和重连限制](INSTALL.md#long-screenshot-sessions)
+
+</details>
+
+<details>
+<summary>查看最近 7 天或 30 天的本机统计</summary>
+
+打开 Codex 或 Claude Code 素材面板的**统计**，查看省略图片张次、请求体大小变化和压缩后取回的原图数量。统计仅在本机保存日期和数字。
+
+<img src="docs/images/stats-zh.png" width="385" alt="本机近 30 天统计示例，显示每日省略图片张次、请求正文净变化和取回原图的张次。">
+
+在源码目录里运行 `./cam stats`，Windows PowerShell 用 `.\cam.cmd stats`。加 `--json` 可导出每日数据。[统计口径与本机诊断命令 cam doctor](INSTALL.md#usage-statistics)
+
+</details>
+
+<a name="use-cases"></a>
+
+## 还可以用在哪些任务里？
+
+- **前端开发**　让 Agent 对照设计稿和页面截图，核对按钮位置、间距和选中状态。
+- **浏览器自动化**　取回结算页报错前后的截图，找到被清空的字段，再[查回对应日志行](INSTALL.md#long-screenshot-sessions)。
+- **视频制作**　如果第 8 镜的红围巾变成了蓝色，一次找回角色设定图和第 7 镜的尾帧，核对后只重做第 8 镜。
+- **配音复核**　让 Codex 连续回听三版配音。请求空间足够时，三段原声可以放在一起比较。
+- **商品图制作**　在面板里固定包装参考图，每次换背景都能核对商标和配色。
+
+<a name="sdk"></a>
+
+## 接入自己的 Agent
+
+[CAM SDK 0.2.0](sdk/README.md) 适用于 Node.js 24+ 和 ESM。用 `createCAM()` 在进程内管理图片，用 [`connectProject()`](sdk/README.md#same-machine-projects) 连接本机安装的 CAM 0.22.0 项目库，用 `turn.review()` 接续已授权的选稿和反馈。
+
+[下载 SDK](https://github.com/chipfighter/context-attachment-manager/releases/download/v0.22.0/context-attachment-manager-sdk-0.2.0.tgz) · [接入模型调用流程](sdk/README.md#wire-it-into-a-model-loop) · [适配已有客户端](ADAPTERS.md)
+
+<details>
+<summary>从源码运行双模型示例，无需 API 密钥</summary>
+
+在完整源码的根目录运行。示例模拟两个模型服务。
+
+```sh
+cd sdk
+npm install
+npm pack
+node examples/orders.mjs
+```
+
+将生成的 `.tgz` 安装到自己的项目，再注册 `cam_view_image`。用 `prepare` 处理请求，用 `result` 返回原图。[查看双模型示例](sdk/examples/orders.mjs)
+
+</details>
+
+<a name="developers"></a>
 
 <details>
 <summary>查看架构图和接入方式</summary>
@@ -59,33 +221,6 @@ flowchart TB
 
 </details>
 
-<a name="handoff"></a>
-
-### 在 Codex 里选好的设计稿，Gemini 能直接打开吗？
-
-可以。用 CAM 的桌面交接预览版，在 Codex 选定第 7 版，再用 Antigravity App 打开同一项目。问 Gemini「上次选了哪版？」它能根据选稿记录回答。再问「那版的状态标签是什么颜色？」它才取回第 7 版原图。
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/handoff-zh-dark.gif">
-    <img src="docs/images/handoff-zh-light.gif" width="100%" alt="CAM SDK 协作示例。Codex 选定第 7 版，Gemini 改选第 1 版，Claude Code 核对标签样式，Your Agent 导出第 1 版。">
-  </picture>
-</p>
-
-<p align="center"><sub>SDK 协作示例 · 在 Gemini 改选第 1 版后，Claude Code 核对新版样式，自建 Agent 导出定稿原图。</sub></p>
-
-**桌面交接预览版**　支持 Codex ↔ Gemini（Antigravity App）和 Codex ↔ Claude Code 两组独立交接。共用项目目录和本机 CAM 引擎，开启自动选图后，两端能接续选稿记录、按需取回原图。每组最多 20 张 PNG。对话历史各自独立，音视频和 PDF 不随选稿交接。[条件与关闭方法](INSTALL.md#visual-handoff)
-
-**[换个对话接着改稿](docs/projects_CN.md#review)**　用同一账号、同一客户端打开同一项目目录，保持自动选图和交接开启。把几张 PNG 按顺序一起发给 Agent，像平常一样沟通。
-
-> **选稿时**　审核页就定第二版。标题放大一点，按钮改成绿色，列表行距加宽。<br>
-> **核对后**　标题已经放大了，这一项我确认完成了。<br>
-> **新开对话**　审核页最后定的是哪版？还剩哪些修改没做？
-
-这时应该能答出**选了第二版，还要把按钮改成绿色、加宽行距**。CAM 可以识别中英文中明确的选择和反馈。助手说改好了，先标成待核对，等你确认才算完成。无需手动维护清单，连续 7 天没有改动的本地续接记录会过期。[免账号试用](docs/projects_CN.md#review)
-
-**[同一项目，四端协作](docs/projects_CN.md#share-review)**　打开 `cam project` 给各端授权一次。选稿和反馈单独授权，图片、PDF 页面、音视频片段和日志行段也能按需共享。平时可以关掉面板，直接和 Agent 对话。[各端实际能收到什么](docs/projects_CN.md#clients)
-
 <details>
 <summary>技术原理 · 如何保留原图、减少重复上传？</summary>
 
@@ -101,139 +236,25 @@ flowchart TB
 
 </details>
 
-<a name="install"></a>
-
-## 给常用的 Agent 安装插件
-
-**安装前须知**
-
-- 按指南只为当前 Agent 安装。CAM 只读原始对话和素材。更改 Codex 连接设置前会先备份配置。
-- 本机代理能读取请求正文和认证头，模型照常计费。[自动交接](INSTALL.md#visual-handoff)可能把图片描述、选稿记录和按需取回的原图发给另一家模型服务商。
-- 通过 GitHub 安装的 Codex 和 Claude Code 插件默认自动更新。[关闭更新](INSTALL.md#update) · [本地数据](INSTALL.md#your-data) · [恢复连接与卸载](INSTALL.md#uninstall)
-
-**Codex 和 Claude Code**　按[安装指南](INSTALL.md)手动安装，或把下面这句话发给 Agent。[面板与选图](#controls)
-
-```text
-请按这份指南为我安装 Context Attachment Manager。
-https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
-```
-
-**Google Antigravity App**　[按指南接入](INSTALL.md#google-antigravity-app)，用 CAM 启动器打开应用。普通图标仍直连 Google。
-
-**其他平台**　[查看全部 14 个平台](#platforms) · [按平台安装](INSTALL.md#other-agents)
-
-<a name="media"></a>
-
-**各客户端能管理哪些文件？**
-
-| 客户端 | 可以怎么用 |
-| --- | --- |
-| **Codex** | 取回原图、[按行查工具日志](INSTALL.md#long-screenshot-sessions)。对话压缩后仍可[回听对话音频](INSTALL.md#conversation-audio)，WAV 可指定区间，MP3 可整段回听。 |
-| **Codex 项目文件** | 用支持的 Astra 模型试听和对比 [PCM16 WAV 配音](INSTALL.md#project-wav-files)，在本地面板保存并对比 [MP4 版本](INSTALL.md#local-mp4-versions)。两项需分别授权。让模型看片段仍属实验功能，默认关闭。 |
-| **Claude Code** | 找回原图，或从已完整读过的 PDF 中按页取回表格、图注和脚注。 |
-| **Antigravity App 中的 Gemini** | 用 `read_file` 完整读过符合条件的[本地 MP3 和 MP4](INSTALL.md#google-antigravity-app) 后，可按原路径重读。直接上传的文件沿用原有处理。 |
-| **Your Agent** | 用 [Node.js SDK](#sdk) 在进程内管理原图，或接入同一台电脑上的项目库，按授权接续选稿和反馈。 |
-
-即使模型能直接理解音频和视频，它能核对什么，仍取决于客户端实际发了什么。视频抽帧不带声音，客户端把 WAV 存到本地也不等于模型听到了。CAM 负责保留素材版本，让获准的客户端按需读取对应片段。
-
-<a name="controls"></a>
-
-<details>
-<summary>面板、手动选图和项目权限</summary>
-
-- 在 Codex 桌面版打开「上下文素材」，或在 Claude 桌面版的 Code 标签页输入 `/cam`。固定参考图可让 Agent 每轮都看到它。
-- Codex 项目音视频读取需主动开启。Windows 支持，Linux 处于实验阶段，macOS 暂不支持。回听对话里已有的音频无需项目授权。
-- [大请求和重连限制](INSTALL.md#long-screenshot-sessions)
-
-</details>
-
-### 看看 CAM 帮你做了多少事
-
-在 Codex 或 Claude Code 的素材面板顶部点**统计**，就能看到近 7 天或 30 天省略了多少张次的图片、请求正文大小变化了多少、上下文压缩后又取回了多少张原图。统计只在本机保存日期和数字。
-
-<details>
-<summary>查看统计示例和命令行用法</summary>
-
-<img src="docs/images/stats-zh.png" width="385" alt="本机近 30 天统计示例，显示每日省略图片张次、请求正文净变化和取回原图的张次。">
-
-在源码目录里运行 `./cam stats`，Windows PowerShell 用 `.\cam.cmd stats`。加 `--json` 可导出每日数据。[统计口径与本机诊断命令 cam doctor](INSTALL.md#usage-statistics)
-
-</details>
-
-<a name="sdk"></a>
-
-## 用 Node.js SDK 让自建 Agent 找回原图
-
-**[CAM SDK 0.2.0](sdk/README.md)**　用 `createCAM()` 在进程内管理历史图片，用 `connectProject()` 连接本机项目库。宿主接入 `turn.review()` 后，已授权的 Agent 可跨会话接续选稿和修改意见。[下载 SDK](https://github.com/chipfighter/context-attachment-manager/releases/download/v0.22.0/context-attachment-manager-sdk-0.2.0.tgz)
-
-从完整源码仓库的根目录开始。需要 Node.js 24+ 和 ESM。示例模拟两个模型服务，无需 API 密钥。
-
-```sh
-cd sdk
-npm install
-npm pack
-node examples/orders.mjs
-```
-
-在自己的项目里安装生成的 `.tgz`，注册 `cam_view_image`，用 `prepare` 处理请求，用 `result` 返回原图。[接入模型调用流程](sdk/README.md#wire-it-into-a-model-loop) · [双模型示例](sdk/examples/orders.mjs) · [适配已有客户端](ADAPTERS.md)
-
-<a name="use-cases"></a>
-
-## 适用场景
-
-1. **自动化短剧与视频制作**　让 Agent 调用生图模型画分镜，再用视频模型生成镜头。抽帧检查时，如果发现第 8 镜里主角的红围巾变蓝了，Agent 就能通过 CAM 一次取回角色设定图和第 7 镜尾帧，核对后只重做第 8 镜。
-2. **Computer Use 连续截图**　结算流程测了几十步才报错，Codex 可以一次取回报错前后的两张原图。如果 CAM 把测试日志缩成了摘录，Codex 还能[按行查回原文](INSTALL.md#long-screenshot-sessions)，不用重跑测试。
-3. **音视频审片与配音复核**　让 Codex 比较三版配音。连续回听时，只要请求空间足够，三段原声就能放在一起听。在 Antigravity App 里改字幕时，Gemini 可以先省去读过的 MP4，核对台词时再按原路径重读。
-
-### 更多用法
-
-- **长对话**　对话压缩后，让 Codex 或 Claude Code 回看最早的截图，核对摘要里没写的图表数值。
-- **浏览器自动化**　对比结算页提交前后的两张截图，找出被清空的表单字段。
-- **UI 设计与前端开发**　对照设计稿和页面截图，检查按钮位置、间距和选中状态。
-- **电商商品图**　在面板里固定包装参考图，每次换背景都能核对商标和配色。
-- **PDF 文档核查**　Claude Code 开启自动选图并读入整份 PDF 后，可按页取回原文，核对表格或脚注。
-- **跨 Agent 交接**　在 Codex 里选好设计稿，[换到 Gemini 或 Claude Code](INSTALL.md#visual-handoff)，直接核对定稿细节。
-- **自建 Agent 工作流**　用 [Node.js SDK](#sdk) 让同一进程内的两个 Agent 共享授权任务。一个记录选稿，另一个只取定稿导出。
-
 <a name="results"></a>
 
-## Codex 跑长任务时，CAM 有什么帮助？
+## 实测与局限
 
-在[两次受控音频比较](eval/validation/retrieval/native-audio_CN.md)中，Codex 使用 Astra，每次调用只能回听一段。中英文两组测试中，模型都只取了三次，每段一次，三段短音的数量全部答对。
-
-在[十轮真机复核](eval/validation/retrieval/v20-pilot_CN.md)中，Codex 自主查回了指定日志行和正确原图。原生一次跑完。CAM 组答完第九题时触发了测试脚本的响应次数上限，续接原会话后完成交付。本次 CAM 总输入少了 2.69%，按实测用量折算的费用高了 19.69%。
-
-另一次[离线回放](eval/benchmarks/v20-general_CN.md)把单次请求限制在 3 MiB，启用 CAM 后跑完了 105 步，原生组在第 11 张截图处被拒。
+- [选稿续接](eval/validation/handoff/projects_CN.md)　Codex 中英文共 8 个会话、14 轮提问。改选前后核对 4 次原图数字，均答对。多组设计同时存在时，需点明作品名。
+- [回听音频](eval/validation/retrieval/native-audio_CN.md)　每次调用限取一段。Astra 在中英文两组测试中都只取了三次，每段一次，三段短音的数量全部答对。
+- [v0.20 十轮复核](eval/validation/retrieval/v20-pilot_CN.md)　CAM 组输入少了 2.69%，按用量折算的费用高了 19.69%。原生 Codex 一次跑完，CAM 组第九题后达到脚本上限，续接后完成。
+- [v0.20 离线回放](eval/benchmarks/v20-general_CN.md)　单次请求限 3 MiB 时，CAM 完成了 105 步，原生组在第 11 张截图处被拒。
 
 [查看测试场景、用量和局限 →](eval/README_CN.md)
 
-<a name="platforms"></a>
+---
 
-## 支持的平台
+<p align="center"><a href="https://github.com/chipfighter/context-attachment-manager/discussions/34">参与讨论</a> · <a href="https://github.com/chipfighter/context-attachment-manager/issues/new/choose">报告问题</a> · <a href="CHANGELOG.md">更新记录</a> · <a href="CONTRIBUTING.md">参与开发</a> · <a href="LICENSE">MIT</a></p>
 
-CAM 的自动选图已适配 **14 款客户端和框架**，其中 7 款已用真实客户端测试过原图取回功能。[桌面交接](#handoff)支持两组 Agent。
+<a name="languages"></a>
 
-| 平台 | 接入方式 | 验证情况 |
-| --- | --- | --- |
-| [Codex](https://github.com/openai/codex) | [桌面版（带面板）和 CLI](INSTALL.md#codex) | 真实模型 |
-| [Claude Code](https://github.com/anthropics/claude-code) | [Code 标签页（带面板）和 CLI](INSTALL.md#claude-desktop) | 真实模型 |
-| [Google Antigravity App](https://antigravity.google/) | [用 CAM 启动器打开应用](INSTALL.md#google-antigravity-app) | 真实模型 |
-| [WorkBuddy](https://www.workbuddy.cn) | 本机代理与 MCP | 真实客户端，模拟回复 |
-| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | 本机代理与 MCP（API 密钥登录） | 真实客户端，模拟回复 |
-| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | 原生 dsh 插件 | 真实客户端，模拟回复 |
-| [Hermes Agent](https://github.com/NousResearch/hermes-agent) | 原生 Python 插件 | 真实客户端，模拟回复 |
-| [OpenCode](https://github.com/anomalyco/opencode) | 模型服务配置与 MCP | 适配器已就绪 |
-| [pi](https://github.com/earendil-works/pi) | pi 扩展 | 适配器已就绪 |
-| [Qwen Code](https://github.com/QwenLM/qwen-code) | 模型服务配置与 MCP | 适配器已就绪 |
-| [Cline](https://github.com/cline/cline) | 自选模型服务与 MCP | 适配器已就绪 |
-| [Kilo Code](https://github.com/Kilo-Org/kilocode) | 自选模型服务与 MCP | 适配器已就绪 |
-| [goose](https://github.com/aaif-goose/goose) | 在 `config.yaml` 中配置扩展 | 适配器已就绪 |
-| [Cherry Studio](https://github.com/CherryHQ/cherry-studio) | 在设置里配置 API 地址与 MCP | 适配器已就绪 |
-
-[安装与登录要求](INSTALL.md#other-agents) · [哪些平台能互相交接？](INSTALL.md#visual-handoff) · [用 SDK 接入自建 Agent](#sdk)
-
-<p align="center"><b>对话变长后，你最希望 Agent 还能找回什么？</b><br>
-  <a href="https://github.com/chipfighter/context-attachment-manager/discussions/34">参与讨论</a> · <a href="https://github.com/chipfighter/context-attachment-manager/issues/new/choose">报告问题</a>
-</p>
-
-<p align="center"><sub><a href="https://github.com/chipfighter/context-attachment-manager/blob/main/CHANGELOG.md">更新记录</a> · <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/CONTRIBUTING.md">参与开发</a> · <a href="https://github.com/chipfighter/context-attachment-manager/blob/main/LICENSE">MIT 许可证</a></sub></p>
+<p align="center"><sub>
+  <a href="README.md">English</a> · <b>简体中文</b> · <a href="README_TW.md">繁體中文</a> · <a href="README_JA.md">日本語</a> · <a href="README_KO.md">한국어</a> · <a href="README_VI.md">Tiếng&nbsp;Việt</a><br>
+  <a href="README_ES.md">Español</a> · <a href="README_PT_BR.md">Português&nbsp;(Brasil)</a> · <a href="README_FR.md">Français</a> · <a href="README_DE.md">Deutsch</a> · <a href="README_IT.md">Italiano</a> · <a href="README_PL.md">Polski</a><br>
+  <a href="README_RU.md">Русский</a> · <a href="README_TR.md">Türkçe</a> · <a href="README_AR.md">العربية</a> · <a href="README_HI.md">हिन्दी</a> · <a href="README_ID.md">Bahasa&nbsp;Indonesia</a> · <a href="README_TH.md">ไทย</a>
+</sub></p>

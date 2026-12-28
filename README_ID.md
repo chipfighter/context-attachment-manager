@@ -1,36 +1,34 @@
-<p align="center">
-  <img src="plugin/assets/logo.png" width="96" height="96" alt="Context Attachment Manager">
-</p>
-
-<h1 align="center">Context Attachment Manager</h1>
-
-<p align="center"><b>Context Attachment Manager (CAM) mengelola konteks multimodal untuk agen AI.</b><br>Dalam percakapan panjang, CAM mengurangi pengiriman ulang gambar asli dengan mengganti tangkapan layar dan rancangan lama dengan ID singkat. Codex dan Claude Code bisa mengambil kembali gambar asli meski riwayat percakapan sudah diringkas.</p>
+<h1 align="center"><img src="plugin/assets/logo.png" width="34" height="34" align="absmiddle" alt=""> Context Attachment Manager (CAM)</h1>
 
 <p align="center">
-  <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="GitHub Releases"></a>
-  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey" alt="Windows, macOS, Linux">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT"></a>
+  <b>Versi mana yang kita pilih? Apa yang masih perlu diperbaiki?</b><br>
+  CAM mengelola konteks multimodal untuk agen AI.
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <a href="README_CN.md">简体中文</a> · <a href="README_TW.md">繁體中文</a> · <a href="README_JA.md">日本語</a> · <a href="README_KO.md">한국어</a> · <a href="README_VI.md">Tiếng Việt</a><br>
-  <a href="README_ES.md">Español</a> · <a href="README_PT_BR.md">Português (Brasil)</a> · <a href="README_FR.md">Français</a> · <a href="README_DE.md">Deutsch</a> · <a href="README_IT.md">Italiano</a> · <a href="README_PL.md">Polski</a><br>
-  <a href="README_RU.md">Русский</a> · <a href="README_TR.md">Türkçe</a> · <a href="README_AR.md">العربية</a> · <a href="README_HI.md">हिन्दी</a> · <b>Bahasa Indonesia</b> · <a href="README_TH.md">ไทย</a>
+  <b><a href="#install">Instalasi</a></b> &nbsp;·&nbsp; <a href="#review">Contoh</a> &nbsp;·&nbsp; <a href="#platforms">Platform</a> &nbsp;·&nbsp; <a href="#faq">FAQ</a>
 </p>
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.gif">
-    <img src="docs/images/hero.gif" alt="Tanpa plugin, setiap permintaan mengirim ulang gambar sebelumnya. Dengan plugin, referensi yang disematkan tetap dikirim, sedangkan gambar lainnya menjadi penanda ber-ID. Model mengambil gambar asli saat diperlukan." width="100%">
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/project-media.svg#still">
+    <img src="docs/images/project-media.svg" width="100%" alt="Claude Code · Codex · Gemini (Antigravity) · Your Agent (SDK) — Gambar, audio, video, PDF, dan log alat.">
   </picture>
 </p>
+
+<p align="center"><sub><a href="README.md">English</a> &nbsp;·&nbsp; Bahasa Indonesia &nbsp;·&nbsp; <a href="#languages">18 bahasa</a></sub></p>
+
+<a name="install"></a>
 
 ## Mulai dalam tiga langkah
 
 **1. Pasang plugin.** Kirim kalimat berikut ke agen Anda. Agen akan mengenali platformnya dan menjalankan langkah pemasangan yang sesuai.
 
+> **Sebelum memasang** Proxy lokal dapat membaca isi permintaan dan header autentikasi. Biaya penggunaan model tetap berlaku seperti biasa. Fitur [transfer PNG otomatis](INSTALL.md#visual-handoff) aktif secara default. Penyedia model lain bisa menerima deskripsi gambar, informasi tentang desain yang Anda pilih, kutipan langsung dari masukan Anda, serta gambar asli jika diminta.
+
 ```text
-Pasang Context Attachment Manager untuk saya dengan mengikuti panduan di https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
+Pasang Context Attachment Manager untuk saya dengan mengikuti panduan di
+https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
 ```
 
 Setelah itu, jalankan ulang agen. Di Claude Desktop, cukup buka sesi Code baru. Untuk pemasangan manual, lihat [panduan pemasangan, pembaruan, dan penghapusan](INSTALL.md) dalam bahasa Inggris. Di Codex dan Claude Code, versi baru dipasang di latar belakang dan mulai digunakan saat agen dijalankan lagi.
@@ -45,7 +43,23 @@ For the original, call cam_view_image with "IMG-004".
 
 **3. Model mengambil gambar asli berdasarkan ID.** Jika perlu melihat gambar dari giliran sebelumnya, model dapat mengambil gambar asli meski riwayat sudah diringkas. Gambar dan riwayat percakapan tetap ada di komputer Anda.
 
-**[Melanjutkan tinjauan desain di percakapan baru](docs/projects.md#review) · v0.22.0**
+<details>
+<summary>Lihat cara mengambil kembali gambar asli</summary>
+
+Dalam percakapan panjang, CAM mengurangi pengiriman ulang gambar asli dengan mengganti tangkapan layar dan rancangan lama dengan ID singkat. Codex dan Claude Code bisa mengambil kembali gambar asli meski riwayat percakapan sudah diringkas.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.gif">
+    <img src="docs/images/hero.gif" alt="Tanpa plugin, setiap permintaan mengirim ulang gambar sebelumnya. Dengan plugin, referensi yang disematkan tetap dikirim, sedangkan gambar lainnya menjadi penanda ber-ID. Model mengambil gambar asli saat diperlukan." width="100%">
+  </picture>
+</p>
+
+</details>
+
+<a name="review"></a>
+
+## [Melanjutkan tinjauan desain di percakapan baru](docs/projects.md#review)
 
 Anda mengunggah tiga desain halaman tinjauan dalam format PNG, memilih desain kedua, lalu meminta judul diperbesar dan warna tombol diubah menjadi hijau. Setelah mengonfirmasi bahwa judul sudah sesuai, buka percakapan utama baru dan tanyakan “Which version of the review page did we choose? What's left to change?” CAM otomatis menampilkan kembali pilihan Anda dan revisi yang tersisa. Tombol pada desain kedua masih perlu diubah menjadi hijau.
 
@@ -54,6 +68,20 @@ Gunakan komputer, folder proyek, akun, dan profil yang sama di satu aplikasi, ba
 Untuk [berbagi pilihan dan masukan antaraplikasi](docs/projects.md#share-review), pengelola proyek perlu memberi izin kepada setiap identitas secara terpisah. Agen Node.js buatan sendiri juga memerlukan [integrasi CAM SDK](sdk/README.md#follow-a-design-review). [Pustaka proyek](docs/projects.md#library) menyimpan versi gambar, audio, video, PDF, dan file log. Beberapa aplikasi hanya menyediakan audio sebagai lampiran.
 
 Fitur [transfer PNG otomatis](INSTALL.md#visual-handoff) aktif secara default meski belum ada pustaka. Saat beralih antara Codex dan Claude Code atau antara Codex dan Antigravity, pilihan dan gambar Anda dapat dikirim ke penyedia model lain.
+
+<a name="platforms"></a>
+
+## Agen yang didukung
+
+Codex dan Claude Code telah diuji, dan panel tersedia di aplikasi desktop Codex dan Claude. WorkBuddy, Gemini CLI, DeepSeek Harness, dan Hermes Agent juga telah diuji langsung dengan pemilihan otomatis. [Google Antigravity App](INSTALL.md#google-antigravity-app) mendukung pemilihan gambar otomatis di Windows, macOS, dan Linux dengan akun Google tanpa kunci API. Agen lainnya mendukung pemilihan otomatis melalui adaptor yang belum diuji dalam penggunaan langsung.
+
+Codex bisa [mendengarkan kembali audio dalam percakapan](INSTALL.md#conversation-audio). Dengan izin terpisah untuk audio dan video, Codex bisa [mendengarkan file WAV proyek](INSTALL.md#project-wav-files) dan Anda bisa [membandingkan versi MP4 yang tersimpan di panel lokal](INSTALL.md#local-mp4-versions). Claude Code bisa membuka kembali halaman tertentu dari PDF yang sudah dibaca.
+
+Di Antigravity App, Gemini bisa membaca ulang file MP3 dan MP4 lokal berdasarkan jalurnya. CAM dapat melewati unggahan ulang pada giliran berikutnya jika Gemini sudah membaca seluruh file dengan `read_file` dan masih diizinkan membukanya. Biarkan file asli di lokasi yang sama dengan nama yang sama. Video dan audio yang Anda unggah langsung tetap diproses seperti biasa.
+
+[Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Google Antigravity App](https://antigravity.google/) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
+
+Lihat [INSTALL.md](INSTALL.md#other-agents) untuk menyiapkannya. Bila Anda mencoba adaptor ini, [ceritakan hasilnya](https://github.com/chipfighter/context-attachment-manager/issues). Untuk menambahkan agen lain, lihat [ADAPTERS.md](ADAPTERS.md).
 
 ## Panel untuk melihat gambar berdasarkan karakter dan lokasi
 
@@ -71,10 +99,6 @@ Fitur [transfer PNG otomatis](INSTALL.md#visual-handoff) aktif secara default me
 
 Di Codex, buka **Context Assets** dari panel samping tugas. Di tab Code pada Claude Desktop, panel terbuka otomatis saat ada gambar. Ketik `/cam` untuk membukanya kembali. Plugin tetap bekerja saat panel ditutup.
 
-## Hasil pengujian
-
-Dalam [uji Codex](eval/README.md), kami meminta Codex mencari pesanan tertentu di antara tangkapan layar yang mirip satu sama lain. Dengan gambar yang sama, mengaktifkan CAM mengurangi total token input, tetapi menambah jumlah token input yang tidak ada di cache. Hasil ini belum membuktikan adanya penghematan biaya.
-
 ## Cara menjaga cache tetap berguna
 
 Layanan model dapat membaca bagian awal percakapan yang masih sama dari cache. Perubahan di bagian awal membuat isi setelahnya diproses ulang. Plugin menempatkan perubahan sedekat mungkin dengan akhir percakapan.
@@ -87,46 +111,71 @@ Penanda dibuat pada giliran setelah gambar muncul, lalu tetap sama pada perminta
 
 Setelah giliran yang memuat gambar, sisa giliran itu diproses ulang satu kali dan model menulis catatan singkat untuk setiap gambar baru. Mengubah pilihan gambar lama dari panel memicu pemrosesan ulang satu kali mulai dari titik tersebut.
 
-## Agen yang didukung
+## Hasil pengujian
 
-Codex dan Claude Code telah diuji, dan panel tersedia di aplikasi desktop Codex dan Claude. WorkBuddy, Gemini CLI, DeepSeek Harness, dan Hermes Agent juga telah diuji langsung dengan pemilihan otomatis. [Google Antigravity App](INSTALL.md#google-antigravity-app) mendukung pemilihan gambar otomatis di Windows, macOS, dan Linux dengan akun Google tanpa kunci API. Agen lainnya mendukung pemilihan otomatis melalui adaptor yang belum diuji dalam penggunaan langsung.
+Dalam [uji Codex](eval/README.md), kami meminta Codex mencari pesanan tertentu di antara tangkapan layar yang mirip satu sama lain. Dengan gambar yang sama, mengaktifkan CAM mengurangi total token input, tetapi menambah jumlah token input yang tidak ada di cache. Hasil ini belum membuktikan adanya penghematan biaya.
 
-Codex bisa [mendengarkan kembali audio dalam percakapan](INSTALL.md#conversation-audio). Dengan izin terpisah untuk audio dan video, Codex bisa [mendengarkan file WAV proyek](INSTALL.md#project-wav-files) dan Anda bisa [membandingkan versi MP4 yang tersimpan di panel lokal](INSTALL.md#local-mp4-versions). Claude Code bisa membuka kembali halaman tertentu dari PDF yang sudah dibaca.
-
-Di Antigravity App, Gemini bisa membaca ulang file MP3 dan MP4 lokal berdasarkan jalurnya. CAM dapat melewati unggahan ulang pada giliran berikutnya jika Gemini sudah membaca seluruh file dengan `read_file` dan masih diizinkan membukanya. Biarkan file asli di lokasi yang sama dengan nama yang sama. Video dan audio yang Anda unggah langsung tetap diproses seperti biasa.
-
-[Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Google Antigravity App](https://antigravity.google/) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
-
-Lihat [INSTALL.md](INSTALL.md#other-agents) untuk menyiapkannya. Bila Anda mencoba adaptor ini, [ceritakan hasilnya](https://github.com/chipfighter/context-attachment-manager/issues). Untuk menambahkan agen lain, lihat [ADAPTERS.md](ADAPTERS.md).
+<a name="faq"></a>
 
 ## Pertanyaan umum
 
-### Mengapa percakapan dengan banyak gambar jadi lambat atau gagal dengan "request too large" (413)?
+<details>
+<summary>Mengapa percakapan dengan banyak gambar jadi lambat atau gagal dengan "request too large" (413)?</summary>
 
 Agen mengirim ulang semua gambar lama di setiap pesan baru, sehingga ukuran permintaan dan biaya token membengkak cepat hingga bisa membentur batas ukuran (seperti `413 Payload Too Large`) atau gagal terkirim.
 
-### Bagaimana cara menghapus gambar lama dari konteks tanpa merusak prompt cache, dan apa bedanya dengan meringkas riwayat atau mengecilkan gambar?
+</details>
+
+<details>
+<summary>Bagaimana cara menghapus gambar lama dari konteks tanpa merusak prompt cache, dan apa bedanya dengan meringkas riwayat atau mengecilkan gambar?</summary>
 
 Meringkas riwayat atau mengecilkan gambar mengubah bagian awal percakapan sehingga prompt cache rusak dan hampir seluruh percakapan diproses ulang. Plugin ini mengganti gambar lama sekali saja dengan penanda ID tetap; saat model mengambil gambar asli lewat `cam_view_image`, gambar ditempel di akhir giliran saat ini sehingga giliran sebelumnya tetap terbaca dari prompt cache.
 
-### Bisakah model menemukan gambar lama setelah riwayat diringkas?
+</details>
+
+<details>
+<summary>Bisakah model menemukan gambar lama setelah riwayat diringkas?</summary>
 
 Ya. Setiap gambar memiliki ID seperti `IMG-001` beserta catatan berisi kategori, nama, dan karakter di dalamnya. Model bisa mengambil gambar asli berdasarkan ID.
 
-### Apakah mendukung banyak tangkapan layar dari computer use dan browser use?
+</details>
+
+<details>
+<summary>Apakah mendukung banyak tangkapan layar dari computer use dan browser use?</summary>
 
 Ya. Saat alat computer-use atau browser-use mengembalikan puluhan tangkapan layar dalam satu giliran, yang lama diganti penanda secara berkelompok dan beberapa yang terbaru tetap dikirim utuh agar konteks dan token tidak cepat membengkak. Model bisa mengambil kembali tangkapan layar mana pun berdasarkan ID.
 
-### Apakah ini mengurangi pemakaian token PDF dan menangani PDF besar?
+</details>
+
+<details>
+<summary>Apakah ini mengurangi pemakaian token PDF dan menangani PDF besar?</summary>
 
 Di Claude Code, ya. Normalnya seluruh PDF yang dibaca Claude Code dikirim ulang di setiap pesan berikutnya. Saat **Auto-select** aktif, PDF dari giliran sebelumnya diwakili penanda seperti `PDF-001` dan model hanya mengambil halaman yang diperlukan berdasarkan ID dan nomor halaman (PDF teks maupun pindaian). Di Codex, halaman yang diubah menjadi gambar ditangani seperti gambar lain.
 
-### Ke mana gambar dan permintaan saya dikirim, dan apakah banyak sesi berbagi satu mesin lokal?
+</details>
 
-Gambar asli dan riwayat tetap di komputer Anda dan permintaan diteruskan ke layanan yang sudah digunakan agen Anda. Agen berbasis proxy berbagi satu mesin lokal dan server MCP (`cam_view_image`) dengan ID gambar terikat per sesi sehingga sesi paralel tidak pernah tertukar gambar; DeepSeek Harness dan Hermes Agent berjalan sebagai plugin bawaan di dalam prosesnya sendiri. Pemeriksaan pembaruan GitHub tidak mengirim data pribadi dan bisa dimatikan di panel.
+<details>
+<summary>Ke mana gambar dan permintaan saya dikirim, dan apakah banyak sesi berbagi satu mesin lokal?</summary>
 
-### Apakah perlu terminal dan apakah plugin gratis?
+Gambar asli dan riwayat tetap di komputer Anda dan permintaan diteruskan ke layanan yang sudah digunakan agen Anda. Saat PNG ditransfer antaraplikasi, masukan Anda dan gambar yang diminta juga bisa dikirim ke penyedia model lain. Agen berbasis proxy berbagi satu mesin lokal dan server MCP (`cam_view_image`) dengan ID gambar terikat per sesi sehingga sesi paralel tidak pernah tertukar gambar; DeepSeek Harness dan Hermes Agent berjalan sebagai plugin bawaan di dalam prosesnya sendiri. Pemeriksaan pembaruan GitHub tidak mengirim data pribadi dan bisa dimatikan di panel.
+
+</details>
+
+<details>
+<summary>Apakah perlu terminal dan apakah plugin gratis?</summary>
 
 Minta agen memasangnya atau gunakan halaman Plugins di Codex. Untuk pemasangan manual, lihat [INSTALL.md](INSTALL.md). Plugin ini gratis dan bersumber terbuka dengan lisensi MIT.
 
-<p align="center"><sub><a href="CHANGELOG.md">Catatan rilis</a> · <a href="CONTRIBUTING.md">Cara berkontribusi</a> · <a href="LICENSE">Lisensi MIT</a></sub></p>
+</details>
+
+---
+
+<p align="center"><sub><a href="https://github.com/chipfighter/context-attachment-manager/releases">GitHub Releases</a> · <a href="CHANGELOG.md">Catatan rilis</a> · <a href="CONTRIBUTING.md">Cara berkontribusi</a> · <a href="LICENSE">Lisensi MIT</a></sub></p>
+
+<a name="languages"></a>
+
+<p align="center"><sub>
+  <a href="README.md">English</a> · <a href="README_CN.md">简体中文</a> · <a href="README_TW.md">繁體中文</a> · <a href="README_JA.md">日本語</a> · <a href="README_KO.md">한국어</a> · <a href="README_VI.md">Tiếng&nbsp;Việt</a><br>
+  <a href="README_ES.md">Español</a> · <a href="README_PT_BR.md">Português&nbsp;(Brasil)</a> · <a href="README_FR.md">Français</a> · <a href="README_DE.md">Deutsch</a> · <a href="README_IT.md">Italiano</a> · <a href="README_PL.md">Polski</a><br>
+  <a href="README_RU.md">Русский</a> · <a href="README_TR.md">Türkçe</a> · <a href="README_AR.md">العربية</a> · <a href="README_HI.md">हिन्दी</a> · <b>Bahasa&nbsp;Indonesia</b> · <a href="README_TH.md">ไทย</a>
+</sub></p>
