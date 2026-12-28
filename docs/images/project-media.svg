@@ -44,6 +44,14 @@
       .claude { fill: #ffa47e; }
       .agent { stroke: #c2acff; }
     }
+    /* Narrow README columns leave room for the names but not the captions. */
+    @media (max-width: 660px) {
+      .sub, .detail { display: none; }
+      .title { font-size: 54px; transform: translateY(29px); }
+      .name { font-size: 41px; letter-spacing: -1.2px; transform: translateY(19px); }
+      .media { font-size: 37px; letter-spacing: -.5px; transform: translateY(5px); }
+      .sdk { font-size: 27px; letter-spacing: 0; }
+    }
     @media (prefers-reduced-motion: no-preference) {
       .transfer { animation: carry 6.4s cubic-bezier(.45,0,.25,1) infinite; }
       .second { animation-delay: 1.05s; }

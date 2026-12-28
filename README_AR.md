@@ -1,38 +1,36 @@
 <div dir="rtl">
 
-<p align="center">
-  <img src="plugin/assets/logo.png" width="96" height="96" alt="Context Attachment Manager">
-</p>
-
-<h1 align="center">Context Attachment Manager</h1>
-
-<p align="center"><b>يدير Context Attachment Manager (CAM) السياق متعدد الوسائط لوكلاء الذكاء الاصطناعي.</b><br>في المحادثات الطويلة، يضع CAM معرّفات قصيرة مكان لقطات الشاشة ومسودات التصميم السابقة لتقليل تكرار إرسال الصور الأصلية. ويستطيع كل من Codex وClaude Code استرجاع الصور الأصلية حتى بعد اختصار سجل المحادثة.</p>
+<h1 align="center" dir="ltr"><img src="plugin/assets/logo.png" width="34" height="34" align="absmiddle" alt=""> Context Attachment Manager (CAM)</h1>
 
 <p align="center">
-  <a href="https://github.com/chipfighter/context-attachment-manager/releases"><img src="https://img.shields.io/github/v/release/chipfighter/context-attachment-manager?include_prereleases" alt="GitHub Releases"></a>
-  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey" alt="Windows, macOS, Linux">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT"></a>
+  <b>أي نسخة اخترنا؟ وما الذي لا يزال بحاجة إلى تعديل؟</b><br>
+  يدير CAM السياق متعدد الوسائط لوكلاء الذكاء الاصطناعي.
 </p>
 
-<p align="center" dir="ltr">
-  <a href="README.md">English</a> · <a href="README_CN.md">简体中文</a> · <a href="README_TW.md">繁體中文</a> · <a href="README_JA.md">日本語</a> · <a href="README_KO.md">한국어</a> · <a href="README_VI.md">Tiếng Việt</a><br>
-  <a href="README_ES.md">Español</a> · <a href="README_PT_BR.md">Português (Brasil)</a> · <a href="README_FR.md">Français</a> · <a href="README_DE.md">Deutsch</a> · <a href="README_IT.md">Italiano</a> · <a href="README_PL.md">Polski</a><br>
-  <a href="README_RU.md">Русский</a> · <a href="README_TR.md">Türkçe</a> · <b>العربية</b> · <a href="README_HI.md">हिन्दी</a> · <a href="README_ID.md">Bahasa Indonesia</a> · <a href="README_TH.md">ไทย</a>
+<p align="center">
+  <b><a href="#install">التثبيت</a></b> &nbsp;·&nbsp; <a href="#review">مثال</a> &nbsp;·&nbsp; <a href="#platforms">المنصات</a> &nbsp;·&nbsp; <a href="#faq">أسئلة شائعة</a>
 </p>
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.gif">
-    <img src="docs/images/hero.gif" alt="قبل تثبيت الإضافة تُرسل الصور القديمة مجددًا مع كل طلب. بعد تثبيتها تُرسل الصورة المرجعية المثبّتة ويحل سطر بمعرّف محل كل صورة قديمة أخرى. يسترجع النموذج الأصل عند الحاجة." width="100%">
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/project-media.svg#still">
+    <img src="docs/images/project-media.svg" width="100%" alt="Claude Code · Codex · Gemini (Antigravity) · Your Agent (SDK) — صور وصوت وفيديو وملفات PDF وسجلات الأدوات.">
   </picture>
 </p>
+
+<p align="center" dir="ltr"><sub><a href="README.md">English</a> &nbsp;·&nbsp; العربية &nbsp;·&nbsp; <a href="#languages">كل اللغات الـ18</a></sub></p>
+
+<a name="install"></a>
 
 ## البدء في ثلاث خطوات
 
 **1. ثبّت الإضافة.** أرسل الجملة التالية إلى وكيلك. سيتعرّف على منصته ويتبع خطوات التثبيت المناسبة.
 
+> **قبل التثبيت** يمكن للخادم الوكيل المحلي قراءة محتوى الطلبات وترويسات المصادقة. تُحتسب رسوم استخدام النموذج كالمعتاد. قد ترسل ميزة [نقل ملفات PNG تلقائيًا](INSTALL.md#visual-handoff) المفعّلة افتراضيًا أوصاف الصور واختيارك للتصميم ومقتطفات حرفية من ملاحظاتك إلى مزوّد نماذج آخر، وكذلك الصور الأصلية عند طلبها.
+
 ```text
-ثبّت لي Context Attachment Manager باتباع هذا الدليل: https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
+ثبّت لي Context Attachment Manager باتباع هذا الدليل:
+https://github.com/chipfighter/context-attachment-manager/blob/main/INSTALL.md
 ```
 
 بعد ذلك أعد تشغيل الوكيل. في Claude Desktop، ابدأ جلسة Code جديدة. للتثبيت اليدوي، راجع [دليل التثبيت والتحديث والإزالة](INSTALL.md) بالإنجليزية. في Codex وClaude Code تُثبّت الإصدارات الجديدة في الخلفية وتعمل عند إعادة التشغيل.
@@ -47,7 +45,23 @@ For the original, call cam_view_image with "IMG-004".
 
 **3. يسترجع النموذج الأصل بالمعرّف.** عندما يحتاج إلى مراجعة صورة سابقة، يمكنه استرجاعها حتى بعد اختصار المحادثة. تبقى الصور الأصلية وسجل المحادثة على جهازك.
 
-**[متابعة مراجعة التصميم في محادثة جديدة](docs/projects.md#review) · v0.22.0**
+<details>
+<summary>شاهد كيفية استعادة الصورة الأصلية</summary>
+
+في المحادثات الطويلة، يضع CAM معرّفات قصيرة مكان لقطات الشاشة ومسودات التصميم السابقة لتقليل تكرار إرسال الصور الأصلية. ويستطيع كل من Codex وClaude Code استرجاع الصور الأصلية حتى بعد اختصار سجل المحادثة.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.gif">
+    <img src="docs/images/hero.gif" alt="قبل تثبيت الإضافة تُرسل الصور القديمة مجددًا مع كل طلب. بعد تثبيتها تُرسل الصورة المرجعية المثبّتة ويحل سطر بمعرّف محل كل صورة قديمة أخرى. يسترجع النموذج الأصل عند الحاجة." width="100%">
+  </picture>
+</p>
+
+</details>
+
+<a name="review"></a>
+
+## [متابعة مراجعة التصميم في محادثة جديدة](docs/projects.md#review)
 
 رفعت ثلاثة تصاميم لصفحة المراجعة بصيغة PNG واخترت الثاني وطلبت تكبير العنوان وتغيير لون الزر إلى الأخضر. بعد تأكيدك أن العنوان أصبح مناسبًا، افتح محادثة رئيسية جديدة واسأل «Which version of the review page did we choose? What's left to change?» يسترجع CAM اختيارك والتعديلات المتبقية تلقائيًا. ما زال عليك تغيير لون الزر في التصميم الثاني إلى الأخضر.
 
@@ -56,6 +70,20 @@ For the original, call cam_view_image with "IMG-004".
 [لمشاركة الاختيار والملاحظات بين التطبيقات](docs/projects.md#share-review)، على مسؤول المشروع منح الإذن لكل هوية على حدة. يحتاج وكلاء Node.js الذين تطوّرهم أيضًا إلى [دمج CAM SDK](sdk/README.md#follow-a-design-review). تحفظ [مكتبة المشروع](docs/projects.md#library) إصدارات الصور والصوت والفيديو وملفات PDF والسجلات. قد تتيح بعض التطبيقات الصوت كمرفق فقط.
 
 تعمل ميزة [نقل ملفات PNG تلقائيًا](INSTALL.md#visual-handoff) افتراضيًا حتى دون مكتبة بين Codex وClaude Code أو بين Codex وAntigravity. وقد يصل اختيارك والصور إلى مزوّد نماذج آخر.
+
+<a name="platforms"></a>
+
+## الوكلاء المدعومون
+
+اختبرنا Codex وClaude Code، وتتوفر اللوحة في تطبيقَي Codex وClaude لسطح المكتب. كما اختبرنا الاختيار التلقائي فعليًا في WorkBuddy وGemini CLI وDeepSeek Harness وHermes Agent. يدعم [Google Antigravity App](INSTALL.md#google-antigravity-app) اختيار الصور تلقائيًا على Windows وmacOS وLinux عند تسجيل الدخول بحساب Google دون الحاجة إلى مفتاح API. تدعم بقية الوكلاء الاختيار التلقائي عبر موصّلات لم نختبرها بعد في تشغيل فعلي.
+
+يستطيع Codex [الاستماع مجددًا إلى المقاطع الصوتية في المحادثة](INSTALL.md#conversation-audio). وبإذنين منفصلين للصوت والفيديو، يمكنه [الاستماع إلى ملفات WAV في المشروع](INSTALL.md#project-wav-files) ويمكنك [مقارنة النسخ المحفوظة من ملفات MP4 في اللوحة المحلية](INSTALL.md#local-mp4-versions). ويستطيع Claude Code الرجوع إلى صفحات محددة من ملف PDF سبق له قراءته.
+
+في Antigravity App، يستطيع Gemini إعادة قراءة ملفات MP3 وMP4 المحلية من مساراتها. يمكن لـ CAM تجنّب رفع الملف مجددًا في الجولة التالية إذا كان Gemini قد قرأه كاملًا باستخدام `read_file` وظلّ استخدام الأداة مسموحًا. أبقِ الملفات الأصلية في مساراتها نفسها. لا يغيّر CAM طريقة التعامل مع ملفات الصوت والفيديو التي ترفعها مباشرةً.
+
+[Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Google Antigravity App](https://antigravity.google/) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
+
+راجع [INSTALL.md](INSTALL.md#other-agents) للإعداد. إذا جرّبت أحد هذه الموصّلات، [أخبرنا بالنتيجة](https://github.com/chipfighter/context-attachment-manager/issues). لإضافة وكيل آخر، راجع [ADAPTERS.md](ADAPTERS.md).
 
 ## لوحة لتصفّح الصور بحسب الشخصية والمكان
 
@@ -73,10 +101,6 @@ For the original, call cam_view_image with "IMG-004".
 
 في Codex افتح **Context Assets** من الشريط الجانبي للمهمة. وفي تبويب Code في Claude Desktop تُفتح اللوحة تلقائيًا عند وجود صور. اكتب `/cam` لفتحها مجددًا. تعمل الإضافة أيضًا عندما تكون اللوحة مغلقة.
 
-## نتائج الاختبارات
-
-في [اختبار Codex](eval/README.md) طلبنا منه البحث عن طلبات محددة في المجموعة نفسها من لقطات الشاشة المتشابهة، مرة مع CAM ومرة من دونه. مع CAM انخفض إجمالي رموز الإدخال، لكن زاد عدد الرموز التي لم تُقرأ من ذاكرة التخزين المؤقت. لا تثبت هذه النتائج أن التكلفة انخفضت.
-
 ## كيف تستمر الاستفادة من التخزين المؤقت؟
 
 يمكن لخدمة النموذج قراءة بداية المحادثة من ذاكرة التخزين المؤقت ما دامت ثابتة. عند تغيير جزء سابق تُعاد معالجة ما يليه. تُجري الإضافة تغييراتها في أقرب نقطة ممكنة إلى نهاية المحادثة.
@@ -89,48 +113,73 @@ For the original, call cam_view_image with "IMG-004".
 
 بعد جولة فيها صور، تُعاد معالجة ما تبقّى من تلك الجولة مرة واحدة، ويكتب النموذج وصفًا موجزًا لكل صورة جديدة. إذا غيّرت اختيار صورة قديمة من اللوحة، تُعاد معالجة ما يليها مرة واحدة.
 
-## الوكلاء المدعومون
+## نتائج الاختبارات
 
-اختبرنا Codex وClaude Code، وتتوفر اللوحة في تطبيقَي Codex وClaude لسطح المكتب. كما اختبرنا الاختيار التلقائي فعليًا في WorkBuddy وGemini CLI وDeepSeek Harness وHermes Agent. يدعم [Google Antigravity App](INSTALL.md#google-antigravity-app) اختيار الصور تلقائيًا على Windows وmacOS وLinux عند تسجيل الدخول بحساب Google دون الحاجة إلى مفتاح API. تدعم بقية الوكلاء الاختيار التلقائي عبر موصّلات لم نختبرها بعد في تشغيل فعلي.
+في [اختبار Codex](eval/README.md) طلبنا منه البحث عن طلبات محددة في المجموعة نفسها من لقطات الشاشة المتشابهة، مرة مع CAM ومرة من دونه. مع CAM انخفض إجمالي رموز الإدخال، لكن زاد عدد الرموز التي لم تُقرأ من ذاكرة التخزين المؤقت. لا تثبت هذه النتائج أن التكلفة انخفضت.
 
-يستطيع Codex [الاستماع مجددًا إلى المقاطع الصوتية في المحادثة](INSTALL.md#conversation-audio). وبإذنين منفصلين للصوت والفيديو، يمكنه [الاستماع إلى ملفات WAV في المشروع](INSTALL.md#project-wav-files) ويمكنك [مقارنة النسخ المحفوظة من ملفات MP4 في اللوحة المحلية](INSTALL.md#local-mp4-versions). ويستطيع Claude Code الرجوع إلى صفحات محددة من ملف PDF سبق له قراءته.
-
-في Antigravity App، يستطيع Gemini إعادة قراءة ملفات MP3 وMP4 المحلية من مساراتها. يمكن لـ CAM تجنّب رفع الملف مجددًا في الجولة التالية إذا كان Gemini قد قرأه كاملًا باستخدام `read_file` وظلّ استخدام الأداة مسموحًا. أبقِ الملفات الأصلية في مساراتها نفسها. لا يغيّر CAM طريقة التعامل مع ملفات الصوت والفيديو التي ترفعها مباشرةً.
-
-[Codex](https://github.com/openai/codex) · [Claude Code](https://github.com/anthropics/claude-code) · [WorkBuddy](https://www.workbuddy.cn) · [Google Antigravity App](https://antigravity.google/) · [Gemini CLI](https://github.com/google-gemini/gemini-cli) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Hermes Agent](https://github.com/NousResearch/hermes-agent) · [OpenCode](https://github.com/anomalyco/opencode) · [pi](https://github.com/earendil-works/pi) · [Qwen Code](https://github.com/QwenLM/qwen-code) · [Cline](https://github.com/cline/cline) · [Kilo Code](https://github.com/Kilo-Org/kilocode) · [goose](https://github.com/aaif-goose/goose) · [Cherry Studio](https://github.com/CherryHQ/cherry-studio)
-
-راجع [INSTALL.md](INSTALL.md#other-agents) للإعداد. إذا جرّبت أحد هذه الموصّلات، [أخبرنا بالنتيجة](https://github.com/chipfighter/context-attachment-manager/issues). لإضافة وكيل آخر، راجع [ADAPTERS.md](ADAPTERS.md).
+<a name="faq"></a>
 
 ## أسئلة شائعة
 
-### لماذا تتباطأ المحادثة الطويلة المليئة بالصور أو تفشل بخطأ «request too large» (413)؟
+<details>
+<summary>لماذا تتباطأ المحادثة الطويلة المليئة بالصور أو تفشل بخطأ «request too large» (413)؟</summary>
 
 تعيد الوكلاء إرسال جميع الصور السابقة مع كل رسالة جديدة، فيتضخّم الطلب وتكلفة الرموز (tokens) بسرعة حتى يبلغ حدّ الحجم مثل `413 Payload Too Large` أو يتعذّر إرساله.
 
-### كيف أزيل الصور القديمة من السياق دون كسر ذاكرة التخزين المؤقت (prompt cache)؟ وما الفرق عن اختصار السجل أو تصغير الصور؟
+</details>
+
+<details>
+<summary>كيف أزيل الصور القديمة من السياق دون كسر ذاكرة التخزين المؤقت (prompt cache)؟ وما الفرق عن اختصار السجل أو تصغير الصور؟</summary>
 
 يغيّر اختصار السجل أو تصغير الصور الجزء السابق من المحادثة فيُبطل ذاكرة التخزين المؤقت ويعيد معالجة السجل تقريبًا بالكامل. أمّا الإضافة فتستبدل كل صورة قديمة بسطر ثابت يحمل معرّفًا مرة واحدة، وعندما يستدعي النموذج `cam_view_image` تُضاف الصورة الأصلية بدقّتها الكاملة في نهاية الجولة الحالية، فتبقى الجولات السابقة مقروءة من الذاكرة المؤقتة.
 
-### هل يمكن العثور على صور سابقة بعد اختصار السجل؟
+</details>
+
+<details>
+<summary>هل يمكن العثور على صور سابقة بعد اختصار السجل؟</summary>
 
 نعم. لكل صورة معرّف مثل `IMG-001` ووصف موجز يضم فئتها واسمها والشخصيات فيها. يستطيع النموذج استرجاع الأصل بالمعرّف.
 
-### هل تدعم لقطات الشاشة الكثيرة في computer use وbrowser use؟
+</details>
+
+<details>
+<summary>هل تدعم لقطات الشاشة الكثيرة في computer use وbrowser use؟</summary>
 
 نعم. عندما تُعيد أدوات استخدام الحاسوب أو المتصفّح عشرات اللقطات في جولة واحدة، تُستبدل اللقطات الأقدم بسطور معرّفات على دفعات وتُرسل أحدث اللقطات كاملة لتفادي تضخّم السياق والرموز، مع إمكانية استرجاع أي لقطة بمعرّفها.
 
-### هل تقلّل الإضافة استهلاك الرموز في ملفات PDF وتدعم الملفات الكبيرة؟
+</details>
+
+<details>
+<summary>هل تقلّل الإضافة استهلاك الرموز في ملفات PDF وتدعم الملفات الكبيرة؟</summary>
 
 نعم في Claude Code. افتراضيًا يُعاد إرسال ملف PDF كاملًا مع كل رسالة لاحقة. عند تفعيل **Auto-select** يُستبدل الملف المقروء سابقًا بسطر يحمل معرّفًا مثل `PDF-001` ويسترجع النموذج الصفحات المطلوبة فقط بالمعرّف ورقم الصفحة (للنصّية والممسوحة ضوئيًا). في Codex تُدار الصفحات المحوّلة إلى صور مثل أي صورة أخرى.
 
-### أين تذهب صوري وطلباتي؟ وهل تتشارك الجلسات المتعددة محرّكًا محليًا واحدًا؟
+</details>
 
-تبقى الصور الأصلية والسجل على جهازك وتذهب الطلبات إلى الخدمة التي يستخدمها وكيلك. تتشارك الوكلاء المعتمدة على الوكيل المحلي محرّكًا واحدًا وخادم MCP (`cam_view_image`) مع ربط المعرّفات بكل جلسة لمنع اختلاط الصور بين الجلسات المتزامنة، بينما يعمل DeepSeek Harness وHermes Agent كإضافات مدمجة داخل العملية. لا يرسل فحص تحديثات GitHub بيانات عنك ويمكن إيقافه من اللوحة.
+<details>
+<summary>أين تذهب صوري وطلباتي؟ وهل تتشارك الجلسات المتعددة محرّكًا محليًا واحدًا؟</summary>
 
-### هل أحتاج إلى الطرفية؟ وهل الإضافة مجانية؟
+تبقى الصور الأصلية والسجل على جهازك وتذهب الطلبات إلى الخدمة التي يستخدمها وكيلك. عند نقل ملفات PNG بين التطبيقات، قد تصل ملاحظاتك والصور المطلوبة إلى مزوّد نماذج آخر. تتشارك الوكلاء المعتمدة على الوكيل المحلي محرّكًا واحدًا وخادم MCP (`cam_view_image`) مع ربط المعرّفات بكل جلسة لمنع اختلاط الصور بين الجلسات المتزامنة، بينما يعمل DeepSeek Harness وHermes Agent كإضافات مدمجة داخل العملية. لا يرسل فحص تحديثات GitHub بيانات عنك ويمكن إيقافه من اللوحة.
+
+</details>
+
+<details>
+<summary>هل أحتاج إلى الطرفية؟ وهل الإضافة مجانية؟</summary>
 
 يمكنك طلب التثبيت من وكيلك أو استخدام صفحة Plugins في Codex. للتثبيت اليدوي، راجع [INSTALL.md](INSTALL.md). الإضافة مجانية ومفتوحة المصدر بترخيص MIT.
 
-<p align="center"><sub><a href="CHANGELOG.md">سجل التغييرات</a> · <a href="CONTRIBUTING.md">المساهمة في المشروع</a> · <a href="LICENSE">ترخيص MIT</a></sub></p>
+</details>
+
+---
+
+<p align="center"><sub><a href="https://github.com/chipfighter/context-attachment-manager/releases">GitHub Releases</a> · <a href="CHANGELOG.md">سجل التغييرات</a> · <a href="CONTRIBUTING.md">المساهمة في المشروع</a> · <a href="LICENSE">ترخيص MIT</a></sub></p>
+
+<a name="languages"></a>
+
+<p align="center" dir="ltr"><sub>
+  <a href="README.md">English</a> · <a href="README_CN.md">简体中文</a> · <a href="README_TW.md">繁體中文</a> · <a href="README_JA.md">日本語</a> · <a href="README_KO.md">한국어</a> · <a href="README_VI.md">Tiếng&nbsp;Việt</a><br>
+  <a href="README_ES.md">Español</a> · <a href="README_PT_BR.md">Português&nbsp;(Brasil)</a> · <a href="README_FR.md">Français</a> · <a href="README_DE.md">Deutsch</a> · <a href="README_IT.md">Italiano</a> · <a href="README_PL.md">Polski</a><br>
+  <a href="README_RU.md">Русский</a> · <a href="README_TR.md">Türkçe</a> · <b>العربية</b> · <a href="README_HI.md">हिन्दी</a> · <a href="README_ID.md">Bahasa&nbsp;Indonesia</a> · <a href="README_TH.md">ไทย</a>
+</sub></p>
 
 </div>
