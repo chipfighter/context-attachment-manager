@@ -10,10 +10,10 @@
       "source": {
         "source": "url",
         "url": "https://github.com/chipfighter/context-attachment-manager.git",
-        "ref": "v0.22.2"
+        "ref": "v0.22.3"
       },
       "description": "Reopen an original image or PDF page after context compaction. Ask which design you chose and what edits are left. You can also share project media and feedback with approved agents on the same computer.",
-      "version": "0.22.2"
+      "version": "0.22.3"
     }
   ]
 }
