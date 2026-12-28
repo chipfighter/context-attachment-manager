@@ -6,12 +6,15 @@ import { exportBlob, stageFile, stageInbox, stageStream, verifiedBlobHandle, typ
 import { Catalog } from "./database.ts";
 import { catalog, fingerprint, member, memberKey } from "./participants.ts";
 import { fields, fileKind, label, requireAccess, requireInput } from "./policy.ts";
-import { ProjectError, type CatalogQuery, type Choice, type Management, type ProjectIdentity, type ProjectState,
+import { ProjectError, type Access, type CatalogQuery, type Choice, type Management, type ProjectIdentity, type ProjectState,
   type Publication, type Rendered, type Revision, type View } from "./types.ts";
 import { administer, choose, commitVersion, publisher } from "./versions.ts";
 import { audioProof, original, readView } from "./views.ts";
 import { commitInbox, configureWatch, watchSettings } from "./watch.ts";
 import { publishable } from "./watch-contract.ts";
+import { approved, entries } from "./review-access.ts";
+import { saveReview } from "./review-exchange.ts";
+import type { ShareReview, SharedReview } from "../review/types.ts";
 
 type UploadOptions = Omit<Publication,"file">;
 
@@ -35,8 +38,13 @@ export class ProjectStore {
       const watch = watchSettings(c), now = Date.now();
       const peers = c.peers().map(p=>({...p,publishable:enabled && inbox && p.access && p.access.expires > now
         ? publishable(p.host,p.access.publish,watch) : []}));
+      const active = enabled ? entries(c) : [];
+      const versions = c.versions(), reviews = active.map(r=>r.review);
+      for (const v of versions) if (v.reviewOnly) {
+        v.sharing.hosts = active.find(r=>r.review.id === v.id)?.hosts ?? [];
+      }
       return {name:basename(c.pin.path),enabled,quota,inbox:!!inbox,watch,used:c.used(),peers,
-        versions:c.versions(),decisions:c.decisions(),history:c.decisions(true)};
+        versions,decisions:c.decisions(),history:c.decisions(true),...(reviews.length ? {reviews} : {})};
     },true);
   }
   manage(input: Management) {
@@ -96,6 +104,27 @@ export class ProjectStore {
   }
   list(who: ProjectIdentity, query: CatalogQuery = {}) {
     return catalog(this.#c,who,query);
+  }
+  reviewAccess(who: ProjectIdentity): Access | null {
+    try {
+      return this.#c.tx(()=>{
+        const {access} = member(this.#c,who);
+        return approved(access) ? access : null;
+      },true);
+    } catch (error) {
+      if (error instanceof ProjectError && ["access","disabled"].includes(error.code)) return null;
+      throw error;
+    }
+  }
+  reviews(who: ProjectIdentity): SharedReview[] {
+    return this.#c.tx(()=>{
+      const m = member(this.#c,who);
+      requireAccess(approved(m.access));
+      return m.reviews().map(r=>r.review);
+    },true);
+  }
+  saveReview(who: ProjectIdentity, input: ShareReview, png?: Buffer): Promise<SharedReview | null> {
+    return saveReview(this.#c,who,input,png);
   }
   read(who: ProjectIdentity, id: string, view: View = {}): Promise<Rendered> {
     requireAccess(who);

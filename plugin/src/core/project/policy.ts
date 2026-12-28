@@ -34,12 +34,14 @@ export function fileKind(name: string): Kind {
 }
 
 export function validateAccess(a: Access, now: number) {
-  fields(a, ["list","read","publish","decide","expires"]);
+  fields(a, ["list","read","publish","decide","expires","review"]);
   for (const set of [a.list,a.read,a.publish]) {
     requireInput(Array.isArray(set) && set.length <= kinds.length && set.every(k => kinds.includes(k)) && new Set(set).size === set.length);
   }
   requireInput(a.publish.every(k => a.read.includes(k)) && a.read.every(k => a.list.includes(k)) &&
     typeof a.decide === "boolean", "Publish requires read permission. Reading requires catalog permission.");
+  requireInput(a.review === undefined || a.review === false || (a.review === true && a.read.includes("image")),
+    "Automatic review requires image read permission.");
   requireInput(Number.isSafeInteger(a.expires) && a.expires > now && a.expires <= now + 365 * 86_400_000,
     "Set an expiry within the next 365 days.");
 }

@@ -81,7 +81,7 @@ export function profileStamp(homes: Homes, pair: Pair = "claude", root?: string)
   });
 }
 
-export function actorFor(peer: Peer, session: NativeSession, key: Buffer, json: Record<string, any>) {
+export function actorFor(peer: Peer, session: Pick<NativeSession,"owner"|"step">, key: Buffer, json: Record<string, any>) {
   const owner = session.owner;
   if (json.tool_choice != null && json.tool_choice !== "auto" && json.tool_choice?.type !== "auto") return null;
   if (peer.host === "codex") {

@@ -9,7 +9,10 @@ import { available, declaration, readHistory, snapshot, type Format, type Json }
 import { parseCall, toolResult, type Original } from "./tool.ts";
 
 export { parseCall, type Format, type Original };
-export { connectProject, ProjectError, type ProjectOptions, type ProjectConnection, type ProjectTurn } from "./project.ts";
+export {
+  connectProject, ProjectError, type ProjectOptions, type ProjectConnection, type ProjectTurn,
+  type ProjectReviewInput, type SharedReview,
+} from "./project.ts";
 
 type Language = "en" | "zh";
 export type Scope = Readonly<{ tenant: string; project: string; session: string }>;

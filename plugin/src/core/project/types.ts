@@ -1,4 +1,5 @@
 // Local project collaboration. Host-proven identity never comes from tool arguments.
+import type { SharedReview } from "../review/types.ts";
 export const projectHosts = ["codex", "claude", "antigravity", "sdk"] as const;
 export type ProjectHost = typeof projectHosts[number];
 export const kinds = ["image", "pdf", "audio", "video", "log"] as const;
@@ -18,7 +19,7 @@ export type Rendered = {
   media?: { times?: number[]; stream?: number; start?: number; end?: number; rate?: number; channels?: number };
 };
 export type Access = {
-  list: Kind[]; read: Kind[]; publish: Kind[]; decide: boolean; expires: number;
+  list: Kind[]; read: Kind[]; publish: Kind[]; decide: boolean; expires: number; review?: boolean;
 };
 export type Participant = {
   key: string; host: ProjectHost; fingerprint: string; requested: number; access: Access | null;
@@ -30,17 +31,19 @@ export type Sharing = { hosts: ProjectHost[]; limit?: Slice };
 export type WatchSettings = { hosts: ProjectHost[]; kinds: Kind[] };
 export type Revision = {
   id: string; asset: string; title: string; version: number; kind: Kind; mime: string; bytes: number;
-  source: ProjectHost | "owner"; at: number; sharing: Sharing;
+  source: ProjectHost | "owner"; at: number; sharing: Sharing; reviewOnly?: true;
 };
 export type Decision = {
   slot: string; id: string; revision: number; note: string; by: ProjectHost | "owner"; at: number;
 };
 export type ProjectState = {
+  reviews?: SharedReview[];
   watch?: WatchSettings | null;
   name: string; enabled: boolean; used: number; quota: number; inbox: boolean;
   peers: (Participant & {publishable: Kind[]})[]; versions: Revision[]; decisions: Decision[]; history: Decision[];
 };
 export type Management =
+  | { op: "clearReview"; key: string; base: number }
   | { op: "watch"; settings: WatchSettings | null }
   | { op: "enable"; enabled: boolean }
   | { op: "access"; key: string; access: Access | null }
@@ -55,6 +58,7 @@ export type CatalogQuery = { query?: string; kind?: Kind; offset?: number };
 export type Publication = { file: string; title?: string; asset?: string };
 export type Choice = { slot: string; id: string; base: number; note?: string };
 export type Listing = {
+  reviews?: SharedReview[];
   versions: (Omit<Revision, "sharing"> & { readable: boolean; limit?: Slice })[];
   decisions: Decision[]; next: number | null; write: { decide: boolean; publish: Kind[] };
 };

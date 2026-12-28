@@ -89,7 +89,7 @@ test("project SDK requires a trusted host and an existing project, with no owner
   assert.deepEqual(store.state().peers, []);
   const client = await connect();
   assert.throws(() => client.turn(""), TypeError);
-  assert.deepEqual(Object.keys(client.turn("one")).sort(), ["decide", "list", "original", "publish", "read"]);
+  assert.deepEqual(Object.keys(client.turn("one")).sort(), ["decide", "list", "original", "publish", "read", "review"]);
   await client.close();
   await assert.rejects(client.turn("two").list(), { code: "bridge" });
 });

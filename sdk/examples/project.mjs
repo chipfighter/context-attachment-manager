@@ -2,6 +2,22 @@
 // and authenticated turn. No provider, model tools or arbitrary file paths.
 import { connectProject, ProjectError } from "@context-attachment-manager/sdk"
 
+// Run in the host's message handler after project approval. Use the user's
+// actual message and the image versions the UI showed in that order.
+export async function reviewMessage(connection, { turnId, text, shown, reply, previous }) {
+  const turn = connection.turn(turnId)
+  const review = await turn.review({
+    user: text, pictures: shown?.map(version => version.id), reply, previous,
+  })
+  if (!review) return null
+  return {
+    review,
+    pending: review.items.filter(item => item.status === "open" || item.status === "verify"),
+    // Read only if needed, while the connection is open. Keep the sink private.
+    original: () => turn.original(review.id),
+  }
+}
+
 export async function readApprovedLog(options, turnId, waitForApproval) {
   const project = await connectProject(options)
   try {

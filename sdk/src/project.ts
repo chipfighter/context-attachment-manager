@@ -9,8 +9,11 @@ import {
   ProjectError, type CatalogQuery, type Choice, type Decision, type Listing, type Publication,
   type Rendered, type Revision, type View,
 } from "../../plugin/src/core/project/types.ts";
+import type { ProjectReviewInput } from "../../plugin/src/core/review/sdk-types.ts";
+import type { SharedReview } from "../../plugin/src/core/review/types.ts";
 
 export { ProjectError };
+export type { ProjectReviewInput, SharedReview };
 
 /** Host configuration only. Never construct this object from model arguments. */
 export type ProjectOptions = {
@@ -37,6 +40,8 @@ export interface ProjectTurn {
   read(id: string, view?: View): Promise<Rendered>;
   decide(choice: Choice): Promise<Decision>;
   publish(input: Publication): Promise<Omit<Revision, "sharing">>;
+  /** Trusted host hook for a user turn. Never expose it as a model tool. */
+  review(input: ProjectReviewInput): Promise<SharedReview | null>;
   /** Private delivery to the host. One active stream per connection. */
   original(id: string): AsyncIterable<Uint8Array>;
 }
@@ -146,6 +151,7 @@ export async function connectProject(options: ProjectOptions): Promise<ProjectCo
       read: (id, view = {}) => request({ turn, call, action: "read", id, view }),
       decide: choice => request({ turn, action: "decide", choice }),
       publish: input => request({ turn, action: "publish", input }),
+      review: input => request({ turn, action: "review", input }),
       async *original(id) {
         if (active) throw new ProjectError("busy", "An original is already streaming");
         active = true;

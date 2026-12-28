@@ -8,6 +8,8 @@ import { ProjectStore } from "./core/project/store.ts";
 import {
   ProjectError, type CatalogQuery, type Choice, type ProjectIdentity, type Publication, type View,
 } from "./core/project/types.ts";
+import { sdkReview } from "./core/review/sdk.ts";
+import type { ProjectReviewInput } from "./core/review/sdk-types.ts";
 
 type Hello = Pick<ProjectIdentity, "project" | "actor" | "session">;
 type Request = { turn: string } & (
@@ -15,12 +17,14 @@ type Request = { turn: string } & (
   | { action: "read"; id: string; view?: View; call?: string; stream?: "open" | "next" | "close" }
   | { action: "decide"; choice: Choice }
   | { action: "publish"; input: Publication }
+  | { action: "review"; input: ProjectReviewInput }
 );
 type Transfer = { file: FileHandle; check: () => void; id: string; turn: string; remaining: number };
 
 function invalid(): never { throw new ProjectError("invalid", "Invalid project request"); }
 
 function operations(store: ProjectStore, hello: Hello) {
+  const review = sdkReview(store);
   let current: Transfer | undefined;
   async function release() {
     const transfer = current;
@@ -63,6 +67,7 @@ function operations(store: ProjectStore, hello: Hello) {
         return store.read({ ...who, call: message.call }, message.id, message.view);
       }
       case "decide": return store.decide(who, message.choice);
+      case "review": return review(who, message.input);
       case "publish": {
         const { sharing, ...revision } = await store.publish(who, message.input);
         return revision;

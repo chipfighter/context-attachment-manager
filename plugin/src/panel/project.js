@@ -30,6 +30,9 @@ const version = v => t("第 " + v.version + " 版", "v" + v.version);
 let catalog = new Map();
 const byId = id => catalog.get(id);
 const current = slot => state.decisions.find(d => d.slot === slot);
+const reviews = () => state.reviews || [];
+const reviewsFor = id => reviews().filter(review => review.id === id);
+const draft = r => t("聊天第 " + r.version + " 稿", "Chat draft " + r.version);
 const mb = 1024 ** 2;
 function size(n) {
   const i = n < 1024 ? 0 : Math.min(3, Math.floor(Math.log2(n) / 10));
@@ -109,7 +112,7 @@ function options(select, label, items, value, change) {
 function message(code) {
   const messages = new Map([
     ["unauthorized", t("面板会话已结束。请重新运行 cam project。", "Session ended. Run cam project again.")],
-    ["conflict", t("其他人已改选。请刷新并核对最新决定。", "The choice changed. Refresh and check the latest decision.")],
+    ["conflict", t("记录已变化。请刷新并核对最新决定和反馈。", "The record changed. Refresh and check the latest decisions and feedback.")],
     ["quota", t("已达到项目上限。请检查空间、版本或决定数量。", "Check project storage and limits on versions and decisions.")],
     ["unavailable", t("文件或目录不可用，请核对位置和格式。", "File or folder unavailable. Check the location and format.")],
     ["disabled", t("协作已关闭。请刷新后检查项目状态。", "Sharing is off. Refresh to check the project status.")],
@@ -218,7 +221,7 @@ function render() {
   applyTheme();
   document.documentElement.lang = zh ? "zh-CN" : "en";
   document.title = t("CAM 项目素材", "CAM project library");
-  labelIcon($("reload"), "reload", t("刷新素材、决定和申请", "Refresh files, decisions and access requests"));
+  labelIcon($("reload"), "reload", t("刷新素材、决定、反馈和申请", "Refresh files, decisions, feedback and access requests"));
   $("reload").append(el("span","",t("刷新","Refresh")));
   labelIcon($("close"), "close", t("关闭", "Close"));
   $("language").textContent = zh ? "EN" : "中文";
@@ -235,7 +238,7 @@ function render() {
   $("local").append(stamp);
   showTime();
   const labels = {
-    library:t("素材库", "Library"), decisions:t("当前决定", "Decisions"),
+    library:t("素材库", "Library"), decisions:reviews().length ? t("项目进度","Progress") : t("当前决定", "Decisions"),
     access:t("访问权限", "Access"), usage:t("存储用量", "Storage"),
   };
   $("pages").ariaLabel = t("项目管理", "Project");
@@ -268,6 +271,13 @@ function scheduleExpiry() {
       expiryTimer = setTimeout(checkExpiry,1000);
       return;
     }
+    // Expired contributions can also remove a review and privatize its image.
+    if (nearest <= Date.now() && reviews().length && state.peers.some(p => p.access?.review && p.access.expires === nearest)) {
+      // Re-rendering a changed snapshot schedules the next expiry itself.
+      const prior = state;
+      refresh().then(() => { if (state === prior) scheduleExpiry(); });
+      return;
+    }
     if (page === "access") {
       $("actions").replaceChildren();
       access();
@@ -298,7 +308,7 @@ function library() {
       (buttons[1]?.disabled ? buttons[0] : buttons[1]).focus({preventScroll:true});
     }, state.watch ? "ok" : "", "folder"));
   $("actions").append(button(t("导入素材", "Import"), () => upload(), "primary", "plus"));
-  $("search").placeholder = $("search").ariaLabel = t("查找素材或决定", "Search library");
+  $("search").placeholder = $("search").ariaLabel = reviews().length ? t("查找素材、决定或反馈","Search library and feedback") : t("查找素材或决定", "Search library");
   options($("kind"), t("素材类型", "Media type"),
     [["",t("全部类型","All types")], ...kinds.map(k => [k, kindName(k)])], $("kind").value, filter);
   options($("source"), t("素材来源", "Source"),
@@ -314,6 +324,10 @@ function filter() {
     if (!d.id) continue;
     if (!choices.has(d.id)) choices.set(d.id, []);
     choices.get(d.id).push(d.slot, d.note);
+  }
+  for (const r of reviews()) {
+    if (!choices.has(r.id)) choices.set(r.id, []);
+    choices.get(r.id).push(r.subject, draft(r), ...r.items.map(i=>i.text));
   }
   for (const v of [...state.versions].sort((a,b) => b.at - a.at || b.version - a.version)) {
     if (kind && kind !== v.kind) continue;
@@ -423,18 +437,31 @@ function selectFile(focus) {
   controls.append(button(save, () => download(v), "", "export"));
   const views = el("div", compare ? "views split" : "views", pane(v, versions, false));
   if (compare) views.append(pane(byId(compare), alternatives, true));
-  const choices = state.decisions.filter(d => d.id === v.id);
-  const decision = el("div", "grow", el("h3","", t("当前决定","Current decision")));
-  if (choices.length) for (const d of choices) decision.append(hint(d.slot + (d.note ? " · " + d.note : "")));
-  else decision.append(hint(t("此版本尚未选定","This version has not been chosen.")));
+  const records = reviewsFor(v.id);
   const share = el("div","grow", el("h3","",t("共享范围","Shared with"),
     v.sharing.hosts.length ? el("small",""," · " + rangeText(v)) : ""), audience(v));
-  const actions = row(button(t("添加版本","Add version"), () => upload(v), "quiet", "plus"),
-    button(t("删除此版本","Delete version"), () => forget(v), "quiet danger"));
+  const actions = row(button(t("删除此版本","Delete version"), () => forget(v), "quiet danger"));
   detail.append(controls, views);
   if (compare) detail.append(hint(t("以下操作仅影响 A 版。","Actions below apply to A only.")));
-  detail.append(row(decision, button(t("选定此版", "Choose version"), () => decide(v), "primary", "decisions")),
-    row(share, button(t("设置共享","Edit sharing"), () => sharing(v), "", "access")), actions);
+  for (const r of records) {
+    const summary = el("div","grow",el("h3","",r.subject + " · " + draft(r)),hint(reviewSummary(r)));
+    detail.append(row(summary, button(t("查看选稿和反馈","View feedback"), () => {
+      navigate("decisions");
+      $("review-" + r.key).focus();
+    }, "", "decisions")));
+  }
+  if (!v.reviewOnly) {
+    const choices = state.decisions.filter(d => d.id === v.id);
+    const decision = el("div", "grow", el("h3","", records.length ? t("手动决定","Manual decision") : t("当前决定","Current decision")));
+    if (choices.length) for (const d of choices) decision.append(hint(d.slot + (d.note ? " · " + d.note : "")));
+    else if (!records.length) decision.append(hint(t("此版本尚未选定","This version has not been chosen.")));
+    const choose = records.length ? t("另存决定","Save separate decision") : t("选定此版", "Choose version");
+    detail.append(row(decision, button(choose, () => decide(v), records.length ? "" : "primary", "decisions")));
+    actions.prepend(button(t("添加版本","Add version"), () => upload(v), "quiet", "plus"));
+  }
+  if (v.reviewOnly && !records.length) detail.append(hint(t("聊天选稿已撤回，此副本仅管理员可见。","Chat selection withdrawn. Only the owner can access this copy.")));
+  else detail.append(row(share, button(t("设置共享","Edit sharing"), () => sharing(v), "", "access")));
+  detail.append(actions);
   if (focus) $(focus).focus();
 }
 function pane(v, candidates, second) {
@@ -562,8 +589,9 @@ function forget(v) {
     ], t("查看决定","View decisions"), () => { dialog.close(); navigate("decisions"); });
     return;
   }
+  const feedback = reviewsFor(v.id).length ? t(" 同时撤回此版的选稿和反馈。"," This also withdraws the selection and feedback for this version.") : "";
   confirmChange(t("删除此版本","Delete version"),
-    v.title + " · " + version(v) + " · " + t("永久删除本机保存的版本。原文件和已发送的内容不受影响。","Permanently delete this saved version. Source files and previously sent content are unaffected."),
+    v.title + " · " + version(v) + " · " + t("永久删除本机保存的版本。原文件和已发送的内容不受影响。","Permanently delete this saved version. Source files and previously sent content are unaffected.") + feedback,
     {op:"forget",id:v.id});
 }
 
@@ -573,6 +601,9 @@ function sharing(v) {
     hint(t("所选端中拥有相应权限的身份可以查阅此版本。内容可能发送到对方的模型服务，已发送的内容无法收回。",
       "Authorized identities on the selected clients may access this version. Their model providers may receive it. Already sent content cannot be recalled.")),
     el("div","boxes", ...boxes.map(b => el("label","row",b,b.ariaLabel)))];
+  if (reviewsFor(v.id).length) fields.push(hint(v.reviewOnly
+    ? t("此图和反馈仅对获准接续选稿且能读取图片的身份可见。","Only identities with access to both chat reviews and images can see this image and its feedback.")
+    : t("只有获准接续选稿且能读取此图的身份可见关联反馈。","Only identities with access to chat reviews and this image can see its feedback.")));
   if (v.kind === "audio" || v.kind === "video") fields.push(hint(claudeAudio()));
   const limit = v.sharing.limit;
   const limited = check(t("限制可读范围","Restrict content"), !!limit);
@@ -640,9 +671,51 @@ function decide(v) {
     manage({op:"decide", slot:key, id:v.id, base:current(key)?.revision ?? 0, note:note.value.trim()});
   });
 }
+function reviewSummary(r) {
+  const count = status => r.items.filter(i => i.status === status).length;
+  const open = count("open"), verify = count("verify");
+  if (!r.items.length) return t("已选定 · 暂无反馈","Selected · No feedback yet");
+  if (!open && !verify) return t("没有待处理的反馈","No outstanding feedback");
+  return [open && t(open + " 项待处理",open + " open"), verify && t(verify + " 项待核对",verify + " to verify")].filter(Boolean).join(" · ");
+}
+function reviewCard(r) {
+  const v = byId(r.id);
+  const open = button(t("查看此稿","View draft"), () => jump(r.id), "", "image");
+  open.disabled = !v;
+  const clear = t("撤回选稿和反馈","Withdraw selection and feedback");
+  const withdraw = button(clear, () => {
+    const effect = v?.reviewOnly
+      ? t("自动保存的图片将仅管理员可见。","Only the owner will retain access to the automatically saved image.")
+      : t("此图原有的共享设置保持不变。","Existing sharing settings for the image will stay in place.");
+    confirmChange(clear, r.subject + " · " + draft(r) + " · " + effect +
+      t(" 项目中将不再显示这条选稿及全部反馈，已发送的内容无法收回。"," This removes the project selection and all its feedback. Already sent content cannot be recalled."),
+      {op:"clearReview", key:r.key, base:r.revision});
+  }, "quiet danger");
+  const card = el("div","card review",
+    row(title(r.subject),open), meta(el("b","ok",t("已选定","Selected")), draft(r), " · ", hostName(r.by), " · ", date(r.at)),
+    el("h3","",reviewSummary(r)));
+  card.id = "review-" + r.key;
+  card.tabIndex = -1;
+  const statuses = {open:t("待处理","Open"), verify:t("待核对","To verify"), done:t("已完成","Done"), dropped:t("已取消","Canceled")};
+  const pending = el("ul","feedback"), closed = el("ul","feedback");
+  for (const item of r.items) {
+    const list = item.status === "done" || item.status === "dropped" ? closed : pending;
+    list.append(el("li","",el("span",item.status,statuses[item.status]),el("b","","#" + item.number),el("span","",item.text)));
+  }
+  if (pending.childElementCount) card.append(pending);
+  if (closed.childElementCount) card.append(el("details","",el("summary","",
+    t("已完成和已取消","Done and canceled") + " (" + closed.childElementCount + ")"),closed));
+  card.append(row(el("small","grow",v ? v.title + " · " + t("素材库","Library ") + version(v) : t("版本不可用","Version unavailable")), withdraw));
+  return card;
+}
 function decisions() {
   const list = $("decisions");
   list.replaceChildren();
+  if (reviews().length) {
+    list.append(title(t("聊天选稿和反馈","Chat selections and feedback")));
+    for (const r of [...reviews()].sort((a,b) => b.at - a.at)) list.append(reviewCard(r));
+    if (state.decisions.some(d => d.id)) list.append(title(t("其他决定","Other decisions")));
+  }
   for (const d of state.decisions) {
     if (!d.id) continue;
     const v = byId(d.id);
@@ -682,7 +755,8 @@ function capabilities(host) {
 function permission(peer, v) {
   const rights = peer.access;
   if (!state.enabled || !rights || rights.expires <= Date.now() || !rights.list.includes(v.kind) ||
-      !v.sharing.hosts.includes(peer.host)) return 0;
+      !v.sharing.hosts.includes(peer.host) ||
+      v.reviewOnly && (!rights.review || !rights.read.includes("image"))) return 0;
   return rights.read.includes(v.kind) ? 2 : 1;
 }
 function audience(v) {
@@ -798,7 +872,8 @@ function access() {
   const enabled = state.enabled;
   const action = enabled ? t("关闭协作并撤销全部授权","Turn off sharing and revoke all access") : t("开启协作","Turn on sharing");
   $("actions").append(button(action, () => confirmChange(action, enabled
-    ? t("所有 Agent 都将失去访问权限。再次开启协作后，需要重新授权。原件和已发送内容不受影响。","All agents lose access. If you turn sharing on again, you must grant access again. Source files and previously sent content are unaffected.") + (state.watch ? " " + watchOff() : "")
+    ? t("所有 Agent 都将失去访问权限。再次开启协作后，需要重新授权。原件和已发送内容不受影响。","All agents lose access. If you turn sharing on again, you must grant access again. Source files and previously sent content are unaffected.") +
+      (reviews().length ? t(" 所有聊天选稿和反馈都将撤回。"," All chat selections and feedback will be withdrawn.") : "") + (state.watch ? " " + watchOff() : "")
     : t("允许本机 Agent 申请访问。仍需指定身份、权限和可见的素材版本。","Local agents can request access. Grant an identity permission and choose which versions to share."),
     {op:"enable",enabled:!enabled}), enabled ? "danger" : "primary"));
   const intro = el("div", "card", row(title(t("连接 Agent","Connect agents")), button(t("刷新申请","Check requests"), refresh, "", "reload")),
@@ -819,7 +894,8 @@ function access() {
       edit.disabled = !enabled;
       const actions = row(edit);
       if (a) actions.append(button(t("撤销","Revoke"), () => confirmChange(t("撤销授权","Revoke access"),
-        hostName(host) + " · " + p.fingerprint + " · " + t("撤销后不能取回已发送的内容。","Previously sent content cannot be recalled."),
+        hostName(host) + " · " + p.fingerprint + " · " + t("撤销后不能取回已发送的内容。","Previously sent content cannot be recalled.") +
+          (a.review && a.decide ? " " + withdrawalNotice() : ""),
         {op:"access", key:p.key, access:null}),"quiet danger"));
       const info = el("div","peer",row(el("code","grow",p.fingerprint),el("b",active ? "ok" : "",status)),
         meta(a ? t("到期时间","Expires") : t("申请时间","Requested"), " · ", date(a?.expires ?? p.requested)));
@@ -827,12 +903,13 @@ function access() {
       if (active) {
         info.append(visibleVersions(p));
         const permissions = [a.decide ? t("可改选","Can decide") : t("不可改选","Cannot decide")];
+        if (a.review) permissions.push(reviewMode(a.decide,a.publish.includes("image")));
         if (a.publish.length) {
-          if (!state.inbox || mac) permissions.push(t("收件箱已关闭，暂不可发布","Inbox off. Publishing unavailable"));
+          if (!state.inbox || mac) permissions.push(t("收件箱发布已关闭","Inbox publishing off"));
           else {
             if (p.publishable.length) permissions.push(t("可发布 ","Publish ") + p.publishable.map(kindName).join(" / "));
             if (p.publishable.length < a.publish.length) permissions.push(
-              t("未选作接收端的类型暂不可发布","Cannot publish auto-import types that exclude this client"));
+              t("收件箱不允许发布未选作接收端的类型","Inbox publishing excludes auto-import types that omit this client"));
           }
         }
         info.append(hint(permissions.join(" · ")));
@@ -842,6 +919,12 @@ function access() {
     list.append(card);
   }
   $("access").replaceChildren(intro,list,inboxCard());
+}
+const withdrawalNotice = () => t("该身份参与写入的选稿和反馈将一并撤回。","This also withdraws selections and feedback this identity helped write.");
+function reviewMode(write,publish) {
+  if (!write) return t("仅接收选稿和反馈","Receive selections and feedback only");
+  return publish ? t("接收和更新选稿、反馈，自动发布选中原图","Receive and update reviews and auto-publish selected originals")
+    : t("接收和更新已有共享图片的选稿与反馈","Receive and update reviews of existing shared images");
 }
 function grant(peer) {
   const a = peer.access;
@@ -853,12 +936,13 @@ function grant(peer) {
   for (const kind of kinds) {
     const boxes = columns.map((key,i) => {
       const b = check(kindName(kind) + " · " + table.rows[0].cells[i+1].textContent, a?.[key].includes(kind) || false);
-      b.disabled = mac && key === "publish";
+      b.disabled = mac && key === "publish" && kind !== "image";
       b.onchange = () => {
         for (const [j, box] of boxes.entries()) {
           if (b.checked && j < i) box.checked = true;
           if (!b.checked && j > i) box.checked = false;
         }
+        if (kind === "image") syncReview();
       };
       return b;
     });
@@ -867,6 +951,29 @@ function grant(peer) {
   }
   table.append(rows);
   const decide = check(t("允许改选决定","Allow changing decisions"), a?.decide || false);
+  const renewing = a?.review === true && a.expires > Date.now();
+  const review = check(t("自动接续选稿和反馈","Carry selections and feedback across chats"), renewing);
+  review.id = "review-access";
+  const mode = el("b","ok"), revoke = hint("");
+  const effect = hint(t("此项目的获准身份可自动接收选稿、反馈原文和进度，内容可能发给模型服务。勾选「允许改选决定」可写入，再勾选图片「发布」可自动共享选中原图，无需收件箱。",
+    "Approved recipients can receive selections, exact feedback and progress automatically. Model providers may receive this content. Allow decision changes to write updates. Add image publishing to share selected originals without the inbox."));
+  const terms = el("div","review-access",el("label","row",review,review.ariaLabel),
+    hint(t("需读取图片。请逐个授权接收身份。旧版插件看不到自动共享的原图和反馈。","Requires image read access. Approve each recipient separately. Older plugins cannot retrieve automatically shared originals or feedback.")),
+    mode, effect, revoke);
+  terms.setAttribute("aria-live","polite");
+  function syncReview() {
+    const [,read,publish] = permissions.image;
+    review.disabled = !read.checked;
+    if (review.disabled) review.checked = false;
+    if (mac) publish.disabled = !publish.checked && !(review.checked && decide.checked);
+    mode.hidden = effect.hidden = !review.checked;
+    mode.textContent = reviewMode(decide.checked,publish.checked);
+    revoke.hidden = !(renewing && a.decide && (!review.checked || !decide.checked || a.publish.includes("image") && !publish.checked));
+    revoke.textContent = !review.checked || !decide.checked ? withdrawalNotice()
+      : t("该身份自动发布原图的选稿和反馈将撤回。","Reviews with originals auto-published by this identity will be withdrawn.");
+  }
+  review.onchange = decide.onchange = syncReview;
+  syncReview();
   const expiry = input("datetime-local");
   const now = Date.now(), day = 86400000;
   const local = ms => new Date(ms - new Date(ms).getTimezoneOffset()*60000).toISOString().slice(0,16);
@@ -875,12 +982,13 @@ function grant(peer) {
   expiry.value = local(a?.expires > now ? a.expires : now + 7*day);
   modal(t("访问权限","Access permissions"), [
     row(el("b","",hostName(peer.host)),el("code","",peer.fingerprint)),
-    hint(t("查目录会显示共享版本的名称与决定。读内容可能将素材发给模型服务。发布需要启用收件箱。","Listing reveals shared names and decisions. Reading may send content to model providers. Publishing requires the inbox.")),
+    hint(t("查目录会显示共享版本的名称与决定。读内容可能将素材发给模型服务。手动发布需要启用收件箱。","Listing reveals shared names and decisions. Reading may send content to model providers. Manual publishing requires the inbox.")),
     hint(capabilities(peer.host)),
-    table, el("label","row",decide,decide.ariaLabel),
+    table, el("label","row",decide,decide.ariaLabel), terms,
     field(t("到期时间（本地时间，最长 365 天）","Expires (local time, up to 365 days)"),expiry),
   ], t("保存授权","Save access"), () => {
     const rights = {decide:decide.checked, expires:new Date(expiry.value).getTime()};
+    if (review.checked && !review.disabled) rights.review = true;
     columns.forEach((key,i) => { rights[key] = kinds.filter(kind => permissions[kind][i].checked); });
     manage({op:"access",key:peer.key,access:rights});
   });

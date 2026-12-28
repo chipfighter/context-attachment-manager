@@ -6,6 +6,7 @@ import type { Catalog } from "./database.ts";
 import { grant, member, readable, type Member } from "./participants.ts";
 import { inboxStamp, publishable, watchSettings } from "./watch-contract.ts";
 import { fields, label, requireAccess, requireInput, validateSharing } from "./policy.ts";
+import { ownerClear, restrictReview, withdrawReviews } from "./review-access.ts";
 import { projectHosts, ProjectError, type Choice, type Decision, type Kind, type Management, type Publication, type ProjectHost,
   type ProjectIdentity, type Revision } from "./types.ts";
 
@@ -18,6 +19,7 @@ export function choose(c: Catalog, input: Choice, m?: Member): Decision {
   const current = c.choice(slot);
   if (id) {
     const selected = c.version(id).item;
+    requireAccess(!selected.reviewOnly);
     if (m) requireAccess(readable(m,selected));
   } else requireInput(current?.id, "No current decision to clear.");
   if (m && current?.id) requireAccess(readable(m,c.version(current.id).item));
@@ -47,6 +49,10 @@ function collect(c: Catalog) {
 export function administer(c: Catalog, input: Management) {
   fields(input,["op","enabled","key","access","id","sharing","slot","note","base","bytes","create"]);
   switch (input.op) {
+    case "clearReview":
+      fields(input,["op","key","base"]);
+      ownerClear(c,input.key,input.base);
+      break;
     case "decide": {
       const {op,...choice} = input;
       choose(c,choice);
@@ -56,6 +62,7 @@ export function administer(c: Catalog, input: Management) {
       fields(input,["op","enabled"]);
       requireInput(typeof input.enabled === "boolean");
       if (!input.enabled) {
+        withdrawReviews(c);
         c.db.exec("DELETE FROM participants; DELETE FROM recent");
       }
       c.db.prepare("UPDATE config SET enabled=?, generation=generation+1").run(+input.enabled);
@@ -94,6 +101,11 @@ export function administer(c: Catalog, input: Management) {
       fields(input,["op","id","sharing"]);
       const {item} = c.version(input.id);
       validateSharing(input.sharing,item.kind);
+      if (item.reviewOnly) {
+        restrictReview(c,item.id,input.sharing.hosts);
+        c.db.prepare("UPDATE versions SET epoch=? WHERE id=?").run(randomUUID(),item.id);
+        break;
+      }
       c.db.prepare("UPDATE versions SET data=?, epoch=? WHERE id=?")
         .run(JSON.stringify({...item,sharing:input.sharing}),randomUUID(),item.id);
       break;
@@ -104,6 +116,7 @@ export function administer(c: Catalog, input: Management) {
       if (c.decisions().some(d=>d.id === item.id))
         throw new ProjectError("conflict","Change or clear the current selection before removing this version.");
       c.db.prepare("DELETE FROM choices WHERE id=?").run(item.id);
+      withdrawReviews(c,item.id);
       c.db.prepare("DELETE FROM versions WHERE id=?").run(item.id);
       // Physical deletion is separate. If the commit is interrupted no
       // surviving version can point at a file we already removed.
@@ -123,13 +136,14 @@ export function publisher(c: Catalog, who: ProjectIdentity, kind: Kind, asset?: 
   requireAccess(inbox && publishable(m.host,m.access.publish,watchSettings(c)).includes(kind));
   checkRoot(inbox);
   const prev = asset ? c.latest(asset) : null;
-  if (prev) requireAccess(prev.item.kind === kind && readable(m,prev.item) && !prev.item.sharing.limit);
+  if (prev) requireAccess(!prev.item.reviewOnly && prev.item.kind === kind && readable(m,prev.item) && !prev.item.sharing.limit);
   const stamp = file && inboxStamp(inbox,file);
   return {inbox,stamp,token:[m.epoch,generation,prev?.epoch,stamp].join("/")};
 }
 
 export function commitVersion(c: Catalog, input: Publication, kind: Kind, staged: Staged, who?: ProjectIdentity, audience?: ProjectHost[]): Revision {
   const prev = input.asset ? c.latest(input.asset).item : null;
+  requireAccess(!prev?.reviewOnly);
   requireInput(!prev || prev.kind === kind, "Versions of an asset must have the same media type.");
   const title = label(input.title ?? prev?.title ?? input.file,120);
   if (prev && c.version(prev.id).hash === staged.hash && prev.title === title) {
