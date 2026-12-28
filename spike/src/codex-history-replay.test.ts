@@ -93,8 +93,16 @@ for(const alias of [false,true])test("old copies only fold under pressure, stay 
   assert.deepEqual(visible((await new WsTurn(f.ctx).prepare(f.frame())).data),later.images);
   const kept=[f.input[0],{type:"compaction",id:"a",encrypted_content:"ciphertext"}];
   appendFileSync(f.file,line("compacted",{replacement_history:kept}));
-  // A label-free Code Mode copy reserves its historical alias number.
-  assert.deepEqual(f.http(300000,kept).report.compacted.resent,["IMG-001",alias?"IMG-008":"IMG-007"]);
+  // The last fetch followed s7. Only that still-unused fetch must be
+  // delivered. A label-free Code Mode copy still reserves its alias number.
+  const compacted=f.http(300000,kept);
+  assert.deepEqual(compacted.report.compacted.resent,["IMG-001"]);
+  const lastId=alias?"IMG-008":"IMG-007";
+  assert(compacted.body.includes(lastId));
+  assert(!compacted.body.includes(f.input.at(-3)!.output[0].image_url));
+  const read=callTool("cam_view_image",{ids:[lastId]},f.claim("check-number"),f.ctx.sessionsDir);
+  assert.equal(read.content[1].data,f.input.at(-3)!.output[0].image_url.split(",")[1]);
+  assert.deepEqual(f.http(300000,kept,{tools:[]}).report.compacted.resent,["IMG-001",lastId]);
 });
 
 test("a folded copy does not force a later compacted resend, pins still do",t=>{
@@ -106,6 +114,9 @@ test("a folded copy does not force a later compacted resend, pins still do",t=>{
   appendFileSync(f.file,line("compacted",{replacement_history:kept}));
   assert.deepEqual(f.http(300000,kept).report.compacted.resent,["IMG-007"]);
   assert.deepEqual(f.http(300000,kept,{tools:[]}).report.compacted.resent,["IMG-001","IMG-007"]);
+  const restricted = structuredClone(tools);
+  restricted.find(t => t.name === "cam_view_image")!.parameters.properties.ids.items.enum = ["IMG-999"];
+  assert.deepEqual(f.http(300000,kept,{tools:restricted}).report.compacted.resent,["IMG-001","IMG-007"]);
   const at="2026-09-24T10:00:00Z";
   writeSelection({threadId:THREAD,auto:true,autoSince:at,unchecked:{},pinned:{"function_call_output:s1#0":{id:"IMG-001",at}}},f.ctx.dir);
   assert.deepEqual(f.http(300000,kept).report.compacted.resent,["IMG-001","IMG-007"]);

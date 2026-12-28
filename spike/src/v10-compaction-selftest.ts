@@ -144,7 +144,9 @@ async function main(): Promise<void> {
       .map((entry) => ({ ids: entry.ids ?? [], found: entry.found ?? [] }));
   };
 
-  const engine = spawn(process.execPath, [join(here, "..", "..", "plugin", "src", "proxy.ts"), "--port", String(port), "--stay", "--dump-requests"], { env: { ...process.env, CAM_DATA_DIR: data }, stdio: "ignore", windowsHide: true });
+  // putBackSince reads the final HTTP body. A successful WS request has
+  // no .sent.json and would otherwise look like a missing manifest.
+  const engine = spawn(process.execPath, [join(here, "..", "..", "plugin", "src", "proxy.ts"), "--port", String(port), "--stay", "--force-http", "--dump-requests"], { env: { ...process.env, CAM_DATA_DIR: data }, stdio: "ignore", windowsHide: true });
   for (let i = 0; i < 50 && !(await engineHealth(port)); i++) await sleep(200);
   const off = ["computer-use@openai-bundled", "unified-computer-use@openai-bundled", "chrome@openai-bundled", "browser@openai-bundled", "codex-app-tools@openai-bundled"]
     .flatMap((plugin) => ["-c", `plugins.${plugin}.enabled=false`]);

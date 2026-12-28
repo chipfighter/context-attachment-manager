@@ -620,6 +620,54 @@ export function buildClaudeIndex(sessionId: string, records: ClaudeRecord[], tra
   return { threadId: sessionId, images, byKey, turns: turn, turnNumbers, copies, notes, uploads, chain, replyBlocks, lastBoundary, title: titleOf(records, chain), replies, transcript, summary, previous: previousOf(sessionId, options.eras?.family ?? []), interrupted, skipped, compactedNotes, pdfs, pdfByContent, pdfReads };
 }
 
+// Only matched assistant blocks count, including any kept after the summary.
+// Claude can write parallel calls as call/result/call/result. One response
+// cannot have used any of its own results, even across a preserved segment.
+export function compactedUse(index: ClaudeIndex, current: number, before: number, readerName: string) {
+  const replies = new Set<string>();
+  const requests = new Map<string, Set<string>>();
+  const calls = new Set<string>();
+  let lastAction = -1;
+  for (let i = 0; i < before; i++) {
+    const { item, part, turn } = index.replyBlocks[i];
+    if (turn !== current) continue;
+    const row = index.chain[item];
+    if (row.isMeta || row.isApiErrorMessage || row.isSynthetic || row.error || row.message.model === "<synthetic>" ||
+        (row.madeBy && row.madeBy !== "model")) continue;
+    const block = row.message.content[part];
+    if (block.type === "text" ? !block.text.trim() : !block.name) continue;
+    if (block.type === "tool_use" && index.copies.size) {
+      if (calls.has(block.id)) requests.delete(block.id);
+      else if (block.name === readerName && Array.isArray(block.input?.ids)) {
+        const ids: unknown[] = block.input.ids;
+        requests.set(block.id, new Set(ids.flatMap(id => typeof id === "string" ? [id.trim().toUpperCase()] : [])));
+      }
+      calls.add(block.id);
+    }
+    const id = row.message.id;
+    if (id && replies.has(id)) continue;
+    if (id) replies.add(id);
+    lastAction = item;
+  }
+  // A fetch call is itself an action, but its returned copy can still be
+  // awaiting its first delivery when Claude drops the result at compaction.
+  // A label alone cannot authorize sending an older original. Check the
+  // matching native call, successful result and indexed bytes as well.
+  const pending = new Map<string, ReturnType<typeof imageDigest>>();
+  if (requests.size) for (let i = lastAction + 1; i < index.lastBoundary; i++) {
+    const row = index.chain[i];
+    if (row.type !== "user") continue;
+    for (const { key, part, block, toolUseId, before: label } of keysOf(row)) {
+      const copy = index.copies.get(key);
+      const result = row.message.content[part];
+      if (copy?.turn !== current || !toolUseId || !requests.get(toolUseId)?.has(copy.of) ||
+          (result.is_error !== undefined && result.is_error !== false) || !label || FETCHED_LINE.exec(label)?.[1] !== copy.of) continue;
+      pending.set(copy.of, imageDigest(block, block.source.data, mimeOf(block)));
+    }
+  }
+  return { lastAction, pending };
+}
+
 // v0.10: the sessions this one continues, most recent first, each with the time this one took over: the one it was
 // forked from (the copied records keep that session's id), then the transcripts started before it.
 function previousOf(sessionId: string, family: FamilyFile[]): Array<{ sessionId: string; at: string | null }> {

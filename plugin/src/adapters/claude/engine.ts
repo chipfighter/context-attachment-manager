@@ -13,14 +13,14 @@ import type { Lang } from "../../core/lang.ts";
 import { currentLang } from "../../core/language.ts";
 import { claudeSelection } from "./selection.ts";
 import { stableIdTimes } from "../../core/selection.ts";
-import { autoChoice, earlierCopies, inTurnTriggers } from "../../core/session.ts";
+import { acceptsImageIds, autoChoice, canArchiveCompacted, earlierCopies, inTurnTriggers } from "../../core/session.ts";
 import { notesBy } from "../../core/notes.ts";
 import { pixelHashOfData } from "../../core/pixels.ts";
 import { keepCacheRead, marksOutside, sentPrefixOf, type SentPrefix } from "../protocols/anthropic-messages/cache.ts";
 import { addCompacted, imageBlocks, type RequestImage, type Resend } from "../protocols/anthropic-messages/rewrite.ts";
 import { fetchCalls, pdfBlocks, rewritePdfs, type PdfReport } from "../protocols/anthropic-messages/documents.ts";
 import { chainOf, fitThinking, type ThinkingRecord } from "../protocols/anthropic-messages/thinking.ts";
-import { claudeHome, claudeImageData, claudeStartedAt, loadClaudeIndex, namedBefore, type ClaudeIndex } from "./claude-index.ts";
+import { claudeHome, claudeImageData, claudeStartedAt, compactedUse, loadClaudeIndex, namedBefore, type ClaudeIndex } from "./claude-index.ts";
 import { claudePdfSource } from "./claude-pdfs.ts";
 import { foldClaudeReads } from "./read-loop.ts";
 import { findRequestImages, imageSizeRefs, matchUploads, requestHistory, rewriteMessages } from "./claude-rewrite.ts";
@@ -29,6 +29,25 @@ import { applyHandoff, type Offer } from "../protocols/handoff.ts";
 type Json = Record<string, any>;
 // v0.4: Claude Code's API host.
 export const CLAUDE_HOST = "api.anthropic.com";
+
+// Only this native name is bound to the originating session by PreToolUse
+// (hooks/register.js). Check the current request again on every replay.
+const readerName = "mcp__plugin_codex-attachment-manager_codex_attachment_manager__cam_view_image";
+function canReadImages({ tools, tool_choice: choice }: Json): boolean {
+  if (!Array.isArray(tools) || (choice != null && choice.type !== "auto" && choice.type !== "any" &&
+      !(choice.type === "tool" && choice.name === readerName))) return false;
+  const direct = (name: string) => {
+    const matches = tools.filter((tool: Json) => tool?.name === name);
+    if (matches.length !== 1) return;
+    const callers = matches[0].allowed_callers;
+    if (callers === undefined || (Array.isArray(callers) && callers.includes("direct"))) return matches[0];
+  };
+  const reader = direct(readerName);
+  if (!reader || !acceptsImageIds(reader.input_schema)) return false;
+  if (!reader.defer_loading) return true;
+  const search = direct("ToolSearch");
+  return choice?.type !== "tool" && !!search && !search.defer_loading;
+}
 
 // v0.4: which Claude Code session a request belongs to, and whether a subagent's loop sent it (its own conversation).
 export function claudeIdentity(headers: IncomingHttpHeaders): { sessionId: string | null; agentId: string | null } {
@@ -214,7 +233,16 @@ export function rewriteClaudeBody(original: Buffer, encoding: string | undefined
     return notes ? { ...image, notes } : image;
   });
   const summaryIn = compactedImages.length ? scope.summary : null;
-  const resend: Resend[] = summaryIn === null ? [] : compactedImages.filter((image) => !leaveOut.has(image.key)).flatMap((image) => {
+  const used = summaryIn !== null && selection.auto && selection.threadId === sessionId && canReadImages(json)
+    ? compactedUse(index, current, scope.before, readerName) : null;
+  const resend: Resend[] = summaryIn === null ? [] : compactedImages.flatMap((image) => {
+    // Only decide whether to add a block. Do not change any surviving input
+    // or fetch result. The index holds verified digests and locations, so a
+    // list-only replay doesn't have to reopen an image's entire JSONL record.
+    const pending = used?.pending.get(image.id);
+    if (!pending || pending.contentId !== image.contentId || pending.mime !== image.mime) {
+      if (leaveOut.has(image.key) || (used && canArchiveCompacted(image, current, selection.pinned ?? {}, used.lastAction))) return [];
+    }
     const data = claudeImageData(index, image);
     return data && image.mime ? [{ image, block: { type: "image", source: { type: "base64", media_type: image.mime, data } } }] : [];
   });

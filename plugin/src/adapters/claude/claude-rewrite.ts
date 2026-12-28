@@ -12,7 +12,7 @@ import { imageDigest } from "../../core/images.ts";
 import { notesBy, withoutRecords } from "../../core/notes.ts";
 import type { RewriteReport } from "../../core/plan.ts";
 import { imageBlocks, rewriteBlocks, summaryAt, type MessagesOptions, type RequestImage } from "../protocols/anthropic-messages/rewrite.ts";
-import { namedBefore, type ClaudeIndex, type ClaudeImage } from "./claude-index.ts";
+import { isPrompt, namedBefore, type ClaudeIndex, type ClaudeImage } from "./claude-index.ts";
 
 type Json = Record<string, any>;
 
@@ -79,6 +79,18 @@ type RequestHistory = { summary: number | null; before: number; limits: number[]
 const blocksOf = (content: unknown): Json[] =>
   typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
 
+// Claude can append a host reminder to the summary message. Do not
+// mistake a merged user prompt, paste or result for a summary-only retry.
+function summaryOnly(content: unknown, summary: string): boolean {
+  const parts = blocksOf(content);
+  const open = "<system-reminder>", close = "</system-reminder>";
+  return parts[0]?.type === "text" && parts[0].text === summary && parts.slice(1).every(block => {
+    if (block?.type !== "text" || typeof block.text !== "string") return false;
+    const text = block.text.trim();
+    return text.startsWith(open) && text.endsWith(close) && !/<\/?system-reminder>/.test(text.slice(open.length, -close.length));
+  });
+}
+
 // A partial or unrelated request can have the same assistant prefix. Require
 // evidence for the last input too before overriding the live turn.
 function sameInput(sent: Json[], saved: Json[]): boolean {
@@ -104,6 +116,18 @@ export function requestHistory(messages: Json[], index: HistoryIndex): RequestHi
   let before = 0;
   if (at !== null && lastBoundary !== undefined) {
     while (before < replyBlocks.length && replyBlocks[before].item < lastBoundary) before++;
+    // A retry of just the summary has no following input to match below.
+    // A reply or a new prompt already on disk must not advance its turn.
+    if (summaryOnly(messages[at].content, summary!) && messages.slice(at + 1).every(message => message?.role === "system")) {
+      const prior = replyBlocks[before - 1];
+      let retryTurn = prior?.turn ?? 0;
+      for (let i = (prior?.item ?? -1) + 1; i < chain.length; i++) {
+        const row = chain[i];
+        if (i > lastBoundary && row.type === "user" && row.isCompactSummary)
+          return { summary: at, before, limits, retryTurn, retryThrough: i };
+        if (isPrompt(row)) retryTurn++;
+      }
+    }
   }
   const prior = at === null ? undefined : replyBlocks[before - 1];
   // Older transcripts can repeat the final pre-compaction reply immediately
@@ -122,7 +146,7 @@ export function requestHistory(messages: Json[], index: HistoryIndex): RequestHi
       const pos = replyBlocks[before];
       const saved = pos && chain[pos.item].message.content[pos.part];
       const matches = saved?.type === block.type && (block.type === "tool_use"
-        ? saved.id === block.id
+        ? saved.id === block.id && (at === null || saved.name === block.name)
         : saved.text === block.text || withoutRecords(saved.text) === block.text);
       if (!matches) return { summary: at, before, limits };
       before++;

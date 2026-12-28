@@ -8,11 +8,14 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { buildClaudeIndex, claudeImageData, loadClaudeIndex, readHistoryTranscript } from "../../plugin/src/adapters/claude/claude-index.ts";
 import { claudeSelection } from "../../plugin/src/adapters/claude/selection.ts";
+import { claudeImageFor } from "../../plugin/src/adapters/claude/panel.ts";
 import { claudeImageSizes, prepareClaudeImageSizes, rewriteClaudeBody } from "../../plugin/src/adapters/claude/engine.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
+import { imageBlocks } from "../../plugin/src/adapters/protocols/anthropic-messages/rewrite.ts";
+import { claudeToolsFor } from "../../plugin/src/mcp-claude.ts";
 import { image, pngA, pngB, pngC, text, transcript } from "./claude-fixtures.ts";
 import { png } from "./testkit.ts";
 
@@ -57,6 +60,213 @@ function resumed(records: Json[], boundary: string, anchor: string, kept: string
 }
 
 const summaryNaming = (file: string) => `Summary of the work.\n\nIf you need specific details from before compaction (like exact code snippets, error messages, or content you generated), read the full transcript at: ${file}\nContinue the conversation from where it left off.`;
+
+const reader = {
+  name: "mcp__plugin_codex-attachment-manager_codex_attachment_manager__cam_view_image",
+  input_schema: claudeToolsFor("en")[0].inputSchema,
+};
+const action = (id: string, name = "screens", input: Json = {}) => ({ type: "tool_use", id, name, input });
+function replay(ctx: TestContext) {
+  const { home: root, write } = home();
+  ctx.after(() => rmSync(root, { recursive: true, force: true }));
+  const t = transcript();
+  const select = (auto: boolean, pinned = {}, unchecked = {}) =>
+    writeSelection({ threadId: ids.O, auto, pinned, unchecked, autoAt: at(12), autoSince: at(12) }, root);
+  select(true);
+  const summary = [{ role: "user", content: "summary" }];
+  const send = (messages: Json[] = summary, options: Json = {}) => {
+    const body = Buffer.from(JSON.stringify({ messages, tools: [reader], ...options }));
+    const out = rewriteClaudeBody(body, undefined, ids.O, root, root, {}, null, [], "en");
+    return { ...out, images: imageBlocks(JSON.parse(out.body.toString()).messages).map(ref => ref.block.source.data) };
+  };
+  const read = (id: string) => claudeImageFor(ids.O, id, Number.MAX_SAFE_INTEGER, { home: root, dataRoot: root }).dataUrl;
+  return { t, save: () => write(ids.O, t.records), select, summary, send, read };
+}
+
+test("same-turn Claude summary replays list used uploads, Read images and small screenshot batches without reattaching them", ctx => {
+  const { t, save, select, send, read } = replay(ctx);
+  const key = t.prompt([image(pngA), image(pngB), image(pngC), text("compare")]) + "#0";
+  t.assistant(action("read", "Read", { file_path: "/work/version.png" }));
+  t.toolResult("read", [image(pngD)]);
+  t.assistant(action("group"));
+  const screens = Array.from({ length: 7 }, (_, i) => image(png(96, 96, (x, y) => [x, y, i]).toString("base64")));
+  t.toolResult("group", screens);
+  const first = t.records.map(row => row.message);
+  t.assistant(text(record("IMG-001 red square")));
+  t.boundary();
+  t.summary();
+  save();
+  assert.equal(send(first).images.length, 11);
+  const full = send(undefined, { tools: [] });
+  assert.equal(full.images.length, 11);
+  for (let i = 0; i < 61; i++) {
+    const next = send();
+    assert.deepEqual(next.images, []);
+    assert.deepEqual(next.report.compacted, { at: 0, listed: 11, resent: [] });
+    assert.match(next.body.toString(), /IMG-001.*red square/);
+    assert.match(next.body.toString(), /IMG-004 \| version\.png/);
+    assert.ok(next.body.length * 10 < full.body.length);
+  }
+  assert.equal(read("IMG-004"), `data:image/png;base64,${pngD}`);
+  assert.equal(read("IMG-011"), `data:image/png;base64,${screens[6].source.data}`);
+  select(true, { [key]: { id: "IMG-001", at: at(12) } });
+  assert.deepEqual(send().images, [pngA]);
+  select(false, {}, { [key]: { id: "IMG-001", at: at(12) } });
+  assert.deepEqual(send().images, full.images.slice(1));
+});
+
+test("each Claude replay checks the bound reader, tool choice and errors before omitting compacted originals", ctx => {
+  const { t, save, send } = replay(ctx);
+  t.prompt([image(pngA), text("first")]);
+  t.assistant(action("call"));
+  t.toolResult("call", [image(pngB)]);
+  t.assistant(text("error"), { isApiErrorMessage: true });
+  t.assistant(text("synthetic"), { isSynthetic: true });
+  t.boundary();
+  t.summary();
+  save();
+  assert.deepEqual(send().images, [pngB]);
+  for (const fields of [
+    { tools: [] }, { tools: [{ ...reader, name: "mcp__other__cam_view_image" }] },
+    { tools: [reader, reader] }, { tools: [{ ...reader, defer_loading: true }] },
+    { tools: [{ ...reader, input_schema: {} }] }, { tools: [{ ...reader, allowed_callers: ["code_execution"] }] },
+    { tools: [{ ...reader, input_schema: { ...reader.input_schema, required: ["ids", "pages"] } }] },
+    { tools: [{ ...reader, input_schema: { ...reader.input_schema, properties: {
+      ids: { type: "array", items: { type: "string", enum: ["PDF-001"] } },
+    } } }] },
+    { tool_choice: { type: "none" } }, { tool_choice: { type: "tool", name: "Read" } },
+  ]) assert.deepEqual(send(undefined, fields).images, [pngA, pngB]);
+  assert.deepEqual(send(undefined, { tool_choice: { type: "auto" } }).images, [pngB]);
+  assert.deepEqual(send(undefined, { tools: [{ ...reader, defer_loading: true }, { name: "ToolSearch" }] }).images, [pngB]);
+});
+
+test("parallel Claude calls from one response cannot retire each other's results; later matched actions can", ctx => {
+  const { t, save, send, summary } = replay(ctx);
+  t.prompt("collect");
+  t.assistant(action("a"), { messageId: "parallel" });
+  t.toolResult("a", [image(pngA)]);
+  t.assistant(action("b"), { messageId: "parallel" });
+  t.toolResult("b", [image(pngB)]);
+  t.boundary();
+  t.summary();
+  save();
+  const first = send();
+  assert.deepEqual(first.images, [pngA, pngB]);
+  t.assistant(action("later"));
+  t.toolResult("later", [image(pngC)]);
+  const next = [...summary, ...t.records.slice(-2).map(row => row.message)];
+  save();
+  assert.deepEqual(send([...summary, { role: "assistant", content: [action("elsewhere")] }, next.at(-1)!]).images, [pngA, pngB, pngC]);
+  assert.deepEqual(send([...summary, { role: "assistant", content: [action("later", "other")] }, next.at(-1)!]).images, [pngA, pngB, pngC]);
+  t.assistant(text("done"));
+  t.prompt([image(pngA), text("next turn")]);
+  save();
+  assert.deepEqual(send().body, first.body);
+  assert.deepEqual(send(next).images, [pngC]);
+  const fresh = send([...next, ...t.records.slice(-2).map(row => row.message)]);
+  assert.deepEqual(fresh.images, [pngA]);
+  assert.match(fresh.body.toString(), /IMG-004 included/);
+});
+
+test("Claude summary retries can include host reminders without treating new input as part of the summary", ctx => {
+  const { t, save, send } = replay(ctx);
+  t.prompt([image(pngA), text("look")]);
+  t.boundary();
+  t.summary();
+  save();
+  const reminder = text("<system-reminder>\nx\n</system-reminder>");
+  const request = (...extra: Json[]) => [{ role: "user", content: [text("summary"), reminder, ...extra] }];
+  const first = send(request());
+  assert.deepEqual(first.images, [pngA]);
+  t.assistant(text("done"));
+  save();
+  assert.deepEqual(send(request()).body, first.body);
+  assert.deepEqual(send(request(text("<system-reminder>x</system-reminder>"))).images, [pngA]);
+  for (const extra of [text("new"), text("summary"), text("<system-reminder>x</system-reminder>new"),
+    text("<system-reminder>x</system-reminder>new<system-reminder>y</system-reminder>")])
+    assert.deepEqual(send(request(extra)).images, []);
+  assert.deepEqual(send(request(image(pngB))).images, [pngB]);
+});
+
+test("a deferred Claude image reader needs one directly callable ToolSearch", ctx => {
+  const { t, save, send } = replay(ctx);
+  t.prompt([image(pngA), text("look")]);
+  t.assistant(text("done"));
+  t.boundary();
+  t.summary();
+  save();
+  const deferred = { ...reader, defer_loading: true };
+  const search = { name: "ToolSearch" };
+  for (const extra of [[{ ...search, allowed_callers: [] }], [{ ...search, allowed_callers: ["code_execution"] }],
+    [{ ...search, defer_loading: true }], [search, search], [search, { ...search, defer_loading: true }]])
+    assert.deepEqual(send(undefined, { tools: [deferred, ...extra] }).images, [pngA]);
+  const tools = [deferred, { ...search, allowed_callers: ["direct"] }];
+  assert.deepEqual(send(undefined, { tools }).images, []);
+  assert.deepEqual(send(undefined, { tools, tool_choice: { type: "tool", name: reader.name } }).images, [pngA]);
+});
+
+test("a just-fetched Claude copy survives compaction until a matched follow-up, then a fresh fetch still works", ctx => {
+  const { t, save, send, summary } = replay(ctx);
+  t.prompt([image(pngA), image(pngB), text("check")]);
+  const fetch = (id: string) => {
+    t.assistant(action(id, reader.name, { ids: ["IMG-001"] }));
+    t.toolResult(id, [text("[Image IMG-001 fetched original | unnamed]"), image(pngA)]);
+  };
+  fetch("fetch");
+  t.boundary();
+  t.summary();
+  save();
+  assert.deepEqual(send().images, [pngA]);
+  fetch("again");
+  save();
+  const next = send([...summary, ...t.records.slice(-2).map(row => row.message)]);
+  assert.deepEqual(next.images, [pngA]);
+  assert.deepEqual(next.report.compacted.resent, []);
+  assert.equal(next.report.compacted.listed, 2);
+});
+
+test("only an authenticated same-turn fetch can restore a dropped copy of an older Claude upload", ctx => {
+  for (const [name, requested, error, valid] of [
+    [reader.name, "IMG-001", false, true], [reader.name, "IMG-002", false, false],
+    [reader.name, "IMG-001", true, false], ["other", "IMG-001", false, false],
+  ] as const) {
+    const { t, save, send, select, summary } = replay(ctx);
+    const key = t.prompt([image(pngA), image(pngB), text("check")]) + "#0";
+    t.assistant(text("done"));
+    t.prompt("review");
+    t.assistant(action("fetch", name, { ids: [requested] }));
+    t.toolResult("fetch", [text("[Image IMG-001 fetched original | unnamed]"), image(pngA)]);
+    if (error) t.records.at(-1)!.message.content[0].is_error = true;
+    t.boundary();
+    t.summary();
+    save();
+    assert.deepEqual(send().images, valid ? [pngA] : []);
+    assert.deepEqual(send(undefined, { tools: [] }).images, []);
+    if (!valid) continue;
+    t.assistant(action("later"));
+    t.toolResult("later", [image(pngC)]);
+    save();
+    assert.deepEqual(send([...summary, ...t.records.slice(-2).map(row => row.message)]).images, [pngC]);
+    assert.deepEqual(send().images, [pngA]);
+    select(false, {}, { [key]: { id: "IMG-001", at: at(12) } });
+    assert.deepEqual(send().images, [pngB]);
+  }
+});
+
+test("only the dropped part of a Claude compaction changes; a preserved result stays in its tool block", ctx => {
+  const { t, save, send, summary } = replay(ctx);
+  t.prompt([image(pngA), text("compare")]);
+  const call = t.assistant(action("kept"));
+  const result = t.toolResult("kept", [image(pngB)]);
+  const kept = t.records.slice(-2).map(row => row.message);
+  t.compact([call, result]);
+  t.assistant(text("done"));
+  save();
+  const out = send([...summary, ...kept]);
+  assert.deepEqual(out.report.compacted, { at: 0, listed: 1, resent: [] });
+  assert.deepEqual(out.images, [pngB]);
+  assert.equal(imageBlocks(JSON.parse(out.body.toString()).messages)[0].key, "tool:kept#0");
+});
 
 test("a later paste after compaction cannot override an earlier omission on retry", ctx => {
   const { home: root, write } = home();

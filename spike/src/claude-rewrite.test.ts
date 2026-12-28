@@ -329,7 +329,7 @@ test("v0.5: after a compaction, the images from before it go back right after th
   assert.ok(auto.messages[1].content.startsWith(claudeNote("zh", true)));
   assert.match(auto.messages[1].content, /摘要之前的对话中有 1 张图片（IMG-001）/);
   // None sent as an original: "这 1 张", not "其余".
-  assert.match(auto.messages[1].content, /这 1 张这次没有附原图（自动选图开着/);
+  assert.match(auto.messages[1].content, /这 1 张这次没有附原图（自动选图已开启，压缩移出的图可按需取回/);
   assert.match(auto.messages[1].content, /调用 cam_view_image 工具/);
   // No summary in the request (before the compaction, or another request): nothing changes.
   const before = [{ role: "user", content: [text("hello")] }];

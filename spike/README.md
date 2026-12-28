@@ -39,6 +39,14 @@ node --test --test-concurrency=1 spike/src/local-marketplace.test.ts spike/src/p
 
 排查 Codex 重试时，先用[请求索引测试](src/codex-request-index.test.ts)核对发出的历史范围。若完整请求正确，差异只出现在增量传输或断线后，再查 [WebSocket 测试](src/codex-ws.test.ts)和传输回放。
 
+验证同轮压缩后的原图补发时，同时检查上游收到的图片、累计请求字节和编号取回。以下命令使用合成数据，后两条启动本机模拟上游。对照旧版使用 `--source` 指定含 `plugin/src/proxy.ts` 的旧版源码目录。见[测试条件与结果](../eval/validation/transport/compaction-resend_CN.md)。
+
+```sh
+node --test --test-concurrency=1 spike/src/codex-compaction-resend.test.ts spike/src/codex-compaction-reader.test.ts spike/src/codex-ws-compaction-resend.test.ts spike/src/codex-history-replay.test.ts spike/src/claude-compaction.test.ts spike/src/platform-compaction.test.ts
+node spike/src/eval-compaction-resend.ts
+node spike/src/eval-compaction-resend.ts --no-reader
+```
+
 ### 对话音频与项目媒体
 
 [对话音频](../eval/validation/retrieval/native-audio_CN.md)用 `node --test --test-concurrency=1 "spike/src/native*.test.ts"` 覆盖来源、按毫秒回读、重试、压缩、工具授权、HTTP 和 WS 清单。Windows 上的 `node spike/transport/native-audio-live.ts --offline --compact` 使用隔离的客户端、本地 MCP 和模拟响应。在线入口另行使用订阅额度。
@@ -144,7 +152,7 @@ Codex 重放可单跑[日志与工具回读](../eval/benchmarks/v20-log-wire_CN.
 | 按编号要图 | [v01-needs](src/v01-needs-selftest.ts) | 未命名截图都被取消后，模型按编号索要，面板能识别。 |
 | 自动选图占位、说明或 `cam_view_image` 描述与返回文字 | [v03-auto](src/v03-auto-selftest.ts) | 需要原图时能取，不需要时不取。 |
 | 特征行说明 | [v08-features](src/v08-features-selftest.ts) | 记录新图和原话评价，正文不提，压缩后按特征找对。 |
-| 压缩后放回的说明或清单 | [v10-compaction](src/v10-compaction-selftest.ts) | 识别压缩前记录，按编号取对原图。 |
+| 压缩后放回的说明或清单 | [v10-compaction](src/v10-compaction-selftest.ts) | 通过 HTTP 完整请求核对清单正文和评价，按编号取对原图。WS 补图和增量另见[离线回归](src/codex-ws-compaction-resend.test.ts)。 |
 
 子代理和旁聊另有 [v07-children](src/v07-children-selftest.ts)。上表脚本的模型与推理强度默认值见 [testkit.ts](src/testkit.ts)，可通过 `CAM_TEST_MODEL` 和 `CAM_TEST_EFFORT` 覆盖。使用 `--lang zh` 或 `--lang en` 选择语言，用不同的 `--label` 区分运行记录。报告结果时注明实际入口、模型、推理强度、语言和未覆盖项。
 
