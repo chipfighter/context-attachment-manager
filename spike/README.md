@@ -31,6 +31,12 @@ node sdk/node_modules/typescript/bin/tsc --project spike/tsconfig.json --typeRoo
 
 排查引擎退出或缓存变化时，用[崩溃恢复测试](src/engine-guard.test.ts)在临时目录和隔离端口上启动引擎。测试核实身份后只终止自己启动的测试进程。用同一会话的 WebSocket 输入对照新进程收到的完整 HTTP 请求，再核对[计量](src/proxy-cache-feedback.test.ts)、[流式改写](src/codex-http-stream.test.ts)和[截图分组](src/codex-replay.test.ts)。模拟上游只能验证发送内容和计量解析，实际命中以真实服务的用量为准。
 
+跨平台回归用合成对话和本机模拟上游。[截图测试](src/platform-screenshots.test.ts)对照代理和 SDK 每次追加结果时已有消息的变化。[Claude 线路测试](src/proxy-provider-http.test.ts)检查缓存标记能否在同一账户内复用。[入口测试](src/request-history.test.ts)用缩小的字节预算检查首次越限、重复取回和签名重试。Hermes 需要本机 Python。
+
+```sh
+node --test --test-concurrency=1 spike/src/platform-screenshots.test.ts spike/src/platform-turns.test.ts spike/src/gemini-prefix.test.ts spike/src/platform-image-loop.test.ts spike/src/proxy-provider-http.test.ts spike/src/proxy-cache-order.test.ts spike/src/proxy-platform-usage.test.ts spike/src/request-history.test.ts spike/src/hermes.test.ts spike/src/dsh-hooks.test.ts
+```
+
 ```sh
 node --test --test-concurrency=1 spike/src/codex-http-isolation.test.ts spike/src/codex-http-pool.test.ts spike/src/codex-history-cache.test.ts spike/src/codex-replay-receipt.test.ts spike/src/upstream-flow.test.ts spike/src/proxy-recovery.test.ts
 ```

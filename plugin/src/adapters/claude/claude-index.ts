@@ -702,9 +702,19 @@ export function claudeStartedAt(index: ClaudeIndex): string | null {
 type OnDisk = { file: string; start: number; end: number; part: number; sub: number | null; contentId: string; pixels: string | null };
 const onDisk = new WeakMap<object, OnDisk>();
 
-function readImageAt({ file, start, end, part, sub, contentId }: OnDisk): string | null {
+// Scope this to a single synchronous verification, never to a session or a
+// retry. Parallel screenshots often share one large tool-result record.
+export type ClaudeImageBatch = { row?: { file: string; start: number; end: number; record: Json } };
+
+function readImageAt({ file, start, end, part, sub, contentId }: OnDisk, batch?: ClaudeImageBatch): string | null {
   try {
-    const block = readRecord(file, start, end - start).message?.content?.[part];
+    let row = batch?.row;
+    if (!row || row.file !== file || row.start !== start || row.end !== end) {
+      if (batch) batch.row = undefined;
+      row = { file, start, end, record: readRecord(file, start, end - start) };
+      if (batch) batch.row = row;
+    }
+    const block = row.record.message?.content?.[part];
     const inner = sub === null ? block : block?.content?.[sub];
     const data = inner?.source?.data;
     return typeof data === "string" && createHash("sha256").update(data).digest("hex") === contentId ? data : null;
@@ -712,12 +722,12 @@ function readImageAt({ file, start, end, part, sub, contentId }: OnDisk): string
 }
 
 // The base64 of one indexed image, from the record it sits in.
-export function claudeImageData(index: ClaudeIndex, image: ClaudeImage): string | null {
+export function claudeImageData(index: ClaudeIndex, image: ClaudeImage, batch?: ClaudeImageBatch): string | null {
   const block = index.chain[image.item]?.message?.content?.[image.part!];
   const inner = image.sub === null ? block : block?.content?.[image.sub];
   if (typeof inner?.source?.data === "string" && inner.source.data) return inner.source.data;
   const where = inner ? onDisk.get(inner) : undefined;
-  return where ? readImageAt(where) : null;
+  return where ? readImageAt(where, batch) : null;
 }
 
 // v0.13: the base64 of a PDF the session read, from the block it was first read in.

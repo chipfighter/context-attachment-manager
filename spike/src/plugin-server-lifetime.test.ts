@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import test from "node:test";
@@ -24,50 +25,62 @@ const engine = "data:text/javascript," + encodeURIComponent(`
   import { mock } from "node:test";
   import { setImmediate } from "node:timers/promises";
   mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
-  mock.method(childProcess, "spawn", () => { throw Error("unexpected engine launch"); });
+  let health, started;
+  const clients = new Set();
+  mock.method(childProcess, "spawn", (exe, args) => {
+    if (!started || exe !== process.execPath || !args.at(-3).endsWith("proxy.ts") ||
+        args.at(-2) !== "--port" || args.at(-1) !== process.env.CAM_ENGINE_PORT)
+      throw Error("unexpected engine launch");
+    const child = Object.assign(new EventEmitter(), { pid: started.pid, unref() {} });
+    if (started.exit) queueMicrotask(() => child.emit("exit", 1));
+    else health = started;
+    return child;
+  });
   syncBuiltinESMExports();
   mock.method(net, "connect", () => {
     const socket = new net.Socket();
     queueMicrotask(() => socket.emit("error", new Error("port free")));
     return socket;
   });
-  let health;
   const locale = Intl.DateTimeFormat;
   mock.method(Intl, "DateTimeFormat", (...args) => {
     if (health?.badLocale) throw Error("private locale details");
     return locale(...args);
   });
   mock.method(http, "request", (opts, reply) => {
+    clients.add(opts.headers["x-cam-client"] + "@" + opts.port + opts.path);
     const req = new EventEmitter();
     req.end = () => {
       if (!health) return req.emit("error", new Error("port free"));
       const body = JSON.stringify({ ok: true, service: "codex-attachment-manager",
         dataDirId: opts.headers["x-cam-data-dir-id"], port: opts.port, ...health });
-      reply(Object.assign(Readable.from([Buffer.from(body)]), { statusCode: 200 }));
+      reply(Object.assign(Readable.from([Buffer.from(body)]), { statusCode: health.busy ? 503 : 200 }));
     };
     return req;
   });
   process.on("message", async next => {
     health = next.health;
+    started = next.started;
+    clients.clear();
     mock.timers.tick(3000);
     await setImmediate();
-    process.send({ launches: childProcess.spawn.mock.callCount() });
+    if (started) {
+      mock.timers.tick(150);
+      await setImmediate();
+    }
+    process.send({ launches: childProcess.spawn.mock.callCount(), clients: [...clients] });
   });
 `);
 
-test("Codex MCP survives rejected probes, cache removal and a new engine needing registration", { timeout: 20_000 }, async t => {
-  const { sessionsDir, dataRoot } = sampleSessions();
-  const home = dirname(sessionsDir), cache = join(home, "plugin-cache");
-  const plugin = fileURLToPath(new URL("../../plugin/", import.meta.url));
-  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 3 }));
-  for (const file of ["package.json", ".codex-plugin", "src"]) cpSync(join(plugin, file), join(cache, file), { recursive: true });
-  writeSelection({ threadId: THREAD, unchecked: {}, auto: true, autoAt: "2026-10-06T10:00:00Z",
-    autoSince: "2026-10-06T10:00:00Z" }, join(dataRoot, "selection"));
-  const port = 17893;
+const plugin = fileURLToPath(new URL("../../plugin/", import.meta.url));
+const port = 17893;
+
+function mcp(host: string, home: string, dataRoot: string, cache = plugin, disabled = false) {
   const child = spawn(process.execPath, ["--unhandled-rejections=strict", "--import", engine, join(cache, "src", "plugin-server.ts")], {
     cwd: home, windowsHide: true, stdio: ["pipe", "pipe", "pipe", "ipc"],
     env: { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: home, CAM_DATA_DIR: dataRoot,
-      CAM_ENGINE_PORT: String(port), CAM_HOST: "codex", CAM_NO_ENGINE: "0", CAM_AUTO_UPDATE: "0", CAM_VIDEO_TRIAL: "0",
+      CAM_ENGINE_PORT: String(port), CAM_HOST: host, CAM_NO_ENGINE: disabled ? "1" : "0", CAM_ENGINE_START: "child",
+      CLAUDE_CONFIG_DIR: join(home, "claude"), CAM_AUTO_UPDATE: "0", CAM_VIDEO_TRIAL: "0",
       CAM_LANG: "", LC_ALL: "C", LC_MESSAGES: "C", LANG: "C" },
   });
   let stderr = "";
@@ -83,13 +96,31 @@ test("Codex MCP survives rejected probes, cache removal and a new engine needing
     assert.equal(message.id, id);
     return message;
   }
-  async function check(health: object | null) {
+  async function check(health: object | null, launches = 0, started?: object) {
     const reply = once(child, "message");
-    child.send({ health });
-    assert.deepEqual((await Promise.race([reply, closed]))[0], { launches: 0 }, stderr);
+    child.send({ health, started });
+    const clients = disabled ? [] : [`${host}@${port}/__cam/health`];
+    assert.deepEqual((await Promise.race([reply, closed]))[0], { launches, clients }, stderr);
   }
   const log = () => readFileSync(join(dataRoot, "plugin-server.jsonl"), "utf8");
   const events = (name: string) => log().trim().split("\n").map(s => JSON.parse(s)).filter(e => e.event === name);
+  async function close() {
+    child.stdin!.end();
+    await closed;
+    assert.equal(child.exitCode, 0, stderr);
+    assert.equal(events("stdin-closed").length, 1);
+  }
+  return { rpc, check, log, events, close };
+}
+
+test("Codex MCP survives rejected probes, cache removal and a new engine needing registration", { timeout: 20_000 }, async t => {
+  const { sessionsDir, dataRoot } = sampleSessions();
+  const home = dirname(sessionsDir), cache = join(home, "plugin-cache");
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 3 }));
+  for (const file of ["package.json", ".codex-plugin", "src"]) cpSync(join(plugin, file), join(cache, file), { recursive: true });
+  writeSelection({ threadId: THREAD, unchecked: {}, auto: true, autoAt: "2026-10-06T10:00:00Z",
+    autoSince: "2026-10-06T10:00:00Z" }, join(dataRoot, "selection"));
+  const { rpc, check, log, events, close } = mcp("codex", home, dataRoot, cache);
   try {
     assert.ok((await rpc("initialize")).result.serverInfo.version);
     assert.equal((await rpc("initialize", null)).error.code, -32602);
@@ -132,9 +163,50 @@ test("Codex MCP survives rejected probes, cache removal and a new engine needing
     assert.equal(result.content[1].data, red.toString("base64"));
     assert.deepEqual((await rpc("ping")).result, {});
   } finally {
-    child.stdin!.end();
-    await closed;
+    await close();
   }
-  assert.equal(child.exitCode, 0, stderr);
-  assert.equal(events("stdin-closed").length, 1);
+});
+
+for (const host of ["claude", "gemini-cli", "antigravity", "workbuddy", "opencode", "pi"]) {
+  test(`${host} MCP restores a lost engine on its port without claiming Codex maintenance`, { timeout: 20_000 }, async t => {
+    const home = mkdtempSync(join(tmpdir(), "cam-mcp-")), root = join(home, "data");
+    t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 3 }));
+    const { rpc, check, events, close } = mcp(host, home, root);
+    try {
+      assert.ok((await rpc("initialize")).result.capabilities.tools);
+      const first = { pid: 11111, build: "first", version: "99.0.0", codexMaintenance: false };
+      const next = { ...first, pid: 22222, build: "next", startedAt: "2026-10-07T00:00:00Z" };
+      await check(first);
+      await check({ ...first, busy: true });
+      await check({ ...first, dataDirId: "different" });
+      await check(first);
+      await check(null, 1, { pid: 12345, exit: true });
+      assert.deepEqual((await rpc("ping")).result, {});
+      await check(null, 2, next);
+      await check(next, 2);
+      assert.deepEqual(events("engine").map(e => [e.state, e.enginePid]), [
+        ["running", first.pid], ["busy", null], ["failed", null], ["running", first.pid],
+        ["failed", null], ["started", next.pid], ["running", next.pid],
+      ]);
+      assert.equal(existsSync(codexRegistration(root, home, port, next.pid, next.startedAt).file), false);
+      assert.deepEqual((await rpc("tools/list")).result.tools.map((tool: { name: string }) => tool.name), ["cam_view_image"]);
+    } finally {
+      await close();
+    }
+  });
+}
+
+test("CAM_NO_ENGINE prevents both polling and launches while MCP remains usable", { timeout: 20_000 }, async t => {
+  const home = mkdtempSync(join(tmpdir(), "cam-mcp-"));
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 3 }));
+  const { rpc, check, events, close } = mcp("claude", home, join(home, "data"), plugin, true);
+  try {
+    assert.ok((await rpc("initialize")).result.capabilities.tools);
+    await check(null);
+    await check(null);
+    assert.deepEqual(events("engine"), []);
+    assert.deepEqual((await rpc("ping")).result, {});
+  } finally {
+    await close();
+  }
 });

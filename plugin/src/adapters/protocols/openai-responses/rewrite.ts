@@ -155,6 +155,14 @@ export function rewriteItems(
   const { report } = plan;
   const first = plan.plain.length ? refs[plan.plain[0].slot] : null;
   let noteAt = first ? turnStart(first.item) : null;
+  // A full-history adapter knows the exact result carrying the first
+  // placeholder. Keep the prompt and all preceding calls in place. The
+  // developer note follows the complete set of parallel results.
+  if (first && typeof options !== "string" && options.allowRef && auto && !features &&
+      first.kind === "tool" && items[first.item]?.type === "function_call_output") {
+    noteAt = first.item + 1;
+    while (["function_call_output", "custom_tool_call_output"].includes(items[noteAt]?.type)) noteAt++;
+  }
   if (auto && generated?.anchors.size && first) {
     // Keep the note already in use for screenshots or an earlier turn. When
     // generations came first, later screenshots share that note in place.

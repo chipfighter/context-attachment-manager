@@ -43,6 +43,8 @@ DeepSeek Harness needs no route: `plugin/src/adapters/dsh` is a dsh bundle, inst
 
 Hermes Agent also needs no proxy route or extra Node process: `plugin/src/adapters/hermes` is a pure-stdlib Python plugin copied (or symlinked) to `$HERMES_HOME/plugins/context-attachment-manager` (default `~/.hermes/plugins/context-attachment-manager`) and enabled with `hermes plugins enable context-attachment-manager`. Its `llm_request` middleware handles OpenAI Chat, OpenAI Responses (Codex), and Anthropic Messages (skipping rewrites before signed Anthropic thinking blocks), caches originals per session so concurrent sessions never mix images, and registers `cam_view_image` returning Hermes's native multimodal envelope for the current turn only.
 
+For long screenshot runs the shared HTTP adapters, SDK and Hermes can retire complete groups of older screenshots within a turn. The request must show enough later screenshots and a way to fetch the originals. A missing or incompatible tool can keep originals inline. DeepSeek Harness uses its own image events and retries only when enough distinct images can be offloaded to meet an explicit image limit. See [long screenshot sessions](INSTALL.md#long-screenshot-sessions) for the request budgets and cache implications.
+
 ## Adding your agent
 
 A pull request that adds an agent touches these places:

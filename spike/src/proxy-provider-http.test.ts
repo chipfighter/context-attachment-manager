@@ -72,6 +72,107 @@ async function engine(t: TestContext, args = "") {
   return { root, port, upstream, upstreamPort, seen, request, register };
 }
 
+test("Claude cache marks follow completed writes on the official registered route only within their account", async t => {
+  const e = await engine(t, "--test-no-workers");
+  const official = await e.register("claude", "https://api.anthropic.com");
+  const relay = await e.register("claude", "https://relay.example");
+  const custom = await e.register("claude", "https://api.anthropic.com?beta=true");
+  const home = join(e.root, "claude", "projects", "P");
+  mkdirSync(home, { recursive: true });
+  const mark = (value: string) => text(value, { cache_control: { type: "ephemeral", ttl: "5m" } });
+  const user = (...content: any[]) => ({ role: "user", content });
+  const answer = { role: "assistant", content: [text("ok")] };
+  const intro = "test ".repeat(3500);
+  const one = [user(mark(intro))];
+  const two = [...one, answer, user(mark("second"))];
+  const three = [user(text(intro)), answer, two[2], answer, user(mark("third"))];
+  const probe = [user(text(intro), text("changed")), answer, user(image(pngA), text("inspect")),
+    { role: "system", content: [mark("end")] }];
+  let mode: "json" | "cut" | "sse" | "incomplete" = "json", sent: any[] = [];
+  e.upstream.removeAllListeners("request");
+  e.upstream.on("request", (req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", chunk => chunks.push(chunk));
+    req.on("end", () => {
+      const request = JSON.parse(Buffer.concat(chunks).toString());
+      sent = request.messages;
+      const usage = { input_tokens: 100 * sent.length, output_tokens: 5,
+        cache_read_input_tokens: 0, cache_creation_input_tokens: 5000 };
+      if (mode === "sse" || mode === "incomplete") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        const send = (type: string, fields: object) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...fields })}\n\n`);
+        send("message_start", { message: { type: "message", role: "assistant", usage } });
+        send("message_delta", { delta: { stop_reason: "end_turn" }, usage: { output_tokens: 6 } });
+        if (mode === "sse") send("message_stop", {});
+        res.end();
+        return;
+      }
+      const body = JSON.stringify({ type: "message", role: "assistant", stop_reason: "end_turn", usage });
+      res.writeHead(200, { "content-type": "application/json" });
+      if (mode === "cut") { res.write(body); setTimeout(() => res.destroy(), 20); }
+      else res.end(body);
+    });
+  });
+  let sequence = 0;
+  function session(route = official, headers: Record<string, string> = {}) {
+    const id = "21111111-2222-4333-8444-" + String(++sequence).padStart(12, "0");
+    const tr = transcript();
+    tr.prompt([image(pngA), text("inspect")]);
+    writeFileSync(join(home, id + ".jsonl"), tr.records.map(r => JSON.stringify(r)).join("\n") + "\n");
+    writeSelection({ threadId: id, auto: true, autoSince: "2026-01-01T00:00:00Z", unchecked: {} }, join(e.root, "claude", "selection"));
+    return async (messages: any[], via = route, account = "a", extra: Record<string, string> = {}) => {
+      const result = await e.request(via + "/v1/messages", { "x-claude-code-session-id": id,
+        authorization: "Bearer sk-ant-oat01-synthetic-" + account, ...headers, ...extra }, { model: "claude-offline", messages,
+        system: [mark("a"), mark("b")], tools: [{ name: "Read" }], metadata: { user_id: "offline" } });
+      assert.equal(result.status, 200);
+      if (messages === probe) {
+        assert(JSON.stringify(sent).includes(pngA));
+        assert(sent[2].content[0].cache_control, "prepared for image omission");
+        assert.equal(!!sent.at(-1).content.at(-1).cache_control, !sent[0].content[0].cache_control);
+      }
+      return !!sent[0].content[0].cache_control;
+    };
+  }
+  const warm = session();
+  await warm(one);
+  assert.equal(await warm(probe), true, "the earlier block of the changed message is still usable");
+  for (const response of ["json", "sse", "incomplete"] as const) {
+    const cold = session();
+    await cold(one);
+    await cold(two);
+    mode = response;
+    await cold(three);
+    mode = "json";
+    assert.equal(await cold(probe), response === "incomplete", "only two complete comparable misses preserve the host end");
+  }
+  for (const other of [session(relay), session(custom), session(official, { "x-api-key": "synthetic" })]) {
+    await other(one);
+    await other(two);
+    await other(three);
+    assert.equal(await other(probe), true, "only the verified official login learns on a registered route");
+  }
+  for (const [route, account] of [[official, "b"], [relay, "a"], ["", "a"]]) {
+    const isolated = session();
+    await isolated(one);
+    assert.equal(await isolated(probe, route, account), false, "no inherited read across routes or accounts");
+  }
+  for (const [route, account] of [[official, "b"], ["", "a"]]) {
+    const isolated = session();
+    await isolated(one, route, account);
+    await isolated(two);
+    await isolated(three);
+    assert.equal(await isolated(probe), true, "another account or direct request cannot supply a missing calibration sample");
+  }
+  const child = session();
+  await child(one, official, "a", { "x-claude-code-agent-id": "worker" });
+  assert.equal(await child(probe), false, "a subagent cannot supply a main request's prefix");
+  const interrupted = session();
+  mode = "cut";
+  await assert.rejects(interrupted(one), /aborted|reset|premature close/i);
+  mode = "json";
+  assert.equal(await interrupted(probe), false, "response headers alone do not establish a reusable read");
+});
+
 const coreBody = {
   model: "synthetic-vision",
   tools: [{ type: "function", function: { name: "cam_view_image", description: "CAM image references v1" } }],

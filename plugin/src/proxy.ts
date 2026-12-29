@@ -20,7 +20,7 @@
 // The way to the services is core/engine/transport.ts; what is particular to Codex and to Claude Code is in
 // adapters/codex/engine.ts, adapters/claude/engine.ts and adapters/claude/panel-web.ts.
 
-import http, { type IncomingHttpHeaders } from "node:http";
+import http from "node:http";
 import type net from "node:net";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -34,7 +34,7 @@ import type { AppAppend } from "./project-app-audio.ts";
 import { watchProjects } from "./project-watcher.ts";
 import { codexProject } from "./adapters/codex/media-scope.ts";
 import { Catalog } from "./core/project/database.ts";
-import { CLAUDE_HOST, claudeConversationRequest, claudeIdentity, prepareClaudeImageSizes, claudeNeedsRewrite, LATE_STEP_MS, LATE_WAIT_MS, rewriteClaudeBody, thinkingRejected, type ClaudeAttempt } from "./adapters/claude/engine.ts";
+import { CLAUDE_HOST, claudeCacheKeys, claudeConversationRequest, claudeIdentity, prepareClaudeImageSizes, claudeNeedsRewrite, LATE_STEP_MS, LATE_WAIT_MS, rewriteClaudeBody, thinkingRejected, type ClaudeAttempt } from "./adapters/claude/engine.ts";
 import { claudePanelApi, claudePanelPage, PANEL_PAGE_CSP } from "./adapters/claude/panel-web.ts";
 import { codexHome } from "./adapters/codex/codexconfig.ts";
 import { AudioRelay, type AudioEdit } from "./adapters/codex/audio-relay.ts";
@@ -57,21 +57,22 @@ import { describeBody } from "./core/engine/describe-body.ts";
 export { describeBody };
 import { setPixelCache } from "./core/pixels.ts";
 import { pruneDiskCaches, prunePlatformOrphans } from "./core/disk-cache.ts";
-import { REMEMBERED, type SentPrefix } from "./adapters/protocols/anthropic-messages/cache.ts";
+import type { SentPrefix } from "./adapters/protocols/anthropic-messages/cache.ts";
 import { readThinkingRecord, recordSent, writeThinkingRecord, type ThinkingRecord } from "./adapters/protocols/anthropic-messages/thinking.ts";
-import { connectUpstream, decodeBodyAsync, encodeBodyAsync, HOP_BY_HOP, log, outboundProxy, ownRequest, parseBodyAsync, readSystemProxyAsync, redactImages, type ParsedBody } from "./core/engine/transport.ts";
+import { connectUpstream, decodeBodyAsync, encodeBodyAsync, log, outboundProxy, ownRequest, parseBodyAsync, readSystemProxyAsync, redactImages, type ParsedBody } from "./core/engine/transport.ts";
 import { sendUpstream } from "./core/engine/upstream.ts";
 import { BodyTooLarge, readManagedBody, requestLimit } from "./core/engine/request-body.ts";
+import { checkedAttempts, requestHistory, type HistoryProof } from "./request-history.ts";
 import { isEntryPoint } from "./core/entry.ts";
-import { LruCache } from "./core/memory.ts";
 import { migrateDataOnce } from "./core/migrate-data.ts";
 import { claudeRequestStatsDirOf, claudeSelectionDirOf, dataDir, pixelCacheDirOf, selectionDirOf } from "./core/paths.ts";
 import { recordRequest } from "./core/request-stats.ts";
 import { requestUsage } from "./core/engine/request-usage.ts";
-import { responseUsage } from "./core/engine/response-usage.ts";
+import { deliveredPrefixes, observeCache } from "./proxy-cache.ts";
 import type { Feedback, FeedbackStage } from "./core/cache-feedback.ts";
 import { recordUsage } from "./core/usage.ts";
-import { readRoute, registerRoute, routeBaseUrl, routingPort, validateBaseUrl, type ForwardRoute, type Platform } from "./core/routes.ts";
+import { registerRoute, routeBaseUrl, routingPort, validateBaseUrl } from "./core/routes.ts";
+import { routeOf, forwardHeaders } from "./proxy-routing.ts";
 import { buildOf, dataDirId, DEFAULT_PORT, ENGINE_SERVICE, probeEngine, startFailureFile, versionOf, watchForClients, type EngineBindFailure } from "./engine.ts";
 import { codexSupervision } from "./engine-codex.ts";
 import { currentLang } from "./adapters/codex/language.ts";
@@ -88,48 +89,7 @@ import { pruneHandoffs } from "./core/handoff/store.ts";
 
 type Json = Record<string, any>;
 
-// Codex logged in with an API key keeps the base URL the plugin set and sends its key (Bearer sk-…, no
-// chatgpt-account-id), which chatgpt.com does not take: those requests go to api.openai.com, /backend-api/codex/
-// becoming /v1/ (2026-10-22, seen with a fake key against a local server). The request bodies are the same Responses
-// requests, so they are rewritten as before.
-export type { ForwardRoute };
-export function routeOf(url: string, headers: IncomingHttpHeaders, root = dataDir()): ForwardRoute | null {
-  const claude = !!(headers["x-claude-code-session-id"] || headers["anthropic-version"] || headers["anthropic-beta"] || /^Bearer sk-ant-/i.test(String(headers.authorization ?? "")));
-  const codex = !!(headers["chatgpt-account-id"] || headers["x-codex-turn-metadata"] || headers["x-codex-window-id"]);
-  if (!url.startsWith("/") || /[\r\n\\]/.test(url)) return null;
-  if (url.startsWith("/__cam/routes/")) {
-    const match = /^\/__cam\/routes\/([a-f0-9]{32})(\/[^]*|\?[^]*|$)/.exec(url);
-    const registered = match ? readRoute(match[1], root) : null;
-    if (!registered || (registered.platform === "codex" && !!headers["x-claude-code-session-id"]) || (registered.platform === "claude" && codex)) return null;
-    const target = validateBaseUrl(registered.baseUrl);
-    const suffix = match![2] || "/";
-    const at = suffix.indexOf("?");
-    const clientPath = at < 0 ? suffix : suffix.slice(0, at) || "/";
-    const query = [target.search.slice(1), at < 0 ? "" : suffix.slice(at + 1)].filter(Boolean).join("&");
-    const path = `${target.pathname.replace(/\/$/, "")}/${clientPath.replace(/^\//, "")}`;
-    return { host: target.hostname.replace(/^\[|\]$/g, ""), url: path + (query ? `?${query}` : ""), platform: registered.platform, protocol: target.protocol, port: Number(target.port || (target.protocol === "https:" ? 443 : 80)), clientPath };
-  }
-  if ((claude || headers["x-api-key"]) && codex) return null;
-  if (claude || headers["x-api-key"]) {
-    if (url.startsWith("/backend-api/")) return null;
-    return { host: CLAUDE_HOST, url };
-  }
-  if (url.startsWith("/v1/")) return null;
-  if (!url.startsWith("/backend-api/")) return null;
-  const apiKey = /^Bearer sk-/i.test(String(headers.authorization ?? "")) && !headers["chatgpt-account-id"];
-  if (apiKey && url.startsWith(CODEX_BASE)) return { host: OPENAI_API_HOST, url: `/v1/${url.slice(CODEX_BASE.length)}` };
-  return { host: UPSTREAM_HOST, url };
-}
-
-// v0.11: a platform other than Codex and Claude Code keeps every header but the engine's own (x-cam-).
-export function forwardHeaders(headers: IncomingHttpHeaders, upstream = UPSTREAM_HOST, platform?: Platform): Record<string, string | string[]> {
-  const out: Record<string, string | string[]> = {};
-  const client = platform ?? (upstream === CLAUDE_HOST ? "claude" : "codex");
-  const removed = new Set(client === "claude" ? ["chatgpt-account-id"] : client === "codex" ? ["anthropic-beta", "anthropic-version", "x-claude-code-session-id", "x-claude-code-agent-id", ...(!platform ? ["x-api-key"] : [])] : []);
-  for (const [name, value] of Object.entries(headers)) if (value !== undefined && !HOP_BY_HOP.has(name) && !removed.has(name) && !name.startsWith("x-cam-")) out[name] = value;
-  out.host = upstream;
-  return out;
-}
+export { routeOf, forwardHeaders, type ForwardRoute } from "./proxy-routing.ts";
 
 // Lab launcher only. No command-line, environment or network setting can
 // supply a callback to the ordinary engine.
@@ -279,12 +239,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     for (const key of thinkingRecords.keys()) if (thinkingRecords.size > 50) thinkingRecords.delete(key);
     return record;
   };
-  // v0.10: per session, where the conversation requests sent last had their cache marks, newest first
-  // (anthropic-messages/cache.ts); memory only.
-  const sentPrefixes = new LruCache<SentPrefix[]>(50, (prefixes) =>
-    // Each SHA-256 hex digest has 64 characters, plus the array reference and string overhead.
-    prefixes.reduce((bytes, { hashes, marks }) => bytes + hashes.length * 160 + marks.length * 64, 0),
-  );
+  const sentPrefixes = deliveredPrefixes();
   // v0.12: per session, the contents of images that went out before the transcript had them, so without ids (the
   // report's lateContent): the next turn sends them once more for their feature lines (core/session.ts missedLine).
   // Memory only; an engine restarted in between just leaves them out.
@@ -294,10 +249,6 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     missedImages.delete(sessionId);
     missedImages.set(sessionId, new Set(kept));
     for (const key of missedImages.keys()) if (missedImages.size > 50) missedImages.delete(key);
-  };
-  const rememberPrefix = (sessionId: string, prefix: SentPrefix) => {
-    const kept = [prefix, ...(sentPrefixes.get(sessionId) ?? [])].slice(0, REMEMBERED);
-    sentPrefixes.set(sessionId, kept);
   };
   log({ at: startedAt, event: "engine-start", pid: process.pid, engineId, port, build, version });
   // Open WebSocket connections per thread. A transparent connection cannot revise server-held history,
@@ -621,7 +572,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           catch { /* A missing transcript only loses the per-image breakdown. */ }
         }
         const entry = { at: new Date(started).toISOString(), id, transport: "http", method: req.method, path, ...(upstream === OPENAI_API_HOST ? { upstream } : {}), status, requestBytes, decodedBytes, contentEncoding: req.headers["content-encoding"] ?? null, responseBytes, ms: Date.now() - started, ...identity, ...claudeFields, ...coreFields, ...details, ...extra, error: error ?? null };
-        log(main ? { ...entry, engineId } : entry);
+        log(main || coreRewrite || (claudeSession && claudeConversationRequest(details)) ? { ...entry, engineId } : entry);
         // Image keys go to the per-thread statistics only, not to the log.
         if (/\/responses$/.test(path)) {
           recordRequest(identity.threadId, imageSizes ? { ...entry, imageSizes } : entry);
@@ -650,8 +601,12 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     let deliveredTransfer: (() => void) | undefined;
     let confirmReplay: (() => void) | undefined;
     let pendingFeedback: Feedback | undefined;
-    // Only direct Claude conversations can calibrate the placement of cache marks.
-    const directClaude = claudeSession && upstream === CLAUDE_HOST && !route.platform &&
+    // The stock plugin registers even the official origin. Require the
+    // verified signed-in main session for that path. Keep legacy direct
+    // calibration separate and leave compatible relays on static placement.
+    let cacheKeys: ReturnType<typeof claudeCacheKeys> | undefined;
+    const directClaude = claudeSession && upstream === CLAUDE_HOST &&
+      (!route.platform || (route.officialClaude && peer?.host === "claude")) &&
       (!route.protocol || route.protocol === "https:") && (!route.port || route.port === 443);
     const stageFeedback: FeedbackStage | undefined = directClaude ? commit => { pendingFeedback = commit; } : undefined;
     const send = async (attempts: Attempt[], fallbackBody: Buffer | null, at = 0): Promise<void> => {
@@ -703,12 +658,12 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
             body = raw;
             uncompressed = true;
           }
-          if (report) report = { ...report, encodedAfter: body.length };
+          if (report) report = { ...report, encodedBefore: requestBytes, encodedAfter: body.length };
         }
       } catch (error) {
         pendingFeedback=undefined;
         if (error instanceof BodyTooLarge) throw error;
-        if (fallbackBody === null && hasBody && entry.kind === "plain" && entry.raw) throw error;
+        if (fallbackBody === null && hasBody) throw error;
         body = hasBody ? fallbackBody : null;
         raw = undefined;
         report = { skipped: `rewrite failed: ${String(error)}` };
@@ -793,6 +748,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           res.once("close", () => { if (!res.writableFinished) link.finish("cancel", transport); });
         }
       }
+      const remember = prefix && cacheKeys ? sentPrefixes.stage(cacheKeys.prefix, prefix) : undefined;
       sendUpstream(target, { method: req.method ?? "GET", path: route.url, headers: outgoing, body }, connecting.signal, transport = {}).then((answer) => {
         if(feedback&&(answer.status!==200||answer.retries||res.destroyed))feedback();
         // The client can cancel while the request is on its way.
@@ -854,7 +810,6 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         body = null;
         fallbackBody = null;
         // The thinking the model makes now comes after what this attempt sent.
-        if (status >= 200 && status < 300 && claudeSession && prefix) rememberPrefix(claudeSession, prefix);
         if (status >= 200 && status < 300 && thinking && claudeSession && meta?.history && meta.sent && recordSent(thinking, meta.history, meta.sent, meta.made ?? [])) {
           try { writeThinkingRecord(claudeSession, thinking); } catch { /* kept in memory */ }
         }
@@ -868,22 +823,19 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         const measureCodex = main && at === 0 && details.inputItems > 0 && report &&
           !report.skipped && !report.historyUnavailable && !report.sideChatOf && !report.handoff &&
           !report.audio && !report.nativeAudio && !completeAudio;
-        const meter = (feedback || measureCodex) && status === 200 && !answer.retries
-          ? responseUsage(path, headers) : undefined;
-        if (measureCodex && meter) {
-          res.once("finish", () => {
-            if (!res.writableFinished || !stream.readableEnded || stream.errored) return meter.abort();
-            const counts = meter.finish();
-            if (counts) log({ at: new Date().toISOString(), engineId, id, event: "codex-usage", transport: "http", ...counts });
-          });
-          res.once("close", () => { if (!res.writableFinished) meter.abort(); });
-        }
-        if(feedback&&status===200&&!answer.retries) {
-          res.once("finish",()=>feedback(meter?.finish()));
-          res.once("close",()=>{
-            if(!res.writableFinished){meter?.abort();feedback();}
-          });
-        }
+        // A registered core adapter identifies the client and wire format, not
+        // the underlying model vendor. Never log the provider URL or route key.
+        const format = formatOf(path);
+        const measurePlatform = at === 0 && format && report && !report.skipped && !report.imagesSkipped &&
+          !report.handoff && !report.projectAudio && (
+            (coreRewrite && report.auto && report.format === format) ||
+            (directClaude && prefix && claudeConversationRequest(details) && !report.retry &&
+              !report.fallback && !report.thinking && !report.experiment && !report.locked?.length && !report.unknown));
+        const meter = observeCache(res, answer, {
+          engineId, id, path, feedback, remember,
+          source: measureCodex ? { event: "codex-usage" } :
+            measurePlatform && format ? { event: "platform-usage", platform, format } : undefined,
+        });
         if (completeAudio && status === 200) {
           const confirm = completeAudio;
           const observer = audioCompletion(headers["content-type"] as string, headers["content-encoding"] as string);
@@ -1020,20 +972,29 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       );
       const managed = rewrite || claudeRewrite || coreRewrite;
       let original: Buffer, decoded: Buffer | null, parsed: ParsedBody | null;
+      let proof: HistoryProof | undefined;
+      const canPublish = () => !res.destroyed && retiredAt === null && !previousWriterAlive();
       if (managed) {
         let gemini: ReturnType<typeof antigravityRequestReader> | undefined;
         let codex: ReturnType<typeof codexRequestReader> | undefined;
         const historyLimit = rewrite && identity.turnId && !identity.forkedFrom &&
           !identity.parentThreadId && !identity.subagentKind ? codexHistoryLimit(limit) : 0;
+        const history = coreRewrite ? requestHistory(limit, root, {
+          platform: core!.name, format: formatOf(path)!, named: coreSession, payloads: () => gemini?.payloads,
+        }) : claudeRewrite && claudeSession ? requestHistory(limit, root, { claude: claudeSession }) : undefined;
         const incoming = await readManagedBody(req, encoding, limit, received,
           rewrite ? () => (codex = codexRequestReader(sessionsDir, identity.threadId!, identity.forkedFrom, historyLimit>0))
-            : antigravity ? () => (gemini = antigravityRequestReader()) : undefined,historyLimit);
+            : antigravity ? () => (gemini = antigravityRequestReader()) : undefined, history ?? historyLimit);
         if (res.destroyed) return;
+        if (incoming.historyRequired && !rewrite) {
+          if (!history || !incoming.parsed || retiredAt !== null || previousWriterAlive()) throw new BodyTooLarge();
+          proof = history.check(incoming.parsed, incoming.historyRequired);
+        }
         if (incoming.streamed) {
           if (!incoming.historyRequired) measure(incoming.decodedBytes, incoming.parsed.json);
           let raw: Buffer, report: Json, sound: AudioEdit | undefined;
           if (gemini) {
-            const offer = await prepareHandoff(incoming.parsed.json, limit - incoming.decodedBytes);
+            const offer = proof ? null : await prepareHandoff(incoming.parsed.json, limit - incoming.decodedBytes);
             if (res.destroyed) return;
             const reader = gemini;
             const build = (transfer: typeof offer) => {
@@ -1044,9 +1005,13 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
                 report: { skipped: "core index writer is retiring" },
               };
               coreWriteGen++;
-              return rewriteAntigravityStream(reader, incoming.parsed, coreSession, root, currentLang(), limit, transfer);
+              return rewriteAntigravityStream(reader, incoming.parsed, coreSession, root, currentLang(), limit, transfer, proof?.known);
             };
             ({ raw, report } = build(offer));
+            if (proof) {
+              proof.verify(raw, report, canPublish);
+              measure(incoming.decodedBytes, incoming.parsed.json);
+            }
             if (offer && report.handoff) {
               validTransfer = offer.valid;
               deliveredTransfer = offer.delivered;
@@ -1104,6 +1069,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         return;
       }
       if (coreRewrite && (retiredAt !== null || previousWriterAlive())) {
+        if (proof) throw new BodyTooLarge();
         void send([{ kind: "plain", body: hasBody ? original : null, report: { skipped: "core index writer is retiring" }, edited: false }], null);
         return;
       }
@@ -1113,7 +1079,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       }
       // Reuse the already-decoded body on retries (late images, below), re-parsing a fresh JSON object without re-decompressing.
       const stage = replayBudget ? await audio.start(peer,parsed.json) : undefined;
-      let offer = await prepareHandoff(parsed.json, limit - parsed.decoded.length, parsed.text);
+      let offer = proof ? null : await prepareHandoff(parsed.json, limit - parsed.decoded.length, parsed.text);
       if (projectAudio) appDecoded = parsed.decoded;
       if (res.destroyed) return;
       let pre: ParsedBody | undefined = parsed;
@@ -1130,11 +1096,16 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         try {
           if (coreRewrite) {
             coreWriteGen++;
-            return rewritePlatformRequest(core!.name, path, original, encoding, coreSession, root, currentLang(), given, true, offer);
+            return rewritePlatformRequest(core!.name, path, original, encoding, coreSession, root, currentLang(), given, true, offer, proof?.known);
           }
           if (claudeRewrite) {
-            const result = rewriteClaudeBody(original, encoding, claudeSession!, undefined, undefined, undefined, thinking, sentPrefixes.get(claudeSession!) ?? [], currentLang(), missedImages.get(claudeSession!), given, true, offer,
-              stageFeedback);
+            if (!cacheKeys) {
+              try { cacheKeys = claudeCacheKeys(claudeSession!, req.url!, req.headers, given.json); }
+              catch { /* An unhashable request must not disable attachment selection. */ }
+            }
+            const previous = cacheKeys ? sentPrefixes.get(cacheKeys.prefix) : undefined;
+            const result = rewriteClaudeBody(original, encoding, claudeSession!, undefined, undefined, undefined, thinking, previous ?? [], currentLang(), missedImages.get(claudeSession!), given, true, offer,
+              cacheKeys ? stageFeedback : undefined, cacheKeys);
             claudeRetryThrough = result.retryThrough;
             return result;
           }
@@ -1165,12 +1136,16 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         deliveredTransfer = offer.delivered;
         withoutTransfer = () => { offer = null; return buildAttempts(rewriteNow()); };
       }
+      if (proof) {
+        if (claudeRewrite) out.attempts = checkedAttempts(out.attempts ?? [], proof);
+        else proof.verify(out.raw, out.report, canPublish);
+      }
       const attempts=buildAttempts(out);
       if (stage && attempts[0].kind==="plain") {
         try { attempts[0].audio=stage(parsed.json,out.report,out.raw?.length ?? parsed.decoded.length,limit,replayBudget!.limit); }
         catch { out.report.projectMediaUnavailable = true; }
       }
-      void send(attempts, original).catch(block);
+      void send(attempts, proof ? null : original).catch(block);
     };
     void (rewrite && peer ? withHistoryCache(handleBody) : handleBody()).catch(error => {
       // A construction failure before the first upload byte leaves the

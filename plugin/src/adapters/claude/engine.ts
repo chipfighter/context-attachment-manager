@@ -5,6 +5,7 @@
 // v0.4: Claude Code. v0.5: images put back after a compaction. v0.8: feature lines. v0.10: cache marks, late images.
 // Input: request headers and bodies, the session's transcript and selection. Output: attempts to send and a report.
 
+import { createHmac, randomBytes } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import { observer, type CacheObserver, type Feedback, type FeedbackStage } from "../../core/cache-feedback.ts";
 import { decodeBody, encodeBody, hasUnsafeInteger, type ParsedBody } from "../../core/engine/transport.ts";
@@ -30,10 +31,25 @@ type Json = Record<string, any>;
 // v0.4: Claude Code's API host.
 export const CLAUDE_HOST = "api.anthropic.com";
 
+// Opaque, process-local partitions. The client path includes the signed
+// registration id, so even an official registration and a legacy direct
+// request cannot inherit one another's samples. Never store credentials.
+const cacheSecret = randomBytes(32);
+const partition = (fields: unknown[]) =>
+  createHmac("sha256", cacheSecret).update(JSON.stringify(fields)).digest("hex");
+const prefixKey = (feedback: string, body: Json) => partition([feedback, body.model, body.metadata?.user_id,
+  body.system, body.tools, body.tool_choice, body.thinking, body.cache_control]);
+
+export function claudeCacheKeys(session: string, path: string, headers: IncomingHttpHeaders, body: Json) {
+  const feedback = partition([session, path, headers.authorization, headers["x-api-key"], headers.origin,
+    headers["anthropic-version"], headers["anthropic-beta"], body.metadata?.user_id]);
+  return { feedback, prefix: prefixKey(feedback, body) };
+}
+
 // Only this native name is bound to the originating session by PreToolUse
 // (hooks/register.js). Check the current request again on every replay.
 const readerName = "mcp__plugin_codex-attachment-manager_codex_attachment_manager__cam_view_image";
-function canReadImages({ tools, tool_choice: choice }: Json): boolean {
+export function canReadImages({ tools, tool_choice: choice }: Json): boolean {
   if (!Array.isArray(tools) || (choice != null && choice.type !== "auto" && choice.type !== "any" &&
       !(choice.type === "tool" && choice.name === readerName))) return false;
   const direct = (name: string) => {
@@ -145,17 +161,18 @@ function endControl(messages: Json[], count: number) {
   if (control.ttl === undefined || control.ttl === "5m" || control.ttl === "1h") return control.ttl ?? "5m";
 }
 
-// Only the observer's small commit function may outlive request encoding.
+// Keep only the commit callback and the session's signing state, never the request.
 // An absent creation counter or a read-only hit cannot prove a new write.
-function confirmedWrite(commit: Feedback): Feedback {
+function confirmedWrite(commit: Feedback, thinking: ThinkingRecord | null): Feedback {
   return usage => {
+    if (thinking?.strict) return;
     const written = usage?.cacheWriteTokens;
     commit(usage && written !== undefined && Number.isSafeInteger(written) && written > 0 &&
       written + (usage.cachedTokens ?? 0) <= usage.inputTokens ? usage : undefined);
   };
 }
 
-function stagePrefix(feedback: CacheObserver, stage: FeedbackStage, list: Json[], prefix: SentPrefix, bytes: number) {
+function stagePrefix(feedback: CacheObserver, stage: FeedbackStage, list: Json[], prefix: SentPrefix, bytes: number, thinking: ThinkingRecord | null) {
   // The existing canonical message chain includes images and signatures
   // but ignores the location of cache controls. Check the write separately.
   const digest = (count: number) => {
@@ -164,7 +181,7 @@ function stagePrefix(feedback: CacheObserver, stage: FeedbackStage, list: Json[]
   };
   const count = list.length;
   const commit = feedback.submit({ count, digest: digest(count), bytes }, prior => digest(prior.count) === prior.digest);
-  stage(confirmedWrite(commit));
+  stage(confirmedWrite(commit, thinking));
 }
 
 // v0.4: the same rules as rewriteBody, for a Claude Code request (Anthropic Messages, anthropic-messages/rewrite.ts). The current
@@ -175,7 +192,7 @@ function stagePrefix(feedback: CacheObserver, stage: FeedbackStage, list: Json[]
 // v0.12: missed, the contents of images the engine sent before the transcript had them (report.lateContent): in the
 // next turn they go out once more for their feature lines (core/session.ts missedLine).
 // v0.12: `pre`, the body the engine already decoded and parsed (transport.ts, parseBody); it is not parsed again.
-export function rewriteClaudeBody(original: Buffer, encoding: string | undefined, sessionId: string, dir = claudeSelectionDirOf(), home = claudeHome(), env = process.env, thinking: ThinkingRecord | null = null, previous: SentPrefix[] = [], lang: Lang = currentLang(), missed: ReadonlySet<string> = new Set(), pre?: ParsedBody, deferEncode = false, handoff?: Offer | null, stageFeedback?: FeedbackStage): { body: Buffer; report: Json; attempts: ClaudeAttempt[]; prefix?: SentPrefix; retryThrough?: number } {
+export function rewriteClaudeBody(original: Buffer, encoding: string | undefined, sessionId: string, dir = claudeSelectionDirOf(), home = claudeHome(), env = process.env, thinking: ThinkingRecord | null = null, previous: SentPrefix[] = [], lang: Lang = currentLang(), missed: ReadonlySet<string> = new Set(), pre?: ParsedBody, deferEncode = false, handoff?: Offer | null, stageFeedback?: FeedbackStage, cacheKeys?: ReturnType<typeof claudeCacheKeys>): { body: Buffer; report: Json; attempts: ClaudeAttempt[]; prefix?: SentPrefix; retryThrough?: number } {
   const asIs = (report: Json) => ({ body: original, report, attempts: [] });
   const decoded = pre?.decoded ?? decodeBody(original, encoding);
   if (!decoded) return asIs({ skipped: "undecodable body" });
@@ -297,15 +314,18 @@ export function rewriteClaudeBody(original: Buffer, encoding: string | undefined
   // with nothing left out now (an image checked again).
   // Side requests (no tools: the desktop's status summary, auto mode's check) are not the conversation.
   const conversation = Array.isArray(json.tools) && json.tools.length > 0;
-  const feedback = stageFeedback && conversation && selection.auto && !handoff && !report.unknown &&
+  // A strict attempt may already have removed signed thinking even without
+  // a retry flag. Another request can also switch the session to strict
+  // while this one waits for lazy encoding or a response.
+  const feedback = stageFeedback && !thinking?.strict && conversation && selection.auto && !handoff && !report.unknown &&
     !report.locked.length && scope.retryTurn === undefined && scope.summary === null && !json.cache_control &&
     !env.CAM_EXPERIMENT_BLOCK_BINDING?.trim()
-    ? observer("claude", "http", dir, sessionId, json.model, [json.metadata?.user_id, json.system, json.tools,
-      json.tool_choice, json.thinking, selection.autoSince, selection.autoAt]) : undefined;
+    ? observer("claude", "http", dir, cacheKeys?.feedback ?? sessionId, json.model,
+      [cacheKeys?.prefix ?? prefixKey(sessionId, json), selection.autoSince, selection.autoAt]) : undefined;
   const prefixOf = (list: Json[], bytes: number, initial: boolean) => {
     if (!conversation) return {};
     const prefix = sentPrefixOf(list);
-    if (initial && feedback && stageFeedback) stagePrefix(feedback, stageFeedback, list, prefix, bytes);
+    if (initial && feedback && stageFeedback && !thinking?.strict) stagePrefix(feedback, stageFeedback, list, prefix, bytes, thinking);
     return { prefix };
   };
   if (!changed && !thinking?.edited) return { body: original, report: summary, attempts: [], retryThrough: scope.retryThrough,
@@ -330,7 +350,7 @@ export function rewriteClaudeBody(original: Buffer, encoding: string | undefined
     return first ?? null;
   };
   const encode = (list: Json[], extra: Json, skipCompress: boolean): BuiltClaudeAttempt => {
-    const preferWrite = !extra.retry && feedback?.advise() === "cold" && !!endControl(list, list.length);
+    const preferWrite = !thinking?.strict && !extra.retry && feedback?.advise() === "cold" && !!endControl(list, list.length);
     const placed = conversation ? keepCacheRead(list, previous, marksOutside(json), volatileIn(list), preferWrite) : { messages: list, marks: null };
     const out: Json = { ...json, messages: placed.messages };
     const asked = experiment && json.thinking && typeof json.thinking === "object";

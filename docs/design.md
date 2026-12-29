@@ -66,7 +66,7 @@ HTTP/2 响应已开始且检测到上游截断时，沿用协议重置后的连�
 
 ## 选择、历史与原图
 
-桌面端按出现位置保存选择，用内容指纹校验图片。显示编号只在所属会话有意义。自动固定与手动取消分别存储，默认值和用户显式设置分开。[Codex 继承](../plugin/src/adapters/codex/selection.ts)与 [Claude 继承](../plugin/src/adapters/claude/selection.ts)各自处理分叉或前序会话。
+桌面端按出现位置保存选择，用内容指纹校验图片。显示编号只在所属会话有意义。自动固定与手动取消分别存储，默认值和用户显式设置分开。[选择文件](../plugin/src/core/selection.ts)通过独立临时文件原子替换。每次核对都读取当前文件，因为连续两次设置可能有相同的大小和修改时间。[Codex 继承](../plugin/src/adapters/codex/selection.ts)与 [Claude 继承](../plugin/src/adapters/claude/selection.ts)各自处理分叉或前序会话。
 
 - [session.ts](../plugin/src/core/session.ts) 的 `autoChoice` 计算候选及待补特征的例外，`inTurnOut` 处理同轮工具图。分组边界来自协议历史。省略范围恰好落在组尾时，下一组完整保留。落在组内时要检查整组退出后是否仍保留足够的图。验证时跑[两端完整请求用例](../spike/src/in-turn.test.ts)，只按张数构造的用例覆盖不到并行分组。
 - 宿主已压缩移出的图另用 `canArchiveCompacted` 判断是否只列清单。各端先核对取图声明和当前请求可见的最后一次模型动作。共享规则只接受动作之前、同轮、可替换、未固定的内联图。无需存储“上次发送”的全局状态，重试根据当时的历史前缀重新判断。
@@ -131,6 +131,14 @@ Code Mode 的日志声明须包含 `id`、`start`、`count` 及可选的 `offset
 [纯文字跨轮](../plugin/src/adapters/codex/ws-input.ts)只对从首轮开始、已确认单条最终文字、无图无工具调用的前缀生效。保留请求设置与回答摘要，核对相邻结束和启动事件、新一轮上下文、用户原文与选择。不同轮次的响应编号不能跨连接使用。附件、交接和不明顺序回退完整请求。见[客户端回环](../eval/benchmarks/v20-declarations-host_CN.md)及[增量回归](../spike/src/codex-ws-text.test.ts)。
 
 ### 响应计量与 Claude Code 的缓存标记
+
+[转发线路](../plugin/src/proxy-routing.ts)区分旧直连、已核验的官方注册根地址和其他中继。Claude Code 的标记历史按线路、身份、模型和相关设置划分。只在完整交付后发布提示，按发送顺序保留最近四次，较早请求晚完成时不覆盖新的断点。同一消息的后半部分改变时仍可核对先前标记覆盖的内容块。严格签名路径不参考或更新低读取校准。见[完成顺序](../spike/src/proxy-cache-order.test.ts)和[线路回环](../spike/src/proxy-provider-http.test.ts)。
+
+[交付观察](../plugin/src/proxy-cache.ts)在响应确认后一次性读取计量，通用协议仅记本地 `platform-usage`。日志中的平台指适配器，不能推断底层供应商。Gemini 读取直接响应或 App 的 response 封装，使用明确报告的提示、缓存和候选文本计数。候选用量不含另列的思考或工具提示。一个响应内编号矛盾、内容块不配对、缺少必要终态或计数超限时放弃采样。见[模拟上游对照](../spike/src/proxy-platform-usage.test.ts)。
+
+[通用协议轮次](../plugin/src/adapters/protocols/turns.ts)、[工具限制](../plugin/src/adapters/protocols/tool-choice.ts)及[截图分组](../plugin/src/adapters/protocols/screenshots.ts)在代理和 SDK 之间共用。完整调用和结果证明动作组后，交给通用会话模块计算换批位置。首次换批使用明确的轮次编号，后续换轮无需改写原有占位的时间。Gemini 和 Chat 的说明放在首次实际替换处。Hermes 在 Python 端保留显式缓存标记，冻结最后一个签名思考块之前的内容。见[跨协议换批](../spike/src/platform-screenshots.test.ts)、[拆分上传](../spike/src/platform-turns.test.ts)及[进程内插件](../spike/src/hermes.test.ts)。
+
+[历史余量](../plugin/src/request-history.ts)在普通入口预算处筛选已收全的图片字段。最终核验匹配当前会话、原件和可读工具声明，以已收全、实际替换、输出中净减少的出现次数三者的最小值抵扣。相同图片后来再次取回时仍须保留新位置。越限请求仅在核验成功后为后续请求登记新图，签名重试逐个核验，原样转发不能绕过硬限制。见[入站与重试测试](../spike/src/request-history.test.ts)。
 
 普通受管 Codex 主请求可在现有轮转日志留下 `codex-usage` 行。用 `engineId` 和 `id` 对应一次 HTTP 请求或一条连接，WebSocket 另用 `inputSeq` 对应连接内的输入。引擎重启后不能单凭 `id` 关联。只记录可核验的 `inputTokens`、`cachedTokens` 和 `outputTokens` 数值，不记录响应正文或响应编号。HTTP 要求未重试的 200 响应完整转发，WS 核对已发输入及完成事件。计量不改压缩协商，不单独解压响应。预热、缺项、不支持的编码、超限事件及异常请求可能没有样本。只有明确返回零才算零命中。见[计量与选图隔离](../spike/src/proxy-cache-feedback.test.ts)及[响应校验](../spike/src/response-usage.test.ts)。
 
@@ -198,7 +206,7 @@ Codex HTTP 主任务只在没有显式上限时多给一份 256 MiB 的历史预
 - **同一段的不同编号**。整段回听产生的新编号只有在来源唯一、实际结果与原调用可核对时才沿用原来的计数。两个静音区间即使字节相同，也保留各自的区间身份。
 - **Codex 项目片段**。[引擎](../plugin/src/adapters/codex/media-loop.ts)核对同一租约范围内的宿主动作、回执位置和成功发送记录，只有已确认交付的组参与判断。工作线程核验当前文件或历史版本后，音频按实际采样区间比较，命中则在写入回执前回滚。视频按实际页范围、帧数、音轨、下一页偏移和游标比较，命中时跳过画面和音轨的渲染。同路径覆盖后可读取新版。继续请求同一循环内的片段仍可返回重复状态。见[发送确认与换版测试](../spike/src/media-relay.test.ts)和[视频翻页测试](../spike/src/media-video-cycle.test.ts)。
 - **Claude Code**。[发送前检查](../plugin/src/adapters/claude/read-loop.ts)在正常选图和 PDF 展开后逐对匹配串行调用及结果。图片核对本轮副本、编号、类型和内容，PDF 核对取页标记、页码参数和实际文档字节。只替换仍有相同内容在场的重复副本，保留缓存标记并更新发送统计。
-- **通用 Chat Completions**。[取图检查](../plugin/src/adapters/protocols/openai-chat/image-loop.ts)只处理请求末尾连续、未经改写的单次调用和结果对。核实工具声明、唯一调用 ID、完整引用、标签及本地原图字节。客户端去重后补回的图不作交付证据。[通用入口](../plugin/src/adapters/protocols/any.ts)另行修正旧轮 Chat 去重提示和 Antigravity 的外置图片提示，避免让模型误以为本次已附图。见[平台回归](../spike/src/platforms.test.ts)。
+- **通用 Chat Completions**。[取图检查](../plugin/src/adapters/protocols/openai-chat/image-loop.ts)逐段处理连续、未经改写的单次调用和结果对。无关动作只重置后续比较，已核验的折叠结果保持原位。核实工具声明、唯一调用 ID、完整引用、标签及本地原图字节。客户端去重后补回的图不作交付证据。[通用入口](../plugin/src/adapters/protocols/any.ts)另行修正旧轮 Chat 去重提示和 Antigravity 的外置图片提示，避免让模型误以为本次已附图。见[平台回归](../spike/src/platforms.test.ts)。
 
 ## 对话音频的省略和回听
 

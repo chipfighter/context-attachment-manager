@@ -20,6 +20,21 @@ const outputOf = (part: Json | null): string => {
 export const withoutToolWrapper = (text: string): string => text.replace(/^\s*<untrusted_context>\s*/, "");
 export const isGeminiPrompt = (content: Json) => content?.role === "user" && Array.isArray(content.parts) && content.parts.some((part: Json) => textOf(part).trim() !== "") && !content.parts.some((part: Json) => part?.functionResponse);
 
+// Even an empty or unfamiliar signature is opaque. A nested result is edited
+// as one unit: its output carries the references for all of its media.
+const protectedPart = (part: Json) => part != null &&
+  (!!part.thought || Object.hasOwn(part, "thoughtSignature") || Object.hasOwn(part, "thought_signature"));
+const protectedImage = (part: Json) => protectedPart(part) || protectedPart(part?.inlineData);
+
+export function geminiImageFilter(content: Json) {
+  if (protectedPart(content)) return () => false;
+  return (part: Json) => {
+    const fn = part?.functionResponse;
+    return !protectedImage(part) && !protectedPart(fn) && !protectedPart(fn?.response)
+      && !(Array.isArray(fn?.parts) && fn.parts.some(protectedImage));
+  };
+}
+
 type InlineImage = { mimeType: string; data: string; displayName?: string };
 function inlineImageOf(part: Json): InlineImage | null {
   const inline = part?.inlineData;
@@ -135,8 +150,8 @@ export function rewriteGemini(
     groups.set(image.part, group);
     edits.set(image.msg, groups);
   }
-  // The note on omitted images goes first in the content holding the first of them; the feature line note (v0.8), first
-  // in the prompt of the turn holding the first image the index knows.
+  // Put the note at the first omitted image, leaving earlier text parts in
+  // place. Nested media can only carry notes inside their function result.
   const firstOmitted = plan.plain.length ? images[plan.plain[0].slot] : null;
   const noteIn = firstOmitted?.msg ?? null;
   const note = noteIn === null ? undefined : auto ? autoNote(lang) : omissionNote(lang);
@@ -147,13 +162,14 @@ export function rewriteGemini(
     if (!groups && msg !== featureIn) return content;
     const parts: Json[] = [...content.parts];
     for (const [at, group] of [...(groups ?? [])].sort(([a], [b]) => b - a)) {
+      const here = msg === noteIn && firstOmitted?.part === at ? note : undefined;
       if (group[0].responsePart !== null) {
-        parts[at] = editFunctionResponse(parts[at], group, msg === noteIn && firstOmitted?.part === at ? note : undefined);
+        parts[at] = editFunctionResponse(parts[at], group, here);
       } else {
         for (const { remove, text } of group.sort((a, b) => b.remove - a.remove)) parts.splice(at, remove, { text });
+        if (here) parts.splice(at, 0, { text: here });
       }
     }
-    if (msg === noteIn && firstOmitted?.responsePart === null) parts.unshift({ text: note });
     if (msg === featureIn) parts.unshift({ text: featureNote(lang) });
     return { ...content, parts };
   });

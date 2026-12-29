@@ -253,7 +253,7 @@ CAM adds its tool to `~/.gemini/config/mcp_config.json` (or `$GEMINI_HOME/config
 
 Keep the files in place. The app handles each new read. CAM can detect a missing or changed file only after a new read and can preserve the old bytes only if the app still includes them in its history. Separate files let Gemini reopen earlier edits. Direct audio and video uploads, partial reads, signed results and mixed image and audio or video results stay intact. Re-reading a file takes an extra tool call and can increase uncached input. See the [24-edit offline replay](eval/validation/retrieval/antigravity-a1_CN.md) (Chinese).
 
-Antigravity sends its history to CAM before CAM can reduce it. CAM automatically processes large Gemini requests in chunks. The default limit is **256 MiB** after decompression, including Base64 and other request content. If you see HTTP 413, try fewer clips in a new chat or check the [request size limit](#long-screenshot-sessions).
+Antigravity sends its history to CAM before CAM can reduce it. CAM processes large Gemini requests in chunks. The default budget is **256 MiB** after decompression, including Base64 and other request content. Verified old images can qualify for [extra space](#long-screenshot-sessions). If you see HTTP 413, try fewer clips in a new chat or check the request size limit.
 
 The image selection test used real Google sign-in and model discovery with locally simulated model replies. The first turn included 28 distinct synthetic PNGs. CAM omitted all 28 on the next turn, retrieved images 1, 14 and 28 byte for byte when requested, and omitted all copies on the third turn. This test did not measure Google's model latency or quota use.
 
@@ -288,6 +288,8 @@ For Gemini in Antigravity, CAM reads large inline images, videos and audio in ch
 
 The default decoded request budget is **256 MiB for Codex and for Gemini in Antigravity**. Other agents and the JSON left after separating large inline media in Antigravity have a **128 MiB** default limit.
 
+Claude Code and clients using the shared HTTP adapters can carry up to **16 MiB** of additional verified image history with the default settings. CAM checks that the original can be retrieved in that session and that the outgoing request actually omits enough image data. New uploads do not earn this extra space. The final request must still fit the usual budget. An explicit `CAM_MAX_BODY_MIB` disables the extra allowance.
+
 With the environment variable below unset, a Codex main task using automatic selection over HTTP can carry additional history. CAM allows up to 512 MiB after decompression only when enough complete inline images match the local history and CAM actually removes them. The remaining input and the rewritten request must each fit 256 MiB. The same check applies to full managed WebSocket replays, with a 32 MiB ordinary allowance and a 64 MiB absolute input limit. Outgoing WebSocket requests still have a 32 MiB ceiling. New images, pinned images and images restored after compaction do not earn extra space. The first part of a stream must fit before CAM can verify any history. A local HTTP 413 means CAM could not fit the request and sent nothing to the provider. A local HTTP 400 means CAM could not safely process the stream.
 
 To set an absolute limit, set `CAM_MAX_BODY_MIB` to a whole number from `1` to `512` in the environment that starts the engine. For example, `CAM_MAX_BODY_MIB=256` caps the entire decoded request at 256 MiB, including all old images. Any nonblank setting disables the extra history allowance. Invalid values use the ordinary size limits. Quit all clients sharing that engine and relaunch them with the setting. The setting applies to all managed requests in that engine. Raising it can increase memory use, especially for new or pinned images and simultaneous requests. Your provider may have a lower limit.
@@ -310,7 +312,11 @@ If the provider returns HTTP 413, CAM can use the rejected size to shrink a clie
 
 When a new turn starts, Auto-select replaces eligible earlier screenshots with placeholders. Pin a screenshot to keep sending it or ask the agent to retrieve the original by ID. The size of later logs and the provider's cache counts do not extend screenshot retention. CAM only shortens logs to fit a request or to apply an already confirmed omission. Short, verified text-only conversations can continue on the same WebSocket across turns.
 
-Claude Code can use cache counts from successful responses to prioritize competing cache markers. This adjustment does not affect image selection.
+The shared HTTP adapters and the Node.js SDK also recognize complete groups of screenshot calls in a single long turn. With 15 eligible screenshots, CAM can replace the oldest 10 with references and keep the most recent 5. Parallel results stay together. An ambiguous action, an incompatible image reader or an unavailable original can prevent the change. Hermes uses its own in-process implementation. DeepSeek Harness uses its native offload events.
+
+Claude Code can use cache counts from completed responses to prioritize competing cache markers. This also works on the registered official endpoint for verified signed-in primary sessions. Other providers, account changes, incomplete responses and signature recovery cannot train that session's policy. This adjustment does not affect image selection.
+
+For supported HTTP responses the local proxy log can contain `platform-usage` token counters. A missing cache counter means the amount is unknown. Replacing an image for the first time changes the prefix at that position. No cache hit or cost reduction is guaranteed.
 
 ## Open the panel
 

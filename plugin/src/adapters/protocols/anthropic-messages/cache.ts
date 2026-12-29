@@ -20,7 +20,7 @@ import { link } from "./thinking.ts";
 type Json = Record<string, any>;
 export type Mark = { message: number; block: number };
 // What a sent request leaves to read: its messages' prefix hashes (hashes[i] covers messages 0..i) and its marks.
-export type SentPrefix = { hashes: string[]; marks: Mark[] };
+export type SentPrefix = { hashes: string[]; marks: Mark[]; through: string[] };
 const MAX_MARKS = 4;
 // How many sent requests a session remembers: a turn's requests, and the turn before.
 export const REMEMBERED = 4;
@@ -42,7 +42,21 @@ function hashesOf(messages: Json[]): string[] {
   return hashes;
 }
 
-export const sentPrefixOf = (messages: Json[]): SentPrefix => ({ hashes: hashesOf(messages), marks: marksOf(messages) });
+// Only cache the few marked boundaries. Reuse the message hash for a final
+// block. For an interior mark include the role, other fields and all preceding
+// blocks, without retaining any request text or images.
+function throughBlock(messages: Json[], hashes: string[], mark: Mark): string {
+  const message = messages[mark.message];
+  const blocks = blocksOf(message);
+  if (!blocks || mark.block === blocks.length - 1) return hashes[mark.message];
+  return link(hashes[mark.message - 1] ?? "", { ...message, content: blocks.slice(0, mark.block + 1) });
+}
+
+export function sentPrefixOf(messages: Json[]): SentPrefix {
+  const hashes = hashesOf(messages), marks = marksOf(messages);
+  const through = marks.slice(0, MAX_MARKS).map(mark => throughBlock(messages, hashes, mark));
+  return { hashes, marks, through };
+}
 
 // Marks a request carries outside its messages: the top-level one (automatic caching), tools, system blocks.
 export function marksOutside(body: Json): number {
@@ -60,13 +74,17 @@ const markable = (messages: Json[], mark: Mark) => {
 
 // The latest remembered mark before where this request first differs from that request; null when this request only
 // adds to the newest one (Claude Code's own marks read its end).
-function readAt(hashes: string[], previous: SentPrefix[]): Mark | null {
+function readAt(messages: Json[], previous: SentPrefix[]): Mark | null {
+  const hashes = hashesOf(messages);
   let target: Mark | null = null;
   for (const [i, sent] of previous.entries()) {
     let kept = 0;
     while (kept < hashes.length && kept < sent.hashes.length && hashes[kept] === sent.hashes[kept]) kept++;
     if (i === 0 && kept >= sent.hashes.length) return null;
-    for (const mark of sent.marks) if (mark.message < kept && (!target || later(mark, target))) target = mark;
+    for (const [index, mark] of sent.marks.entries()) {
+      if (mark.message > kept || (target && !later(mark, target)) || !markable(messages, mark)) continue;
+      if (mark.message < kept || (sent.through[index] && throughBlock(messages, hashes, mark) === sent.through[index])) target = mark;
+    }
   }
   return target;
 }
@@ -89,8 +107,7 @@ export function keepCacheRead(messages: Json[], previous: SentPrefix[], outside:
   const current = marksOf(messages);
   const end = current.at(-1);
   if (!end) return none;
-  const readCandidate = previous.length ? readAt(hashesOf(messages), previous) : null;
-  const read = readCandidate && markable(messages, readCandidate) ? readCandidate : null;
+  const read = previous.length ? readAt(messages, previous) : null;
   const prepare = volatile ? blockBefore(messages, volatile) : null;
   const wanted: Mark[] = [];
   for (const mark of [read, prepare]) if (mark && !wanted.some((other) => same(other, mark))) wanted.push(mark);

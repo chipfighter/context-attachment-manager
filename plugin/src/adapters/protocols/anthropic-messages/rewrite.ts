@@ -14,6 +14,7 @@
 import { imageDigest, type ImageDigest, type ImageKind } from "../../../core/images.ts";
 import type { Lang } from "../../../core/lang.ts";
 import { planRewrite, type PlanOptions, type RewriteReport } from "../../../core/plan.ts";
+import { BATCH_IN_TURN } from "../../../core/session.ts";
 import { awaitingNote, claudeNote, compactedNote, compactList, featureNote, hereNote, includedLabel, type Described } from "../../../core/words.ts";
 
 type Json = Record<string, any>;
@@ -115,9 +116,32 @@ export function rewriteBlocks<R extends RequestImage>(
     const at = image.now ? nowAt : refs[slot].msg;
     plainBy.set(at, [...(plainBy.get(at) ?? []), image]);
   }
+  // Whole-history clients can reconstruct the same numbered batches
+  // across turns. Keep each completed batch's note where it first landed.
+  const grouped = new Set<number>();
+  if (auto?.numberedScreens) {
+    let batch: number[] = [], count = 0;
+    const flush = () => {
+      if (batch.length > 1) {
+        const last = batch.at(-1)!;
+        const rows = batch.flatMap(msg => plainBy.get(msg)!);
+        for (const msg of batch) plainBy.delete(msg);
+        plainBy.set(last, rows);
+        grouped.add(last);
+      }
+      batch = []; count = 0;
+    };
+    for (const [msg, rows] of [...plainBy]) {
+      if (!rows.every(r => r.kind === "tool" && r.turn === rows[0].turn)) { flush(); continue; }
+      if (batch.length && rows[0].turn !== plainBy.get(batch[0])![0].turn) flush();
+      batch.push(msg); count += rows.length;
+      if (count >= BATCH_IN_TURN) flush();
+    }
+    flush();
+  }
   const holding = [...plainBy.keys()].sort((a, b) => a - b);
   for (const msg of [...holding].reverse()) {
-    noteAfter(next, msg, `${msg === holding[0] && !noted ? `${claudeNote(lang, auto !== undefined)}\n` : ""}${hereNote(plainBy.get(msg)!, lang, auto !== undefined, msg === nowAt && several)}`);
+    noteAfter(next, msg, `${msg === holding[0] && !noted ? `${claudeNote(lang, auto !== undefined)}\n` : ""}${hereNote(plainBy.get(msg)!, lang, auto !== undefined, grouped.has(msg) || (msg === nowAt && several))}`);
   }
   if (holding.length && !noted) report.noteAt = holding[0] + 1;
   // v0.8: after the user's own message of the turn holding the first image, at or before the others; joined with a
