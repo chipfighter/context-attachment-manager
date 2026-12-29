@@ -1,5 +1,9 @@
 // Real loopback HTTP tests for the engine's cancellation and broken-response handling.
 // The child fixture replaces only the outbound TLS handshake; no remote service or model is contacted.
+import { readFileSync } from "node:fs";
+import { findImages } from "../../plugin/src/adapters/protocols/openai-responses/images.ts";
+import { lazyImageUrls } from "../../plugin/src/adapters/codex/thread-index.ts";
+import { setHandoff } from "../../plugin/src/core/handoff/store.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -413,4 +417,47 @@ test("Codex's API-key requests reach api.openai.com/v1, over HTTP and WebSocket"
   t.after(() => socket.destroy());
   socket.write(["GET /backend-api/codex/responses HTTP/1.1", `Host: 127.0.0.1:${port}`, "Authorization: Bearer sk-test-not-a-real-key", "Connection: Upgrade", "Upgrade: websocket", "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "", ""].join("\r\n"));
   assert.deepEqual(await bounded(upgraded, "upgrade did not reach the upstream"), { host: "api.openai.com", url: "/v1/responses" });
+});
+
+test("local consecutive images, pin, recall, history and later text", async t=>{
+ let got:any;
+ const oldBudget = process.env.CAM_GENERATED_BUDGET_MB;
+ process.env.CAM_GENERATED_BUDGET_MB = "6";
+ t.after(()=>{if(oldBudget===undefined) delete process.env.CAM_GENERATED_BUDGET_MB; else process.env.CAM_GENERATED_BUDGET_MB=oldBudget});
+ const {port,root}=await fixture(t,async(req,res)=>{got=JSON.parse((await buffer(req)).toString());res.writeHead(200,{"content-type":"application/json"}).end("{}")});
+ setHandoff(root,false);
+ const sessions=join(root,'sessions'), at=new Date().toISOString();
+ const src = [{type:"custom_tool_call",name:"exec",input:"generatedImage(await tools.image_gen__imagegen({}))"},
+  {type:"custom_tool_call_output",output:[{type:"input_text",text:"ok"},{type:"input_image"},{type:"input_text",text:"Generated images are saved to /generated_images as /generated_images/example.png"}]}];
+ let n=83; const channel=()=>{n^=n<<13;n^=n>>>17;n^=n<<5;return n&255};
+ const msg=(text:string)=>({type:"message",role:"user",content:[{type:"input_text",text}]});
+ let input:any[]=[msg('boat')];
+ for(let i=0;i<10;i++){
+   const [call,out]=structuredClone(src);
+   call.call_id=out.call_id='boat'+i;
+   out.output[1].image_url='data:image/png;base64,'+png(464,464,()=>[channel(),channel(),channel()]).toString('base64');
+   input.push(call,out);
+ }
+ const refs=findImages(input),dir=join(root,'selection');
+ const rec=(v:any)=>line("response_item",v), start=(id:string)=>turn(id)+line("turn_context",{turn_id:id,disabled_plugin_ids:[]});
+ const file=startThread(sessions,THREAD,{},0,start("t1")+input.map(rec).join(""));
+ const orig=readFileSync(file);
+ writeSelection({threadId:THREAD,auto:true,autoSince:at,autoAt:at,unchecked:{},pinned:{[refs[0].key]:{id:"IMG-001",at}}},dir);
+ async function send(turn_id:string){
+   const body=JSON.stringify({input,tools:[{type:"function",name:"cam_view_image"}],tool_choice:"auto"});
+   const response=await fetch("http://127.0.0.1:"+port+"/backend-api/codex/responses",{method:"POST",headers:{"content-type":"application/json",authorization:"Bearer eyJ.synthetic.token","chatgpt-account-id":"acct","x-codex-turn-metadata":JSON.stringify({thread_id:THREAD,turn_id})},body});
+   await response.text();assert.equal(response.status,200);
+   const kept=findImages(got.input).map(r=>r.contentId);
+   console.log(turn_id,Buffer.byteLength(body),Buffer.byteLength(JSON.stringify(got)),kept.length);
+   assert(kept.includes(refs[0].contentId));
+   return kept;
+ }
+ const kept=await send("t1");
+ assert(kept.length<10 && kept.length>=3);
+ assert(kept.includes(refs[8].contentId) && kept.includes(refs[9].contentId));
+ assert.equal(readFileSync(file).equals(orig),true);
+ const urls=lazyImageUrls(sessions,THREAD);
+ for(const r of refs)assert.equal(urls.get(r.contentId)?.()===input[r.item].output[1].image_url,true);
+ const q=msg("text only");appendFileSync(file,line("event_msg",{type:"task_complete",turn_id:"t1"})+start("t2")+rec(q));input.push(q);
+ const second=await send("t2");assert.equal(second.length,1)
 });

@@ -425,6 +425,45 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
   if (generated) for (const key of generated.cutoffs.keys()) leaveOut.add(key);
   const primary = selection.auto && features && !!turnId && !!index.requestTurn && !index.requestAmbiguous &&
     !index.requestTurn.disabled?.some(id => id.split("@")[0] === "codex-attachment-manager");
+  // Local policy: only reduce full replays of completed, recoverable ImageGen outputs.
+  // Leave incremental requests and the latest two generation results intact.
+  const ceiling = Number(process.env.CAM_GENERATED_BUDGET_MB ?? "0");
+  if (Number.isFinite(ceiling) && ceiling > 0 && primary && !origin && !access && !json.previous_response_id && !index.compaction &&
+      index.items && index.requestTurn?.disabled && isUserThread(sessionMetaOf(sessionsDir, threadId))) {
+    const candidates = requestImages.filter(ref => {
+      const im = index.byKey.get(ref.key);
+      const item = json.input[ref.item];
+      if (!im || im.turn !== current || im.kind !== "generated" || ref.kind !== "generated" ||
+          !im.replaceable || !ref.replaceable || !im.base64Chars || im.base64Chars !== ref.base64Chars || im.contentId !== ref.contentId ||
+          im.mime !== ref.mime || im.compacted || im.item == null || !fitsImageLine(im) ||
+          item.type !== "custom_tool_call_output" || item.isError ||
+          (item.status && item.status !== "completed") || !Array.isArray(item.output)) return false;
+      const saved = index.items![im.item];
+      const call = index.items![im.item-1];
+      const wireCall = json.input[ref.item-1];
+      return saved?.call_id === item.call_id && call?.type === "custom_tool_call" &&
+        call.call_id === item.call_id && call.name === "exec" &&
+        wireCall?.call_id === call.call_id && wireCall.input === call.input &&
+        typeof call.input === "string" && call.input.includes("tools.image_gen__imagegen(") &&
+        call.input.includes("generatedImage(") && !call.input.includes("view_image") &&
+        item.output.filter((v: Json) => v.type === "input_image").length === 1 &&
+        item.output.some((v: Json) => v.type === "input_text" && typeof v.text === "string" &&
+          v.text.includes("Generated images are saved to ") && v.text.includes("generated_images") &&
+          saved.output.some((part: Json) => part.type === "input_text" && part.text === v.text));
+    });
+    let total = candidates.reduce((sum,r) => sum + r.base64Chars,0);
+    if (total > ceiling * 1_000_000 && candidates.length > 2) {
+      const originals = verifiedImages(index);
+      for (const r of candidates.slice(0,-2)) {
+        if (total <= ceiling * 1_000_000 * 2 / 3) break;
+        if (Object.hasOwn(selection.pinned ?? {},r.key) || index.copies.has(r.key) ||
+            !originals.available(index.byKey.get(r.key)!)) continue;
+        leaveOut.add(r.key);
+        total -= r.base64Chars;
+      }
+    }
+  }
+
   // Trials run the real renderer from the same immutable source. Only the
   // final pass can approve HTTP ingress credit or change the outgoing input.
   let cuts = trial?.cuts;

@@ -326,3 +326,9 @@ HTTP、完整 WebSocket 请求和 MCP 回听共用[主任务身份检查](../plu
 - [Codex 安装](../plugin/src/adapters/codex/install.ts)管理插件缓存，[setup.ts](../plugin/src/adapters/codex/setup.ts)负责路由与配置。启用后切换供应商会触发有限次重接。更新时[Codex 适配器](../plugin/src/adapters/codex/update.ts)将本项目 GitHub 市场的 `ref` 固定到发布提交，失败时先检查该值是否仍由 CAM 管理。[Claude 适配器](../plugin/src/adapters/claude/update.ts)通过 Claude 插件命令更新，市场引用发布标签。不能把两端的规则互换。
 - [路径](../plugin/src/core/paths.ts)统一解析 CAM 数据目录。桌面选择与原始记录分开。无面板代理可在 `platforms/` 下缓存会话索引、原图和引用。[缓存清理](../plugin/src/core/disk-cache.ts)的像素指纹预算不适用于仍有引用的原图。交接索引在 `state/handoff/`，保存本地密钥、开关和核验引用，不复制整份对话或素材库。
 - [用量](../plugin/src/core/usage.ts)按本地日记录最近 30 天的汇总。[诊断日志](../plugin/src/core/diagnostic-log.ts)单独轮转。[doctor](../plugin/src/doctor.ts)用于排查安装与运行状态。统计缺失不能当作零，面板估算不能代替实测。
+
+## Generated image replay budget / 生图回放预算
+
+During full replay, count eligible saved ImageGen outputs from the current turn. Above the configured budget, omit oldest readable unpinned results until two thirds of the threshold remains or protection rules prevent further removal. Require matching history, content digest and save hint. Skip deltas, side chats, compacted history, mixed view calls and the separate host-managed retirement path. The loopback regression in `spike/src/proxy-http.test.ts` generates ten distinct synthetic PNGs and checks pins, recent results, byte-for-byte retrieval and the next text turn.
+
+完整回放超过预算时，从最早的可取回结果开始精简，目标为阈值的三分之二。核对历史、内容摘要和保存提示，跳过增量、侧聊、已压缩历史和混合看图调用。回环测试以十张合成图验证固定、保留、原图取回和下一轮行为。

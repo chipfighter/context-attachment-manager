@@ -207,3 +207,13 @@ Codex 通过 ChatGPT 连接时，如果主对话在收到响应头之前遇到 H
 | 上游切换、大请求、断线、更新或卸载失败 | 不错发、不改原历史，能区分完整回退和本地拒绝，保留用户设置及恢复路径。 |
 
 按[设计中的测试入口](design.md)选回归。模型会不会主动选对、宿主真机能否完成和费用是否改善，需要各自的[评测证据](../eval/README_CN.md)。
+
+## Codex generated image budget / Codex 同轮生图体积预算
+
+Set `CAM_GENERATED_BUDGET_MB=6` in the engine environment and restart the engine to try this option. By default it is off. Use 0 to disable. Units are decimal MB of inline base64, not network traffic.
+
+When Codex replays a full request during a long generation turn, automatic selection can replace earlier saved outputs with numbered references. It keeps pins and the two latest eligible images so that a follow-up comparison still has recent visual context. Files and chat history stay intact. Pin an older design before generating variants if its exact appearance matters. The target is soft, especially with large pins. This does not cap uploads or address every disconnect.
+
+在启动代理的环境中设置 `CAM_GENERATED_BUDGET_MB=6` 后重启代理即可试用。上游提案默认关闭，设为 0 也可关闭。单位是内嵌 base64 的十进制 MB。
+
+同一轮连续出图时，若客户端需要重发完整请求，自动选择可以用编号代替较早且可取回的结果。固定图和最近两张符合条件的图片继续随请求发送，方便对比。原文件和历史记录保留。需要严格参考旧稿时请提前固定。该值不能保证实际网络上传量低于阈值。
