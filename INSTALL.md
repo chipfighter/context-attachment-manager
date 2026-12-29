@@ -2,7 +2,7 @@
 
 **Before you install** · With Auto-select on, CAM can [continue a design review in a new chat](docs/projects.md#review) in the same client. [Visual handoff](#visual-handoff) between Codex and Claude Code or Gemini in Antigravity App can also send feedback and requested PNGs to another model provider. Both are on by default for eligible chats in the same physical project folder. This can affect confidentiality and model usage.
 
-**Optional since CAM 0.22.0** · The [project library](#project-library) saves versions and shares files or review progress with approved identities on this machine. Sharing through the library requires separate approval. Custom Node.js agents can use the [SDK 0.2.0](sdk/README.md).
+**Optional since CAM 0.22.0** · The [project library](#project-library) saves versions and shares files or review progress with approved identities on this machine. Sharing through the library requires separate approval. Custom Node.js agents can use the [SDK 0.3.0](sdk/README.md).
 
 The easy way: paste this to your agent (Codex, Claude Desktop's Code tab, WorkBuddy, OpenCode, Gemini CLI, pi, DeepSeek Harness, Hermes Agent, Qwen Code, Cline, Kilo Code or goose; for Cherry Studio, see [Other agents](#other-agents)) and let it do the steps below for you.
 
@@ -111,7 +111,7 @@ curl -fsSL https://github.com/chipfighter/context-attachment-manager/releases/la
 
 The command installs the plugin with Codex's own command line and points Codex at the plugin's local engine. Restart Codex afterwards. Run it again later to upgrade.
 
-The GitHub release installers target the release commit. For this version, [v0.22.5](https://github.com/chipfighter/context-attachment-manager/releases/tag/v0.22.5) also provides **Source code (zip)** for the terminal commands below. Extracting the source alone leaves your installation unchanged.
+The GitHub release installers target the release commit. For this version, [v0.23.0](https://github.com/chipfighter/context-attachment-manager/releases/tag/v0.23.0) also provides **Source code (zip)** for the terminal commands below. Extracting the source alone leaves your installation unchanged.
 
 What it changes in Codex:
 
@@ -253,7 +253,7 @@ CAM adds its tool to `~/.gemini/config/mcp_config.json` (or `$GEMINI_HOME/config
 
 Keep the files in place. The app handles each new read. CAM can detect a missing or changed file only after a new read and can preserve the old bytes only if the app still includes them in its history. Separate files let Gemini reopen earlier edits. Direct audio and video uploads, partial reads, signed results and mixed image and audio or video results stay intact. Re-reading a file takes an extra tool call and can increase uncached input. See the [24-edit offline replay](eval/validation/retrieval/antigravity-a1_CN.md) (Chinese).
 
-Antigravity sends its history to CAM before CAM can reduce it. CAM automatically processes large Gemini requests in chunks. The default limit is **256 MiB** after decompression, including Base64 and other request content. If you see HTTP 413, try fewer clips in a new chat or check the [request size limit](#long-screenshot-sessions).
+Antigravity sends its history to CAM before CAM can reduce it. CAM processes large Gemini requests in chunks. The default budget is **256 MiB** after decompression, including Base64 and other request content. Verified old images can qualify for [extra space](#long-screenshot-sessions). If you see HTTP 413, try fewer clips in a new chat or check the request size limit.
 
 The image selection test used real Google sign-in and model discovery with locally simulated model replies. The first turn included 28 distinct synthetic PNGs. CAM omitted all 28 on the next turn, retrieved images 1, 14 and 28 byte for byte when requested, and omitted all copies on the third turn. This test did not measure Google's model latency or quota use.
 
@@ -288,11 +288,17 @@ For Gemini in Antigravity, CAM reads large inline images, videos and audio in ch
 
 The default decoded request budget is **256 MiB for Codex and for Gemini in Antigravity**. Other agents and the JSON left after separating large inline media in Antigravity have a **128 MiB** default limit.
 
+Claude Code and clients using the shared HTTP adapters can carry up to **16 MiB** of additional verified image history with the default settings. CAM checks that the original can be retrieved in that session and that the outgoing request actually omits enough image data. New uploads do not earn this extra space. The final request must still fit the usual budget. An explicit `CAM_MAX_BODY_MIB` disables the extra allowance.
+
 With the environment variable below unset, a Codex main task using automatic selection over HTTP can carry additional history. CAM allows up to 512 MiB after decompression only when enough complete inline images match the local history and CAM actually removes them. The remaining input and the rewritten request must each fit 256 MiB. The same check applies to full managed WebSocket replays, with a 32 MiB ordinary allowance and a 64 MiB absolute input limit. Outgoing WebSocket requests still have a 32 MiB ceiling. New images, pinned images and images restored after compaction do not earn extra space. The first part of a stream must fit before CAM can verify any history. A local HTTP 413 means CAM could not fit the request and sent nothing to the provider. A local HTTP 400 means CAM could not safely process the stream.
 
 To set an absolute limit, set `CAM_MAX_BODY_MIB` to a whole number from `1` to `512` in the environment that starts the engine. For example, `CAM_MAX_BODY_MIB=256` caps the entire decoded request at 256 MiB, including all old images. Any nonblank setting disables the extra history allowance. Invalid values use the ordinary size limits. Quit all clients sharing that engine and relaunch them with the setting. The setting applies to all managed requests in that engine. Raising it can increase memory use, especially for new or pinned images and simultaneous requests. Your provider may have a lower limit.
 
-For automatic selection on a main Codex task, CAM targets **32 MiB** for a full replay after rewriting. If you know a smaller decoded request limit, set `CAM_CODEX_REPLAY_MIB` in the engine environment. It accepts whole numbers from `1` to `512`. HTTP treats the target as a best effort. The hard limits still apply.
+For automatic selection on a main Codex task, CAM targets **32 MiB** for a full replay after rewriting. If you know a smaller decoded request limit, set `CAM_CODEX_REPLAY_MIB` in the engine environment. It accepts whole numbers from `1` to `512`. HTTP treats the target as a best effort. When required content prevents reaching the target and the request needs more verified omissions, CAM can try the selection again locally under the HTTP limit. All image checks and hard limits still apply.
+
+If a local Codex worker cannot start, CAM uses another available worker. If no worker can start and the upload is untouched, the engine can process it directly with the same selection and size checks. If a worker stops during processing, CAM can repeat the local work once while it still has every byte read so far. It keeps up to 8 MiB per upload and 16 MiB in total for this purpose.
+
+CAM retries a transient local read failure once. A local `503 cam_worker_unavailable` or `503 cam_selection_unavailable` means CAM could not recover the complete request or verify the attachment selection. Nothing reached the provider. The client can retry in the same chat. If an upstream response breaks off midstream, CAM leaves resubmission to the client to avoid duplicating work.
 
 When possible, CAM keeps the latest five groups of tool screenshots. If those cannot fit, it keeps the latest complete group and chooses among the others. Pins and originals the agent has just requested remain available. CAM remembers confirmed omissions across reconnects. The agent can request an original again by ID.
 
@@ -302,11 +308,19 @@ If space is still tight, CAM may fold older copies of images retrieved earlier i
 
 For Codex local images, a single `cam_view_image` reply must fit a 16 MiB JSON-RPC line. If a request is too large, the reply contains a plan with no images. In Code Mode, follow the returned groups in order and forward both text and images. Skip and report any single item marked `tooLarge`. Splitting a reply does not shrink later requests that still contain the complete comparison.
 
-If the provider returns HTTP 413, CAM can use the rejected size to shrink a client retry within the next minute in the same turn. CAM does not issue retries itself. A request can still fail if the required images and tool output alone exceed the limit, or if the client cannot send the request to CAM.
+If the provider returns HTTP 413, CAM can use the rejected size to shrink a client retry within the next minute in the same turn. Even when required content alone exceeds the replay target, CAM can still remove older, retrievable material on a retry at the same point. The HTTP size limit still applies. CAM does not issue retries itself. A request can still fail if the required images and tool output alone exceed the limit, or if the client cannot send the request to CAM.
 
 When a new turn starts, Auto-select replaces eligible earlier screenshots with placeholders. Pin a screenshot to keep sending it or ask the agent to retrieve the original by ID. The size of later logs and the provider's cache counts do not extend screenshot retention. CAM only shortens logs to fit a request or to apply an already confirmed omission. Short, verified text-only conversations can continue on the same WebSocket across turns.
 
-Claude Code can use cache counts from successful responses to prioritize competing cache markers. This adjustment does not affect image selection.
+The shared HTTP adapters and the Node.js SDK also recognize complete groups of screenshot calls in a single long turn. With 15 eligible screenshots, CAM can replace the oldest 10 with references and keep the most recent 5. Parallel results stay together. An ambiguous action, an incompatible image reader or an unavailable original can prevent the change. Hermes uses its own in-process implementation. DeepSeek Harness uses its native offload events.
+
+For your own agent, [download SDK 0.3.0](https://github.com/chipfighter/context-attachment-manager/releases/download/sdk-v0.3.0/context-attachment-manager-sdk-0.3.0.tgz) separately. Keep the original history and send only `prepared.body` to the model. Image IDs live in memory for the current SDK session. [Chat Completions](sdk/README.md#protocols) requires a compatible gateway that can return images in tool results.
+
+In Claude Code, a screenshot placeholder includes the turn number from the start. Each completed batch keeps its explanatory note in place when later batches arrive or a new turn begins.
+
+Claude Code can use cache counts from completed responses to prioritize competing cache markers. This also works on the registered official endpoint for verified signed-in primary sessions. Other providers, account changes, incomplete responses and signature recovery cannot train that session's policy. This adjustment does not affect image selection.
+
+For supported HTTP responses the local proxy log can contain `platform-usage` token counters. A missing cache counter means the amount is unknown. Replacing an image for the first time changes the prefix at that position. No cache hit or cost reduction is guaranteed.
 
 ## Open the panel
 
@@ -338,11 +352,29 @@ Stats are local and best effort. Only dates and counters are kept under `state/u
 
 `doctor` checks the local engine and Codex connection settings and suggests recovery steps. It does not change settings or contact your model provider. With a custom engine port, use `./cam doctor --port 17891` with your own port number.
 
+### Replaying generated images in Codex
+
+If you generate many drafts in one turn, you can set `CAM_GENERATED_BUDGET_MB=6` in the environment that starts CAM. Fully quit all clients sharing the engine and reopen them. The option is off by default. Use a positive decimal number in MB of inline Base64 data, or set it to `0` to turn it off.
+
+On the official Codex service, a main task with Auto-select can replace older saved drafts with image IDs when it replays the full, uncompacted history. CAM verifies the generation, the reader and the originals. Pin an earlier design to keep sending it. The two most recent eligible groups stay inline. Parallel results stay together.
+
+When the budget is exceeded, CAM aims to reduce eligible drafts to two thirds of the budget in one batch. It waits for at least two more eligible groups before another batch. The result can exceed the target. This setting does not cap uploads, force a reconnect, change saved files or guarantee cache hits.
+
+### If the Codex engine stops
+
+The plugin service checks the local engine every three seconds. A registered Codex engine with an active CAM route also starts one independent local guard. The guard watches the engine process and can restore the same listener after a crash, even if the plugin service has exited. It checks that the installation, build and route still match. Repeated failures slow further attempts. Normal shutdown and upgrades retire the guard.
+
+Run `./cam status` to check the running engine. When `engine.crashGuard` is `true`, the independent guard is ready. It can show `false` during startup or while the route is disabled. Older engines may not report this field.
+
+An open connection ends with the process. Codex decides whether to retry that step. CAM accepts those retries and new requests on the same address without restarting Codex. It does not resubmit conversation data, change your provider or switch Codex to a direct connection after a crash. If the client has exhausted its retries, check what completed before continuing in the same chat.
+
+When Codex switches from a managed WebSocket to a full HTTP request, CAM tries to preserve the earlier screenshot groups and instructions. Compaction, new permissions, selection changes and size limits can still change the prefix. Cache reuse depends on the provider. For supported responses, local diagnostic logs include `codex-usage` counters. Missing counters give no information about a cache hit or miss.
+
 ### If a Codex chat repeatedly gets a local 502
 
 When Codex uses ChatGPT, an HTTP/2 protocol reset before response headers prompts CAM to try a fresh connection on the next request in that chat. If the new connection also resets, CAM temporarily uses separate HTTP/1.1 connections and tests HTTP/2 again after a cooldown. Automatic attachment processing stays on during this switch. CAM does not resubmit requests that may already have reached the service.
 
-Other transport failures before response headers have a separate recovery path. Three consecutive failures within five minutes put that managed chat on a separate connection for two minutes. Cancellations and HTTP error responses do not count. During those two minutes CAM can pause automatic processing for full requests within the replay budget when there are no manual exclusions. The original input may include older attachments and use more tokens. Manual exclusions and size checks remain in force. CAM may ask the model to mention the interruption once in a regular reply.
+Three consecutive failures of other kinds before response headers within five minutes put that managed chat on a separate connection for two minutes. A cancellation does not count and any HTTP response breaks the streak. The very first request on the new connection keeps the usual attachment selection, retrieval instructions and manual exclusions. If a managed WebSocket fails to connect or closes before any response byte or task frame, CAM asks Codex to use HTTP.
 
 This requires a running engine and a working network. To connect directly if errors persist, disable CAM in the panel and restart Codex.
 

@@ -114,9 +114,11 @@ export function planRewrite<S extends Slot>(
   const match = drop.length && lasting.length ? sentCopies(slots, lasting, pixelHash) : undefined;
   for (const at of drop) {
     const slot = slots[at];
-    // A verified screenshot turn can keep the same heading on the next replay.
+    // Use a stable turn number for early screenshot and generated-image
+    // omissions so a follow-up prompt need not relabel earlier results.
     const own = descriptions[at]!;
-    const image = auto && own.turn === auto.currentTurn && !(auto.numberedScreens && own.kind === "tool")
+    const numbered = auto?.numberedScreens && (own.kind === "tool" || (own.kind === "generated" && auto.sharedInstructions));
+    const image = auto && own.turn === auto.currentTurn && !numbered
       ? { ...own, now: true } : own;
     const other = match?.(slot);
     const copy = other === undefined ? undefined : slots[other];

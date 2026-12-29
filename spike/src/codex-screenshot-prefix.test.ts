@@ -81,6 +81,27 @@ for (const late of [false, true]) test(`30 screenshots, late features=${late}: o
   }
 });
 
+test("an opaque file reference never moves the screenshot cutoff or its earlier notes", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-screens-"));
+  const s = task(tmp.path);
+  s.append({ type:"function_call", call_id:"file", name:"screenshot", arguments:"{}" },
+    { type:"function_call_output", call_id:"file", output:[{ type:"input_image", file_id:"file-opaque" }] });
+  for (let n=1;n<=14;n++) s.screens();
+  assert.equal(findImages(s.send()).length, 15);
+  s.append(reply("[//]: # (cam IMG-002 screen: status | ready)"));
+  s.screens();
+  const batch = s.send();
+  assert.equal(findImages(batch).length, 6);
+  assert.match(placeholder(batch, 1), /ready/);
+  const original = placeholder(batch, 10);
+  s.append(reply("[//]: # (cam IMG-011 screen: status | delayed)"));
+  appendFileSync(s.file, turn("later"));
+  s.append(user("Continue."));
+  const later = s.send("later");
+  assert.equal(placeholder(later, 1), placeholder(batch, 1));
+  assert.equal(placeholder(later, 10), original);
+});
+
 test("the first omission boundary follows eligible images and whole groups, then compaction uses all corrections", () => {
   using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-screens-"));
   const s = task(tmp.path, true);

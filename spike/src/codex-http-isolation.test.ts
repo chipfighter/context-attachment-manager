@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { appendFileSync, existsSync, globSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, globSync, mkdtempDisposableSync, unlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import http2 from "node:http2";
 import { tmpdir } from "node:os";
@@ -59,7 +59,11 @@ test("a blocked rollout leaves health and another managed thread live, then 413 
     const chunks: Buffer[] = [];
     req.on("data", chunk => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
     req.on("end", () => {
-      seen.push(zstdDecompressSync(Buffer.concat(chunks)));
+      const body = Buffer.concat(chunks);
+      const identity = existsSync(join(root, "no-compression"));
+      assert.equal(req.headers["content-encoding"], identity ? undefined : "zstd");
+      assert.equal(Number(req.headers["content-length"]), body.length);
+      seen.push(identity ? body : zstdDecompressSync(body));
       res.writeHead(seen.length === 2 ? 413 : 200).end("{}");
     });
   });
@@ -79,6 +83,10 @@ test("a blocked rollout leaves health and another managed thread live, then 413 
   const closed = once(child, "close");
   try {
     await t.waitFor(async () => assert.equal((await engineHealth(port, 500))?.pid, child.pid), { timeout: 12_000 });
+    writeFileSync(join(root, "no-worker"), "");
+    assert.equal(await post(port, sibling, buffered), 503);
+    assert.equal(seen.length, 0);
+    unlinkSync(join(root, "no-worker"));
     const send = () => post(port, ctx.threadId, streamed, ctx.turnId);
     const blocked = send();
     blocked.catch(() => {});
@@ -104,6 +112,18 @@ test("a blocked rollout leaves health and another managed thread live, then 413 
     assert.equal(await send(), 200);
     assert.equal(seen.length, 4);
     assert(seen[3].equals(seen[2]));
+    writeFileSync(join(root, "no-compression"), "");
+    const large = zstdCompressSync(JSON.stringify({ input: [JSON.parse(image).payload], padding: "x".repeat(4 * 1024 ** 2) }));
+    for (const wire of [buffered, large]) {
+      assert.equal(await post(port, sibling, wire), 200);
+      const selected = seen.at(-1)!;
+      assert(selected.includes("IMG-001") && !selected.includes("base64"));
+      assert.equal(JSON.parse(selected.toString()).padding?.length, wire === large ? 4 * 1024 ** 2 : undefined);
+    }
+    assert.equal(seen.length, 6);
+    unlinkSync(join(root, "no-compression"));
+    assert.equal(await post(port, sibling, buffered), 200);
+    assert(seen[6].equals(seen[0]));
   } finally {
     writeFileSync(join(root, "release"), "");
     child.kill();

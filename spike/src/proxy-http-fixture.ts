@@ -2,6 +2,8 @@
 // No credentials, real conversations, external TLS connections, or production hooks are used.
 import net from "node:net";
 import tls from "node:tls";
+import { syncBuiltinESMExports } from "node:module";
+import workers from "node:worker_threads";
 import { fileURLToPath } from "node:url";
 
 const upstreamPort = Number(process.env.CAM_TEST_UPSTREAM_PORT);
@@ -35,5 +37,10 @@ const scriptUrl = new URL("../../plugin/src/proxy.ts", import.meta.url);
 const script = fileURLToPath(scriptUrl);
 // CAM_TEST_ENGINE_ARGS: more of the engine's own flags, e.g. --force-http.
 const more = (process.env.CAM_TEST_ENGINE_ARGS ?? "").split(" ").filter(Boolean);
+if (more.includes("--test-no-workers")) {
+  workers.Worker = new Proxy(workers.Worker, { construct() { throw Error("worker startup failed"); } });
+  syncBuiltinESMExports();
+  more.splice(more.indexOf("--test-no-workers"), 1);
+}
 process.argv = [process.execPath, script, "--stay", "--port", process.env.CAM_TEST_PROXY_PORT!, ...more];
 await import(scriptUrl.href);

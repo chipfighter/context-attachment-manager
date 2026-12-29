@@ -7,6 +7,7 @@ import { geminiContents, withContents } from "../../plugin/src/adapters/protocol
 import { safeField } from "../../plugin/src/core/handoff/match.ts";
 import { available, declaration, readHistory, snapshot, type Format, type Json } from "./protocol.ts";
 import { parseCall, toolResult, type Original } from "./tool.ts";
+import { screenshotOmissions, signedThrough } from "../../plugin/src/adapters/protocols/screenshots.ts";
 
 export { parseCall, type Format, type Original };
 export {
@@ -144,6 +145,7 @@ export function createCAM(options: Options = {}): Manager {
         if(!available(format,body))return skip("tool");
         const history=readHistory(format,body);
         if(!history)return skip("unsupported");
+        const through=signedThrough(format,body);
         const staged=new Map<string,Stored>(), ids=new Map<string,string>(), omit=new Set<string>();
         const descriptions=new Map<string,string>(), images:ImageInfo[]=[];
         let added=0;
@@ -163,11 +165,14 @@ export function createCAM(options: Options = {}): Manager {
             staged.set(digest,entry);
           }
           if(!entry || entry.data!==data) return skip("unsupported");
-          ids.set(slot,entry.id);
           if(!fetchedOf) images.push(info(entry));
+          if(through>=0&&(img.msg??-1)<=through)continue;
+          ids.set(slot,entry.id);
           if(entry.description) descriptions.set(slot,entry.description);
           if(turn<history.turns && !keep.has(entry.id)) omit.add(slot);
         }
+        for (const slot of screenshotOmissions(format,body,history.images,history.turns,
+          img=>ids.has(img.key)&&!keep.has(ids.get(img.key)!))) omit.add(slot);
         const out=history.rewrite(ids,omit,lang,descriptions);
         // No partial publication on a failed batch or unsupported write.
         for(const [digest,entry] of staged) {

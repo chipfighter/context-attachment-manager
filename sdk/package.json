@@ -1,6 +1,6 @@
 {
   "name": "@context-attachment-manager/sdk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Manage image history and optionally connect Node.js agents to shared multimodal projects on this computer.",
   "license": "MIT",
   "repository": {

@@ -263,6 +263,18 @@ bad_store.index_file.write_text("{not valid json", encoding="utf-8")
 assert rewrite_llm_request(t2, session_id="s-damaged", api_mode="chat_completions", cache_root=cache_root) is None
 assert "error" in json.loads(fetch_images("s-damaged", ["IMG-001"], cache_root))
 
+# A new, empty image directory is valid. Losing its index after a write
+# must never cause an old placeholder to return an unrelated image.
+lost = offload.SessionImageStore(cache_root, "lost-index")
+lost.images_dir.mkdir(parents=True)
+wrapped = red_b64[:8] + "\r\n" + red_b64[8:]
+assert lost.remember(wrapped, "image/png", 1)["id"] == "IMG-001"
+assert lost.lookup("IMG-001")[1] == wrapped
+lost.index_file.unlink()
+assert rewrite_llm_request(t2, session_id="lost-index", api_mode="chat_completions", cache_root=cache_root) is None
+assert not lost.index_file.exists()
+assert "error" in json.loads(fetch_images("lost-index", ["IMG-001"], cache_root))
+
 # 7. Image header dimensions (PNG, GIF, JPEG, WEBP VP8X)
 assert image_dimensions(red_b64) == (4, 6)
 gif_bytes = b"GIF89a" + struct.pack("<HH", 12, 8) + b"\x00\x00\x00"
@@ -291,6 +303,187 @@ assert mw_out is not None and "request" in mw_out
 tool_out = registered_tools["cam_view_image"]["handler"]({"ids": ["IMG-001"]}, session_id="s-ctx")
 assert isinstance(tool_out, dict) and tool_out.get("_multimodal") is True
 assert tool_out["content"][1]["image_url"]["url"] == f"data:image/png;base64,{red_b64}"
+
+# A Windows application profile can leave fewer than 100 characters for
+# the session and the digest. The configured directory must still work.
+deep_root = cache_root / ("nested-" * 18) / ("depth-" * 11)
+assert rewrite_llm_request(t2, session_id="deep", api_mode="chat_completions", cache_root=deep_root)
+assert fetch_images("deep", ["IMG-001"], deep_root)["content"][1] == DATA_URL(red_b64)
+
+# 9. Replay identical histories in each wire format. Messages tool results
+# must stay ahead of every other user block, including CAM's own note.
+mark = {"type": "ephemeral", "ttl": "1h"}
+for api, tools in [("chat_completions", CHAT_TOOL), ("codex_responses", resp_tools), ("anthropic_messages", ant_tools)]:
+    responses = api == "codex_responses"
+    messages = api == "anthropic_messages"
+    field = "input" if responses else "messages"
+    sid = "long-" + api
+
+    def run(items, **extra):
+        req = {field: items, "tools": tools, **extra}
+        untouched = json.dumps(req)
+        out = rewrite_llm_request(req, session_id=sid, api_mode=api, cache_root=cache_root)
+        assert json.dumps(req) == untouched
+        return (out or req)[field]
+
+    def text(s):
+        return {"type": "input_text" if responses else "text", "text": s}
+
+    def img(raw=red_b64):
+        if messages:
+            part = ant_img(raw)
+        elif responses:
+            part = {"type": "input_image", "image_url": "data:image/png;base64," + raw}
+        else:
+            part = DATA_URL(raw)
+        return {**part, "cache_control": mark}
+
+    def user(*blocks):
+        return {"role": "user", "content": list(blocks)}
+
+    def step(num, size=1, name="screenshot", parts=None):
+        ids = [f"call-{num}-{i}" for i in range(size)]
+        parts = parts if parts is not None else [text("frame"), img()]
+        if messages:
+            return [{"role": "assistant", "content": [
+                {"type": "tool_use", "id": key, "name": name, "input": {}} for key in ids]},
+                user(*[{"type": "tool_result", "tool_use_id": key, "content": parts} for key in ids])]
+        if responses:
+            return [*[{"type": "function_call", "name": name, "call_id": key, "arguments": "{}"} for key in ids],
+                    *[{"type": "function_call_output", "call_id": key, "output": parts} for key in ids]]
+        return [{"role": "assistant", "tool_calls": [{"type": "function", "id": key,
+                  "function": {"name": name, "arguments": "{}"}} for key in ids]},
+                *[{"role": "tool", "tool_call_id": key, "content": parts} for key in ids]]
+
+    def frames(n, start=0):
+        return [item for i in range(start, start+n) for item in step(i)]
+
+    def count(items):
+        return json.dumps(items).count(red_b64)
+
+    def result(item):
+        return item["content"][0]["content"] if messages else item["output" if responses else "content"]
+
+    long_text = text("x" * 16384)
+    first = user(long_text, img())
+    prompt = user(text("inspect"))
+    split = [first, {"role": "assistant", "content": "ok"}, user(img(blue_b64)), user(img(green_b64)), prompt]
+    out = run(split)
+    assert out[0]["content"][0] == long_text and out[1:] == split[1:], api
+    assert out[0]["content"][1] == text(offload.AUTO_NOTE)
+    assert out[0]["content"][2]["cache_control"] == mark
+    assert count(out) == 0
+    for tail in [split[2:4], [prompt, *split[2:4]]]:
+        assert run([*split[:2], *tail]) == [*out[:2], *tail]
+        later = run([*split[:2], *tail, split[1], prompt])
+        assert blue_b64 not in json.dumps(later) and green_b64 not in json.dumps(later)
+
+    seq = [prompt, *frames(25)]
+    for n, left in [(14, 14), (15, 5), (24, 14), (25, 5)]:
+        assert count(run(seq[:1+2*n])) == left, (api, n)
+    out = run(seq)
+    assert out == run(seq) == run([*seq, *step(28, name="status", parts=[text("ok")])])[:len(seq)]
+    assert run([*seq, prompt])[:41] == out[:41]
+    assert count(run([*seq, prompt])) == 0
+    assert result(out[2])[:2] == [text("frame"), text(offload.AUTO_NOTE)]
+    assert result(out[2])[2]["cache_control"] == mark
+    assert fetch_images(sid, ["IMG-001"], cache_root)["content"][1] == DATA_URL(red_b64)
+    assert run(seq, tool_choice="none") == seq
+    assert run(seq, tool_choice={"type": "unknown"}) == seq
+    assert run(seq, tools=[]) == seq
+    assert run(seq, tools=tools * 2) == seq
+    assert run(seq[1:]) == seq[1:]
+
+    def declared(schema):
+        tool = json.loads(json.dumps(tools[0]))
+        fn = tool.get("function", tool)
+        fn["input_schema" if messages else "parameters"] = schema
+        return [tool]
+
+    valid = pkg.CAM_VIEW_IMAGE_SCHEMA["parameters"]
+    assert run([first, prompt], tools=declared(valid)) != [first, prompt]
+    for conflict in [{"properties": {"path": {"type": "string"}}, "additionalProperties": False},
+                     {**valid, "required": ["ids", "path"]},
+                     {**valid, "not": {"required": ["ids"]}},
+                     {"properties": {"ids": {"type": "array", "items": {"type": "string", "enum": ["IMG-998"]}}}},
+                     {"properties": {"ids": {"type": "string"}}},
+                     {"properties": {"ids": {"type": "array", "items": {"type": "integer"}}}}]:
+        assert run([first, prompt], tools=declared(conflict)) == [first, prompt]
+    if responses:
+        assert run(seq, previous_response_id="resp") == seq
+        assert run(seq, conversation="conv") == seq
+        edit = {"type": "custom_tool_call", "call_id": "edit", "name": "edit", "input": "x"}
+        done = {"type": "custom_tool_call_output", "call_id": "edit", "output": "ok"}
+        for middle in [[], [{"type": "reasoning", "summary": []}]]:
+            grouped = [prompt, edit, *middle, *step(16), done, *frames(14)]
+            assert run(grouped) == grouped
+
+    # Image ten is one of three simultaneous results: retire twelve only
+    # when there are at least five further screenshots.
+    parallel = [prompt, *frames(9), *step(9, size=3), *frames(4, start=10)]
+    assert run(parallel) == parallel
+    assert count(run([*parallel, *step(14)])) == 5
+    multi = [prompt, *frames(9), *step(9, parts=[img(), img()]), *frames(5, start=10)]
+    assert count(run(multi)) == 5
+
+    # A missing result, duplicate ID, failed result, retrieval, unsupported
+    # content, or a different tool cannot push a fourteen-image turn over the edge.
+    baseline = [prompt, *frames(14)]
+    for flag in ["partial", "isError", "willContinue", "will_continue", "partial_args"]:
+        partial = step(15, size=2)
+        (partial[-1]["content"][0] if messages else partial[-1])[flag] = True
+        assert run([*baseline, *partial]) == [*baseline, *partial]
+    for tag in [{"timestamp_seconds": 3}, {"timestamp_seconds": 0}, {"timestampSeconds": 0}]:
+        timed = step(15, parts=[{**img(), **tag}])
+        assert run([*baseline, *timed]) == [*baseline, *timed]
+        assert run([prompt, *timed, prompt]) == [prompt, *timed, prompt]
+    audio = {"type": "input_audio", "input_audio": {"data": "AA==", "format": "wav"}}
+    mixed_history = [prompt, *step(22, parts=[img(), audio]), prompt]
+    assert run(mixed_history) == mixed_history
+    bad_data = [user(text("broken"), img("not base64!!")), prompt]
+    index = offload.SessionImageStore(cache_root, sid).index_file
+    before = index.read_bytes()
+    assert run(bad_data) == bad_data and index.read_bytes() == before
+    failed = step(15)
+    (failed[-1]["content"][0] if messages else failed[-1])["is_error"] = True
+    incomplete = step(15, size=2)
+    if messages:
+        incomplete[-1]["content"].pop()
+    else:
+        incomplete.pop()
+    fetched = [text("[Image IMG-001 fetched original | turn 1 | 4x6]"), img()]
+    for extra in [step(0), failed, incomplete, step(15)[-1:], step(15, name="view_image"),
+                  step(15, name="cam_view_image"), step(15, name="generate_image"),
+                  step(15, parts=fetched), step(15, parts=[img(), {"type": "unsupported"}]),
+                  step(15, parts=[img(red_b64 + "!")])]:
+        trial = [*baseline, *extra]
+        assert run(trial) == trial, api
+    active = [prompt, *step(99, name="cam_view_image", parts=fetched), *frames(15)]
+    assert run(active)[:3] == active[:3]
+    assert result(run([*active, prompt])[2])[1]["cache_control"] == mark
+
+    if messages:
+        # A later independent turn is still eligible after the frozen prefix.
+        for protected in [{"type": "thinking", "thinking": "...", "signature": "sig"},
+                          {"type": "redacted_thinking", "data": "hidden"}]:
+            frozen = [first, {"role": "assistant", "content": [protected, text("done")]}]
+            assert run([*frozen, first, prompt]) == [*frozen, *run([first, prompt])]
+            assert run([*frozen, *seq]) == [*frozen, *run(seq)]
+        mixed = [prompt, *step(0)]
+        mixed[-1]["content"].append(img(blue_b64))
+        mixed[-1]["content"][0]["cache_control"] = mark
+        mixed_out = run([*mixed, prompt])
+        assert mixed_out[2]["content"][0]["cache_control"] == mark
+        assert result(mixed_out[2])[1] == text(offload.AUTO_NOTE)
+        assert blue_b64 not in json.dumps(mixed_out)
+
+    # Do not advertise a damaged original or use it to reach the batch size.
+    store = offload.SessionImageStore(cache_root, sid)
+    blob = store.images_dir / offload.hashlib.sha256(red_b64.encode()).hexdigest()
+    blob.write_text(blue_b64, encoding="ascii")
+    assert run(seq) == seq and run([first, prompt]) == [first, prompt]
+    assert "error" in json.loads(fetch_images(sid, ["IMG-001"], cache_root))
+
 print("HERMES_PY_OK")
 `;
 
@@ -309,9 +502,10 @@ test("hermes plugin: rewrites chat/responses/anthropic requests, isolates sessio
 
   const run = spawnSync(
     py.cmd,
-    [...py.prefix, "-c", PY_TEST_SCRIPT, HERMES_ADAPTER_DIR, cache, red, blue, green],
-    { encoding: "utf8", windowsHide: true, timeout: 15_000, env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } },
+    [...py.prefix, "-", HERMES_ADAPTER_DIR, cache, red, blue, green],
+    { input: PY_TEST_SCRIPT, encoding: "utf8", windowsHide: true, timeout: 30_000, env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } },
   );
+  assert.ifError(run.error);
   assert.equal(run.status, 0, `Python test failed:\nSTDOUT:\n${run.stdout}\nSTDERR:\n${run.stderr}`);
   assert.match(run.stdout, /HERMES_PY_OK/);
 });

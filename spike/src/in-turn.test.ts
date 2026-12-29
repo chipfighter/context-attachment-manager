@@ -88,8 +88,30 @@ function batchSession(platform: "codex" | "claude") {
     });
     return { sent, body: body.body, report: body.report };
   }
-  return { batch, send, select, close: () => rmSync(home, { recursive: true, force: true }) };
+  const nextClaudeTurn = () => { t.assistant(text("Done")); t.prompt("Continue"); };
+  return { batch, send, select, nextClaudeTurn, close: () => rmSync(home, { recursive: true, force: true }) };
 }
+
+test("Claude: numbered screenshot batches stay at their first positions on rollover and a new turn", ctx => {
+  const s = batchSession("claude");
+  ctx.after(s.close);
+  let prefix: Json[] = [];
+  for (let n = 1; n <= 35; n++) {
+    s.batch(1);
+    if (n < 15 || n % 10 !== 5) continue;
+    const { sent, body } = s.send();
+    assert.equal(sent.length, 5);
+    const messages = JSON.parse(body.toString()).messages;
+    assert.deepEqual(messages.slice(0, prefix.length), prefix);
+    const cut = messages.findIndex((m: Json) => JSON.stringify(m).includes(sent[0]));
+    assert(cut > 2 * (n - 5));
+    prefix = messages.slice(0, cut);
+  }
+  s.nextClaudeTurn();
+  const next = s.send();
+  assert.equal(next.sent.length, 0);
+  assert.deepEqual(JSON.parse(next.body.toString()).messages.slice(0, prefix.length), prefix);
+});
 
 for (const platform of ["codex", "claude"] as const) {
   test(`${platform}: all 16 frames and both audio plots reach the model on first send and retry`, ctx => {
@@ -219,7 +241,7 @@ test("without action groups: the newest five stay, the older tool images go in b
   assert.equal(autoChoice(later, later.turns, {}, true).leaveOut.size, 18);
 });
 
-test("Claude: the older screenshots of this turn go out as placeholders saying 本轮, the newest as originals", () => {
+test("Claude: earlier screenshots show their stable turn number, the newest stay inline", () => {
   const { t, shots } = screenshots(15);
   const home = mkdtempSync(join(tmpdir(), "cam-in-turn-"));
   const dir = mkdtempSync(join(tmpdir(), "cam-in-turn-sel-"));
@@ -242,7 +264,7 @@ test("Claude: the older screenshots of this turn go out as placeholders saying �
   const blocks = sent.flatMap((message) => (Array.isArray(message.content) ? message.content : [])).flatMap((block: Json) => (block.type === "tool_result" ? block.content : [block]));
   const placeholders = blocks.filter((block: Json) => block.type === "text" && /^\[图片 IMG-\d+ 已省略/.test(block.text));
   assert.equal(placeholders.length, 10);
-  assert.match(placeholders[0].text, /^\[图片 IMG-003 已省略｜未命名｜工具结果里的图片｜本轮｜6×4\]/);
+  assert.match(placeholders[0].text, /^\[图片 IMG-003 已省略｜未命名｜工具结果里的图片｜第 1 轮｜6×4\]/);
   assert.equal(blocks.filter((block: Json) => block.type === "image").length, 7, "the upload, the file read and five screenshots");
   assert.deepEqual(out.report.replaced.map((entry: Json) => entry.id), Array.from({ length: 10 }, (_, at) => `IMG-${String(at + 3).padStart(3, "0")}`));
   // One note for the batch, after the last tool result holding one of them, naming all ten.

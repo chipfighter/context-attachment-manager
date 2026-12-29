@@ -2,13 +2,15 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempDisposableSync } from "node:fs";
+import { mkdtempDisposableSync, realpathSync } from "node:fs";
 import http from "node:http";
 import http2 from "node:http2";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
+import { setTimeout as sleep } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
+import { readRequestStats } from "../../plugin/src/core/request-stats.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { engineTestPort } from "./proxy-test-ports.ts";
 import { assistant, line, red, startThread, THREAD, turn, upload } from "./testfixtures.ts";
@@ -21,11 +23,12 @@ const resets = { internal: NGHTTP2_INTERNAL_ERROR, calm: NGHTTP2_ENHANCE_YOUR_CA
 type Outcome = keyof typeof resets | 200 | 413 | 503;
 type Item = Record<string, any>;
 type Sent = { version: string; input: Item[]; connection?: number };
-const notices = (sent: Sent) => sent.input.filter(item => item.role === "developer");
 const image = red.toString("base64");
 
 async function fixture(t: TestContext) {
-  const tmp = mkdtempDisposableSync(join(tmpdir(), "cam-recovery-"));
+  // Handoff requires a canonical home. On macOS TMPDIR can start at
+  // /var, which resolves to /private/var and fails the ownership check.
+  const tmp = mkdtempDisposableSync(join(realpathSync.native(tmpdir()), "cam-recovery-"));
   const root = tmp.path;
   const seen: Sent[] = [];
   let outcome: Outcome | ((stream: http2.ServerHttp2Stream) => void) = 200;
@@ -98,7 +101,7 @@ async function fixture(t: TestContext) {
   });
 
   let sequence = 0;
-  return function thread(unchecked = false) {
+  return function thread(mode: "auto" | "manual" | "handoff" = "auto") {
     const threadId = THREAD.slice(0, -4) + String(++sequence).padStart(4, "0");
     const previous = "01a0d301-0000-7000-8000-00000000aaaa";
     const id = "01a0d301-0000-7000-8000-00000000bbbb";
@@ -107,9 +110,12 @@ async function fixture(t: TestContext) {
     const reply = assistant("Reviewed.", previous);
     const prompt = line("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: "Summarize." }],
       internal_chat_message_metadata_passthrough: { turn_id: id, content_item_kinds: ["user.text"] } });
-    startThread(join(root, "sessions"), threadId, { source: "cli" }, 0, begin(previous) + picture + reply + begin(id) + prompt);
+    // A matching synthetic owner takes the main-thread path for handoff checks.
+    // The ordinary requests have no authorization header and go to a worker.
+    const owner = mode === "handoff" ? { creator_user_id: "offline", creator_account_id: "synthetic", cwd: root } : {};
+    startThread(join(root, "sessions"), threadId, { source: "cli", ...owner }, 0, begin(previous) + picture + reply + begin(id) + prompt);
     const at = "2026-01-01T00:00:00Z";
-    writeSelection(unchecked
+    writeSelection(mode === "manual"
       ? { threadId, auto: false, unchecked: { "msg_1#0": { id: "IMG-001", at } } }
       : { threadId, auto: true, autoSince: at, unchecked: {} }, join(root, "selection"));
     const input = [picture, reply, prompt].map(record => JSON.parse(record).payload);
@@ -128,6 +134,7 @@ async function fixture(t: TestContext) {
     }
     const newPost = () => http.request({ host: "127.0.0.1", port, path, method: "POST", agent: false, headers: {
       "content-type": "application/json", "chatgpt-account-id": "synthetic",
+      ...(mode === "handoff" ? { authorization: "Bearer offline" } : {}),
       "x-codex-turn-metadata": metadata,
     } });
     async function holdProbe() {
@@ -148,9 +155,17 @@ async function fixture(t: TestContext) {
         return seen[before];
       };
     }
-    async function post(result: Outcome | "abort") {
-      const before = seen.length;
+    async function post(result: Outcome | "abort", duringUpload?: () => Promise<void>) {
       const request = newPost();
+      if (duringUpload) {
+        // Ensure the proxy has accepted the headers before changing link state.
+        const ready = once(request, "continue");
+        request.setHeader("expect", "100-continue");
+        request.flushHeaders();
+        await ready;
+        await duringUpload();
+      }
+      const before = seen.length;
       if (result === "abort") {
         request.once("error", () => {});
         const closed = new Promise<number>(resolve => {
@@ -179,29 +194,103 @@ async function fixture(t: TestContext) {
       child.send(ms);
       await ack;
     }
-    return { post, upgrade, input, advance, holdProbe };
+    async function cutResponse(cancel = false) {
+      const before = seen.length;
+      const request = newPost();
+      const pending = once(request, "response");
+      const sent = new Promise<http2.ServerHttp2Stream>(resolve => {
+        outcome = stream => {
+          stream.respond({ ":status": 200, "content-type": "text/event-stream", "content-length": "1000" });
+          stream.write("data: partial\n\n");
+          resolve(stream);
+        };
+      });
+      request.end(body);
+      const [response] = await pending as [http.IncomingMessage];
+      const stream = await sent;
+      const read = buffer(response);
+      const interrupted = assert.rejects(read);
+      if (cancel) {
+        const closed = new Promise<void>(resolve => stream.once("close", resolve));
+        response.destroy();
+        await closed;
+      } else stream.close(NGHTTP2_INTERNAL_ERROR);
+      await interrupted;
+      assert.equal(seen.length, before + 1);
+      return seen[before];
+    }
+    async function retireDuringResponse() {
+      const before = seen.length;
+      const request = newPost();
+      const pending = once(request, "response");
+      const sent = new Promise<http2.ServerHttp2Stream>(resolve => {
+        outcome = stream => {
+          stream.respond({ ":status": 200, "content-type": "text/event-stream" });
+          stream.write("start\n");
+          resolve(stream);
+        };
+      });
+      request.end(body);
+      const [response] = await pending as [http.IncomingMessage];
+      const stream = await sent;
+      const chunks = response[Symbol.asyncIterator]();
+      assert.equal((await chunks.next()).value.toString(), "start\n");
+      const retire = http.request({ host: "127.0.0.1", port, path: "/__cam/retire", method: "POST", agent: false });
+      const retired = once(retire, "response");
+      retire.end();
+      const [ack] = await retired as [http.IncomingMessage];
+      assert.equal(JSON.parse((await buffer(ack)).toString()).pid, child.pid);
+      await advance(9 * 60_000);
+      stream.write("progress\n");
+      assert.equal((await chunks.next()).value.toString(), "progress\n");
+      await advance(2 * 60_000);
+      await sleep(600); // Allow two retirement sweeps after the old absolute deadline.
+      assert.equal(child.exitCode, null);
+      stream.end("end\n");
+      assert.equal((await chunks.next()).value.toString(), "end\n");
+      assert.ok((await chunks.next()).done);
+      assert.equal(seen.length, before + 1);
+      await exit;
+      assert.equal(child.exitCode, 0);
+    }
+    function usedWorker() {
+      const entry = readRequestStats(threadId, join(root, "state", "requests"))?.lastHttp;
+      assert.ok(entry);
+      return typeof entry.workerMs === "number";
+    }
+    return { post, upgrade, advance, holdProbe, cutResponse, retireDuringResponse, usedWorker };
   };
 }
 
-function automatic(sent: Sent) {
-  assert.equal(sent.version, "2");
-  assert(!JSON.stringify(sent.input).includes(image), "previous image should be omitted");
-  assert.match(JSON.stringify(sent.input), /IMG-001/);
-  assert.doesNotMatch(JSON.stringify(notices(sent)), /CAM status update|CAM 状态通知/);
+function automatic(sent: Sent, version = "2") {
+  assert.equal(sent.version, version);
+  const input = JSON.stringify(sent.input);
+  assert(!input.includes(image), "previous image should be omitted");
+  assert.match(input, /IMG-001/);
+  assert.match(input, /cam_view_image/);
 }
 
-function recovery(sent: Sent, original: Item[]) {
-  assert.equal(sent.version, "1.1");
-  assert.deepEqual(sent.input.filter(item => item.role !== "developer"), original, "automatic rewriting should be suspended");
-  const notes = notices(sent);
-  assert.equal(notes.length, 1);
-  assert.equal(notes[0].type, "message");
-  assert.match(notes[0].content[0].text, /CAM/);
-  return notes[0];
-}
+test("engine replacement drains a progressing response past ten minutes", { timeout: 20000 }, async t => {
+  const thread = await fixture(t);
+  await thread().retireDuringResponse();
+});
 
 test("Codex HTTP recovery across fresh client attempts", { timeout: 30000 }, async t => {
   const thread = await fixture(t);
+  await t.test("a cut after 200 changes the next connection without replaying the request or changing selection", async () => {
+    const { post, cutResponse } = thread();
+    const cancelled = await cutResponse(true);
+    const first = await cutResponse();
+    assert.equal(first.connection, cancelled.connection);
+    automatic(first);
+    const second = await cutResponse();
+    assert.notEqual(first.connection, second.connection);
+    automatic(second);
+    const next = await post(200);
+    assert.equal(next.version, "1.1");
+    assert.deepEqual(next.input, first.input);
+    assert.equal((await thread().post(200)).connection, first.connection);
+  });
   await t.test("a protocol reset bypasses only this thread's old connection and reuses a healthy replacement", async () => {
     const { post } = thread();
     const original = await post("protocol");
@@ -262,29 +351,43 @@ test("Codex HTTP recovery across fresh client attempts", { timeout: 30000 }, asy
     automatic(await post(200));
   });
   await t.test("fast recovery preserves manual exclusions", async () => {
-    const { post } = thread(true);
+    const { post } = thread("manual");
     for (const result of ["protocol", "protocol", 200] as const) {
       const sent = await post(result);
       assert.equal(sent.version, result === 200 ? "1.1" : "2");
       assert(!JSON.stringify(sent.input).includes(image));
       assert.match(JSON.stringify(sent.input), /IMG-001/);
-      assert.doesNotMatch(JSON.stringify(notices(sent)), /CAM status update|CAM 状态通知/);
     }
   });
-  await t.test("three pre-header resets switch only this thread and notify once after completion", async () => {
-    const { post, upgrade, input } = thread();
-    for (let i = 0; i < 3; i++) automatic(await post("internal"));
+  await t.test("three pre-header resets switch only this thread and preserve its managed input immediately", async () => {
+    const { post, upgrade, advance, usedWorker } = thread();
+    const first = await post("internal");
+    automatic(first);
+    for (let i = 1; i < 3; i++) automatic(await post("internal"));
     await upgrade();
     automatic(await thread().post(200));
-    recovery(await post(200), input);
-    assert.equal(notices(await post(200)).length, 0);
+    for (const status of [200, 503, 413, 200] as const) {
+      const sent = await post(status);
+      automatic(sent, "1.1");
+      assert.deepEqual(sent.input, first.input);
+    }
+    assert.equal(usedWorker(), true);
+    await advance(121_000);
+    const next = await post(200);
+    automatic(next);
+    assert.deepEqual(next.input, first.input);
   });
-  await t.test("ENHANCE_YOUR_CALM also qualifies and a failed recovery keeps the notice pending", async () => {
-    const { post, input } = thread();
-    for (let i = 0; i < 3; i++) automatic(await post("calm"));
-    const first = recovery(await post(503), input);
-    assert.deepEqual(recovery(await post(200), input), first);
-    assert.equal(notices(await post(200)).length, 0);
+  await t.test("main-thread selection survives ENHANCE_YOUR_CALM, 503 and 413 on isolated connections", async () => {
+    const { post, usedWorker } = thread("handoff");
+    const first = await post("calm");
+    automatic(first);
+    for (let i = 1; i < 3; i++) automatic(await post("calm"));
+    for (const status of [503, 413, 200] as const) {
+      const sent = await post(status);
+      automatic(sent, "1.1");
+      assert.deepEqual(sent.input, first.input);
+    }
+    assert.equal(usedWorker(), false);
   });
   await t.test("upstream 503 responses, cancelled streams and interrupted streaks do not trigger recovery", async () => {
     const { post } = thread();
@@ -297,20 +400,30 @@ test("Codex HTTP recovery across fresh client attempts", { timeout: 30000 }, asy
     }
   });
   await t.test("manual omissions stay private even after transport failures", async () => {
-    const { post } = thread(true);
-    for (const result of ["internal", "calm", "internal", 200] as const) {
-      const input = JSON.stringify((await post(result)).input);
-      assert(!input.includes(image));
-      assert.match(input, /IMG-001/);
+    const { post, advance } = thread("manual");
+    const first = await post("internal");
+    assert(!JSON.stringify(first.input).includes(image));
+    assert.match(JSON.stringify(first.input), /IMG-001/);
+    for (const result of ["calm", "internal", 413, 200] as const) {
+      const sent = await post(result);
+      assert.equal(sent.version, typeof result === "number" ? "1.1" : "2");
+      assert.deepEqual(sent.input, first.input);
     }
+    await advance(121_000);
+    const next = await post(200);
+    assert.equal(next.version, "2");
+    assert.deepEqual(next.input, first.input);
   });
-  await t.test("a 413 during the pause restores size reductions on the next client request", async () => {
-    const { post, input } = thread();
-    for (let i = 0; i < 3; i++) automatic(await post("calm"));
-    recovery(await post(413), input);
-    const smaller = await post(200);
-    assert.equal(smaller.version, "1.1");
-    assert(!JSON.stringify(smaller.input).includes(image));
-    assert.match(JSON.stringify(smaller.input), /IMG-001/);
+  await t.test("isolation starts and expires at dispatch even when the upload began earlier", async () => {
+    const { post, advance } = thread();
+    const first = await post("internal");
+    automatic(first);
+    automatic(await post("internal"));
+    const isolated = await post(200, async () => { automatic(await post("internal")); });
+    automatic(isolated, "1.1");
+    assert.deepEqual(isolated.input, first.input);
+    const expired = await post(200, () => advance(121_000));
+    automatic(expired);
+    assert.deepEqual(expired.input, first.input);
   });
 });

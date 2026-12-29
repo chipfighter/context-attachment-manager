@@ -20,6 +20,8 @@ type Append = { file: string; line: string };
 export type ReplayReceipt = { images?: Append; history?: Append };
 export type ReplayBudget = {
   dir: string; limit: number; group?: "ws" | "replay";
+  // Hard HTTP bound, independent of the preferred replay target.
+  ingressLimit?: number;
   // Fixed additions inserted after position-sensitive edits.
   reservedBytes?: number;
   // The bridge has the final serialized frame and can request an exact
@@ -75,6 +77,15 @@ export class ReplayPressure {
       },
     };
   }
+}
+
+// A rejection at this position sets the preferred target. Client metadata
+// can grow even when the history is identical. The smallest verified HTTP
+// replay must shrink the current request and respect its hard ceiling.
+export function retryReplayLimit(budget: ReplayBudget, pressure?: { strikes:number }) {
+  const hard = budget.ingressLimit;
+  if (!pressure?.strikes || budget.group === "ws" || !hard || !Number.isSafeInteger(hard) || hard < 1) return budget.limit;
+  return hard;
 }
 
 // Target the size of a managed WS input on either transport. A lower known
@@ -149,12 +160,14 @@ function actions(index: ThreadIndex, input: Json[], refs: ImageRef[], pinned: Se
       const ref = originals[n];
       if (ref.key !== image.key || ref.mime !== image.mime || ref.contentId !== image.contentId ||
           ref.part !== image.part || ref.base64Chars !== image.base64Chars || ref.kind !== image.kind) return;
-      if (image.kind !== "tool" || image.source !== "tool" || image.turn !== turn ||
+      if (index.nativeVideoKeys?.has(image.key) || image.kind !== "tool" || image.source !== "tool" || image.turn !== turn ||
           !image.replaceable || !image.base64Chars || image.fetchedId || ref.fetchedId || pinned?.[image.key]) eligible = false;
       current.push(image);
     }
     if (open.size) continue;
-    if (current.some(im => im.kind === "tool" && im.turn === turn)) {
+    // A protected frame locks its entire action. It cannot by itself
+    // advance the screenshot window and displace the latest still.
+    if (current.some(im => im.kind === "tool" && im.turn === turn && !index.nativeVideoKeys?.has(im.key))) {
       chain = digest([chain, current.map(im => [im.item, im.key, im.id, im.mime, im.contentId])]);
       groups.push({ images: current, token: chain, eligible });
     }
@@ -251,10 +264,10 @@ export function replayBytes(json: Json, input: Json[], budget: ReplayBudget, sto
   return bytes;
 }
 
-type Render = (cuts: ReadonlyMap<string, number>) => { json: Json; report: Json };
-function fits(budget: ReplayBudget, render: Render, cuts: ReadonlyMap<string, number>) {
-  const { json, report } = render(cuts);
-  if (report.trialOversize) return false;
+type Render = (cuts: ReadonlyMap<string, number>, limit:number) => { json: Json; report: Json };
+function price(budget: ReplayBudget, render: Render, cuts: ReadonlyMap<string, number>) {
+  const { json, report } = render(cuts, budget.limit);
+  if (report.trialOversize) return Infinity;
   if (report.unknown || report.locked?.length) return null;
   let valid = true;
   if (budget.group) {
@@ -265,7 +278,7 @@ function fits(budget: ReplayBudget, render: Render, cuts: ReadonlyMap<string, nu
   const bytes = replayBytes(json, json.input, budget, budget.limit);
   // A grouping conflict alone never authorizes retirement. An independently
   // oversize snapshot may still have a smaller, collision-free solution.
-  return bytes > budget.limit ? false : valid ? true : null;
+  return bytes > budget.limit ? Infinity : valid ? bytes : null;
 }
 
 // Log/copy cuts and emergency replay must agree on
@@ -283,8 +296,8 @@ export function fitReplay(index: ThreadIndex, turn: string, selection: Selection
   if (index.images.length < 2 || !replayTurn(index,turn,selection)) return confirmed;
   const folder = join(budget.dir, "replay");
   const file = receiptFile(folder,index,turn,selection);
-  const configured = budget;
   const pressure = budget.pressure?.bind(index,turn,selection);
+  let fallbackLimit = retryReplayLimit(budget,pressure);
   if (pressure) budget = {...budget,limit:Math.min(budget.limit,pressure.limit),confirmedOnly:false};
   if (budget.confirmedOnly) {
     try { if (!statSync(file,{throwIfNoEntry:false})) return confirmed; }
@@ -349,10 +362,12 @@ export function fitReplay(index: ThreadIndex, turn: string, selection: Selection
       const copy = index.copies.get(r.key);
       return n + (omitted.has(r.key) || variable.has(r.key) || folded?.has(r.key) || (copy && copy.turn !== index.turns) ? 0 : r.base64Chars);
     },budget.reservedBytes ?? 0) + restored.reduce((n,r) => n + (variable.has(r.key) ? 0 : r.base64Chars),0);
-    if (required >= configured.limit) return;
+    if (required >= fallbackLimit) return;
     if (!priced) {
-      const fitsNow = fits(budget,render,confirmed);
-      if (fitsNow !== false) return confirmed;
+      const current = price({...budget,limit:fallbackLimit},render,confirmed);
+      if (current === null || current <= budget.limit) return confirmed;
+      // The fallback must still shrink a request the client already shortened.
+      fallbackLimit = Math.min(fallbackLimit,current-1);
       priced = true;
     }
     const older: Group[] = [];
@@ -365,7 +380,8 @@ export function fitReplay(index: ThreadIndex, turn: string, selection: Selection
     function attempt(drop: Group[], bound=target) {
       const trial = new Map(confirmed);
       for (const g of drop) for (const im of g.images) trial.set(im.key,through);
-      if (!fits(bound,render,trial)) return;
+      const bytes = price(bound,render,trial);
+      if (bytes === null || bytes > bound.limit) return;
       // A compaction can have the very same response-item count as the
       // preceding request. Never apply its decision to a pre-marker retry.
       const line = JSON.stringify([through,groups.at(-1)!.token,drop.map(g => g.token),...(marker ? [marker] : [])]) + "\n";
@@ -378,9 +394,9 @@ export function fitReplay(index: ThreadIndex, turn: string, selection: Selection
     }
     if (pressure) {
       // The smallest body itself may already have been rejected. If
-      // nothing fits the learned hint, use the smallest valid candidate
-      // under the configured bound. Do not revive every old original.
-      smallest = () => minimum(configured);
+      // nothing fits the learned hint, try the smallest verified candidate
+      // under the HTTP ceiling.
+      smallest = () => minimum({...budget,limit:fallbackLimit});
       if (pressure.strikes >= 3 || required >= budget.limit) return;
     }
     // Retain the established five-group behaviour whenever that can work.

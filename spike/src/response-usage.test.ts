@@ -28,6 +28,17 @@ function read(body: string | Buffer, headers = sse, path = responses, step = 13)
   return observer.finish();
 }
 
+test("a completed response cannot supply counts for a conflicting or canceled stream", () => {
+  const opening = (id: string) => packet({ type: "response.created", response: { status: "in_progress", id } });
+  assert.deepEqual(read(opening(response.id) + completed), expected);
+  assert.equal(read(opening("other") + completed), undefined);
+  assert.equal(read(packet({ type: "response.completed", response_id: "other", response })), undefined);
+  for (const status of ["canceled", "cancelled"]) {
+    assert.equal(read(packet({ type: "response." + status }) + completed), undefined);
+    assert.equal(read(packet({ type: "response.in_progress", response: { status } }) + completed), undefined);
+  }
+});
+
 test("WS and HTTP share the explicit Responses counts without copying any other fields", () => {
   assert.deepEqual(completedUsage(response), expected);
   assert.deepEqual(read(JSON.stringify(response), json), expected);
@@ -166,10 +177,15 @@ test("Chat Completions needs a final choice and [DONE] for a streamed usage trai
   const choices = [{ index: 0, finish_reason: "stop" }];
   const body = { object: "chat.completion", usage: counters, choices };
   assert.deepEqual(read(JSON.stringify(body), json, chat), expected);
-  const stop = packet({ object: "chat.completion.chunk", choices, usage: null });
-  const last = packet({ object: "chat.completion.chunk", choices: [], usage: counters });
+  const finish = (id?: unknown) => packet({ object: "chat.completion.chunk", id, choices, usage: null });
+  const trailer = (id?: unknown) => packet({ object: "chat.completion.chunk", id, choices: [], usage: counters });
+  const stop = finish(), last = trailer();
   assert.deepEqual(read(stop + last + done, sse, chat, 1), expected);
+  assert.deepEqual(read(finish("a") + trailer("a") + done, sse, chat, 1), expected);
+  const first = packet({ object: "chat.completion.chunk", id: "a", choices: [{ index: 0 }] });
   for (const body of [stop + last, stop + done, last + done, stop + last + last + done,
+    finish("a") + trailer("b") + done, first + stop + trailer("b") + done,
+    finish("x".repeat(512)) + last + done, stop + trailer(4) + done,
     stop.replace('"stop"', '"length"') + last + done, completed + done])
     assert.equal(read(body, sse, chat), undefined);
   assert.equal(read(JSON.stringify(body), json, responses), undefined);
@@ -186,6 +202,15 @@ test("Messages counts cache reads and writes separately and waits for a final st
   const body = { ...message, stop_reason: "tool_use", usage: { ...counters, output_tokens: 20 } };
   assert.deepEqual(read(JSON.stringify(body), json, messages), counts);
   assert.deepEqual(read(start + packet({ type: "ping" }) + delta + stop, sse, messages), counts);
+  const open = (index: number) => packet({ type: "content_block_start", index, content_block: { type: "text", text: "" } });
+  const part = (index: number) => packet({ type: "content_block_delta", index, delta: { type: "text_delta", text: "private" } });
+  const close = (index: number) => packet({ type: "content_block_stop", index });
+  const blocks = open(0) + part(0) + packet({ type: "ping" }) + part(0) + close(0) + open(1) + close(1);
+  assert.deepEqual(read(start + blocks + delta + stop, sse, messages, 1), counts);
+  for (const broken of [open(0), part(0), close(0), open(0) + part(0), open(0) + close(1),
+    open(0) + part(1) + close(0), open(0) + open(1) + close(1) + close(0),
+    blocks + part(1), blocks + close(1), blocks + open(0) + close(0)])
+    assert.equal(read(start + broken + delta + stop, sse, messages), undefined);
   for (const data of [start, start + delta, start + stop, delta + stop, start + start + delta + stop,
     start + delta + delta + stop, start + delta + stop + stop,
     start + delta.replace("end_turn", "max_tokens") + stop,
@@ -195,4 +220,66 @@ test("Messages counts cache reads and writes separately and waits for a final st
   for (const usage of [{ input_tokens: 5 }, { ...counters, cache_creation_input_tokens: undefined },
     { ...counters, input_tokens: Number.MAX_SAFE_INTEGER }, { ...counters, cache_read_input_tokens: -1 }])
     assert.equal(read(JSON.stringify({ ...body, usage }), json, messages), undefined);
+});
+
+const generate = "/v1beta/models/fixture:generateContent";
+const streamGenerate = "/v1internal:streamGenerateContent";
+const metadata = { promptTokenCount: 812, cachedContentTokenCount: 512, candidatesTokenCount: 34,
+  thoughtsTokenCount: 10, toolUsePromptTokenCount: 4, totalTokenCount: 860 };
+const gemini = {
+  responseId: "private-id", usageMetadata: metadata,
+  candidates: [{ index: 0, finishReason: "STOP", content: { parts: [{ text: "private-answer" }] } }],
+};
+const partial = { responseId: gemini.responseId, candidates: [{ content: { parts: [{ text: "测试 🎧" }] } }],
+  usageMetadata: { promptTokenCount: 812, cachedContentTokenCount: 512, candidatesTokenCount: 3, totalTokenCount: 815 } };
+
+test("Gemini reads the inclusive prompt and explicit candidate count without inferring cache misses", () => {
+  for (const wrap of [(v: unknown) => v, (response: unknown) => ({ response, traceId: "private-trace" })]) {
+    assert.deepEqual(read(JSON.stringify(wrap(gemini)), json, generate, 1), expected);
+    assert.deepEqual(read(packet(wrap(partial)) + packet(wrap(gemini)), sse, streamGenerate, 1), expected);
+    assert.deepEqual(read(JSON.stringify([wrap(partial), wrap(gemini)]), json, streamGenerate), expected);
+    const minimal = { ...gemini, usageMetadata: { promptTokenCount: 812 } };
+    assert.deepEqual(read(JSON.stringify(wrap(minimal)), json, generate), { inputTokens: 812 });
+    assert.deepEqual(read(packet(wrap(partial)) + packet(wrap(minimal)), sse, streamGenerate), { inputTokens: 812 });
+    const zero = { ...gemini, usageMetadata: { promptTokenCount: 812, cachedContentTokenCount: 0 } };
+    assert.deepEqual(read(JSON.stringify(wrap(zero)), json, generate), { inputTokens: 812, cachedTokens: 0 });
+  }
+  assert.equal(responseUsage("/v1internal:countTokens", json), undefined);
+  assert.equal(read(JSON.stringify(gemini), json, responses), undefined);
+});
+
+test("Gemini requires an unambiguous, successful completion with consistent counters", () => {
+  for (const bad of [
+    partial, { ...gemini, error: {} }, { ...gemini, promptFeedback: { blockReason: "SAFETY" } },
+    { ...gemini, candidates: [] }, { ...gemini, candidates: [{ finishReason: "MAX_TOKENS" }] },
+    { ...gemini, candidates: [...gemini.candidates, { index: 1, finishReason: "SAFETY" }] },
+    { response: gemini, error: {} }, { ...gemini, response: gemini }, { response: gemini, usageMetadata: metadata },
+    { response: { ...gemini, error: {} } }, { ...gemini, usageMetadata: { totalTokenCount: 123 } },
+    ...[{ promptTokenCount: -1 }, { cachedContentTokenCount: 813 }, { cachedContentTokenCount: null },
+      { candidatesTokenCount: "34" }, { totalTokenCount: 859 }, { totalTokenCount: 861 }, { thoughtsTokenCount: 2 ** 53 }].map(fields =>
+      ({ ...gemini, usageMetadata: { ...metadata, ...fields } })),
+  ]) {
+    assert.equal(read(JSON.stringify(bad), json, generate), undefined);
+    assert.equal(read(packet(bad), sse, streamGenerate), undefined);
+  }
+  const raw = JSON.stringify(gemini);
+  for (const value of ["1e-999", "511.99999999999999", '1,"cachedContentTokenCount":512']) {
+    const text = raw.replace('"cachedContentTokenCount":512', '"cachedContentTokenCount":' + value);
+    assert.equal(read(text, json, generate), undefined);
+    assert.equal(read(packet(text), sse, streamGenerate), undefined);
+  }
+});
+
+test("Gemini stream observations stop on mismatched envelopes, IDs, counts, errors or incomplete frames", () => {
+  const end = packet(gemini);
+  for (const body of [
+    packet(partial), end.trimEnd(), end + end, end + "data:", end + packet({ error: {} }), packet({ error: {} }) + end,
+    packet({ response: partial }) + end, packet({ ...partial, responseId: "different" }) + end,
+    packet({ ...partial, responseId: "x".repeat(512) }) + end,
+    ...[{ promptTokenCount: 811 }, { cachedContentTokenCount: 0 }, { candidatesTokenCount: 35 }, { thoughtsTokenCount: 11 }].map(fields =>
+      packet({ ...partial, usageMetadata: { ...partial.usageMetadata, ...fields, totalTokenCount: undefined } }) + end),
+    packet({ ...partial, padding: "x".repeat(512 * 1024) }) + end,
+  ]) assert.equal(read(body, sse, streamGenerate, 8192), undefined);
+  for (const text of [JSON.stringify([partial]), JSON.stringify([gemini, gemini]), JSON.stringify([gemini]).slice(0, -1)])
+    assert.equal(read(text, json, streamGenerate), undefined);
 });

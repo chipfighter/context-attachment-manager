@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { rewriteClaudeBody } from "../../plugin/src/adapters/claude/engine.ts";
 import { keepCacheRead, sentPrefixOf, type SentPrefix } from "../../plugin/src/adapters/protocols/anthropic-messages/cache.ts";
+import { newThinkingRecord, type ThinkingRecord } from "../../plugin/src/adapters/protocols/anthropic-messages/thinking.ts";
 import type { Feedback } from "../../plugin/src/core/cache-feedback.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { image, pngA, text, transcript } from "./claude-fixtures.ts";
@@ -48,11 +49,11 @@ function fixture(t:TestContext) {
   }
   select(true);
   let previous:SentPrefix[] = [];
-  function request(messages:Json[],extra:Json={},defer=false) {
+  function request(messages:Json[],extra:Json={},defer=false,thinking:ThinkingRecord|null=null) {
     const body = Buffer.from(JSON.stringify({model:"claude-offline",system:[marked("a"),marked("b")],
       tools:[{name:"Read"}],metadata:{user_id:"offline"},messages,...extra}));
     let commit:Feedback|undefined;
-    const result = rewriteClaudeBody(body,undefined,session,dir,home,{},null,previous,"en",undefined,undefined,
+    const result = rewriteClaudeBody(body,undefined,session,dir,home,{},thinking,previous,"en",undefined,undefined,
       defer,null,cb=>{assert(!commit,"a fallback must not stage another sample");commit=cb;});
     return {result, staged:()=>!!commit, accept(read:number,write?:number) {
       assert(commit && result.prefix);
@@ -79,8 +80,44 @@ function fixture(t:TestContext) {
     const messages = JSON.parse(built.raw!.toString()).messages;
     return {messages,write:!!messages.at(-1).content.at(-1).cache_control,staged:r.staged()};
   }
-  return {one,two,three,select,request,probe};
+  return {one,two,three,changed,select,request,probe};
 }
+
+test("strict signing neither learns nor applies existing cold advice, including deferred attempts", t => {
+  const f = fixture(t);
+  for (const messages of [f.one, f.two, f.three]) f.request(messages).accept(0, 5000);
+  assert(f.probe().write, "control must prefer the terminal write");
+  const strict = { ...newThinkingRecord(), strict: true };
+  assert(!f.request(f.one, {}, false, strict).staged(), "unchanged requests also skip calibration");
+  for (const late of [false, true]) {
+    const record = { ...strict, strict: !late };
+    const r = f.request(f.changed, {}, true, record);
+    record.strict = true;
+    const attempts = r.result.attempts.map(attempt => attempt.materialize(true));
+    const sent = JSON.parse(attempts[0].body.toString()).messages;
+    assert(!sent.at(-1).content.at(-1).cache_control, "strict placement keeps the historical read");
+    assert.deepEqual(sent, f.probe({model: "other"}).messages);
+    assert.deepEqual(JSON.parse(attempts.at(-1)!.body.toString()).messages, f.changed);
+    assert(!r.staged(), "neither initial nor fallback attempts may submit samples");
+  }
+  const unknown = f.request(f.changed, {}, true, { ...strict, edited: true });
+  const first = unknown.result.attempts[0].materialize(true);
+  assert.deepEqual(first.report.thinking, { kept: 0, left: 1 });
+  assert(!first.body.includes("test-signature") && first.body.includes(pngA));
+  assert.deepEqual(JSON.parse(unknown.result.attempts.at(-1)!.body.toString()).messages, f.changed);
+  assert(!unknown.staged());
+});
+
+test("a concurrent signature rejection stops a pending cache sample from training", t => {
+  const f = fixture(t);
+  f.request(f.one).accept(0, 5000);
+  f.request(f.two).accept(0, 5000);
+  const record = newThinkingRecord();
+  const pending = f.request(f.three, {}, false, record);
+  record.strict = true;
+  pending.accept(0, 5000);
+  assert(!f.probe().write);
+});
 
 test("two confirmed Claude misses preserve the last write without touching images, TTLs or thinking",t=>{
   const f = fixture(t);

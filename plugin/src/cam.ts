@@ -330,7 +330,11 @@ async function main(): Promise<void> {
       plugin: { ...pluginStatus(config), version, cached: existsSync(pluginCacheDir(version)) },
       legacyMcpServer: config.split(/\r?\n/).some((line) => line.trim() === MCP_BEGIN),
       dotenv: noProxyStatus(readEnv() ?? ""),
-      engine: health ? { running: true, pid: health.pid, startedAt: health.startedAt, version: health.version ?? null, build: health.build ?? null, sameAsInstalled: health.build === buildOf(join(pluginCacheDir(version), "src")) } : { running: false },
+      engine: health ? {
+        running: true, pid: health.pid, startedAt: health.startedAt, version: health.version ?? null,
+        build: health.build ?? null, sameAsInstalled: health.build === buildOf(join(pluginCacheDir(version), "src")),
+        crashGuard: typeof health.crashGuard === "boolean" ? health.crashGuard : null,
+      } : { running: false },
       codexCli: findCodexCli(),
       // The language the tab's title and the text for the model use, from Codex's language setting and the panel's last
       // report (language.ts).

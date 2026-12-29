@@ -165,6 +165,21 @@ function retiredCount(keys: string[], groups?: Map<string, Batch>, triggers?: Ma
   return out;
 }
 
+// Complete requests without a native rollout supply their own verified
+// action groups. Keep the cutoff identical to the native adapters.
+export function retireScreenshots(actions: readonly string[][]): string[] {
+  const groups = new Map<string, Batch>();
+  for (const keys of actions) {
+    const batch = { compactedAfterUse: false };
+    for (const key of keys) {
+      if (groups.has(key)) return [];
+      groups.set(key, batch);
+    }
+  }
+  const keys = [...groups.keys()];
+  return keys.slice(0, retiredCount(keys, groups));
+}
+
 export function inTurnOut(index: SessionIndex<IndexedImage>, current: number, pinned: Record<string, unknown>, batches?: ToolBatches): string[] {
   const returned = index.images.filter((image) => image.turn === current && eligibleTool(image, pinned));
   if (returned.length < KEEP_IN_TURN + BATCH_IN_TURN) return [];

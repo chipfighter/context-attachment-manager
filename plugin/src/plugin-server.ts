@@ -84,7 +84,7 @@ async function main(): Promise<void> {
     } finally { supervising = false; }
   };
   const superviseOnce = async () => {
-    const result = await ensureEngine({ port: enginePort, client: HOST, codexHome });
+    const result = await ensureEngine({ port: enginePort, client: HOST, codexHome, automatic: true });
     const replaced = result.replaced ? { replacedPid: result.replaced.pid, replacedBuild: result.replaced.build ?? null } : {};
     // v0.12: a busy engine (engine.ts, probeEngine) is noted once, not every round while it lasts.
     const unchanged = result.state === engineState && result.state !== "started" && result.state !== "replaced";

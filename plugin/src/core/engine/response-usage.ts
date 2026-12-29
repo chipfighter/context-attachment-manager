@@ -80,9 +80,8 @@ function whole(format: Format, v: Json): ResponseUsage | undefined {
 
 // JSON.parse silently overwrites duplicate fields. Reject ambiguous objects,
 // including escaped spellings of a key. Skip quoted values without rescanning.
-export function parseResponseObject(text: string): Json {
+function parseDocument(text: string, gemini = false): unknown {
   const value = JSON.parse(text);
-  if (!record(value)) throw Error();
   const stack: Set<string>[] = [];
   const tokens = /[{}"]/g, delimiter = /["\\]/g, colon = /\s*:\s*/y, decimal = /-?\d+[.eE]/y;
   let keys = 0;
@@ -103,20 +102,101 @@ export function parseResponseObject(text: string): Json {
       seen.add(key);
       // Reject fractional/exponent spellings that could round to an integer or zero.
       decimal.lastIndex = colon.lastIndex;
-      if (key.endsWith("_tokens") && decimal.test(text)) throw Error();
+      if ((key.endsWith("_tokens") || (gemini && key.endsWith("TokenCount"))) && decimal.test(text)) throw Error();
     }
   }
   return value;
 }
 
-// Keep only validated numbers between events. A later error, duplicate or
-// unfinished frame cancels the entire observation, even after a completion.
+export function parseResponseObject(text: string): Json {
+  const value = parseDocument(text);
+  if (!record(value)) throw Error();
+  return value;
+}
+
+// Gemini includes cache reads in promptTokenCount. Only report explicit candidate
+// tokens as output. The total can also include thinking and tool-use prompts.
+function geminiEvents(stream: boolean) {
+  let wrapped: boolean | undefined, id: string | undefined, result: ResponseUsage | undefined;
+  const previous: Record<string, number | undefined> = {};
+  function accept(value: unknown) {
+    if (result || !record(value) || !clean(value) || value.status != null || value.type != null) throw Error();
+    const envelope = Object.hasOwn(value, "response");
+    if (wrapped !== undefined && wrapped !== envelope) throw Error();
+    wrapped = envelope;
+    if (envelope && ("candidates" in value || "usageMetadata" in value || "promptFeedback" in value)) throw Error();
+    const v = envelope ? value.response : value;
+    if (!record(v) || !clean(v) || v.status != null || v.type != null || "response" in v ||
+        v.promptFeedback?.blockReason != null) throw Error();
+    for (const key of [value.responseId, v.responseId]) {
+      if (key === undefined) continue;
+      if (typeof key !== "string" || !key.trim() || key.length >= 512 || (id && key !== id)) throw Error();
+      id = key;
+    }
+    // A stream tracks one candidate only. A whole response must finish every candidate.
+    if (!Array.isArray(v.candidates) || !v.candidates.length || (stream && v.candidates.length !== 1)) throw Error();
+    for (const [index, c] of v.candidates.entries()) {
+      if (!record(c) || !clean(c) || (c.index !== undefined && c.index !== index) ||
+          (c.finishReason !== "STOP" && (!stream || c.finishReason !== undefined))) throw Error();
+    }
+    const stopped = v.candidates[0].finishReason === "STOP";
+    if (!stopped && v.usageMetadata === undefined) return;
+    if (!record(v.usageMetadata)) throw Error();
+    const { promptTokenCount: inputTokens, cachedContentTokenCount: cachedTokens, candidatesTokenCount: outputTokens,
+      totalTokenCount, thoughtsTokenCount, toolUsePromptTokenCount } = v.usageMetadata;
+    // Input and cache reads are fixed. Only cumulative generation counters may grow.
+    // Earlier observations constrain the final frame but never supply missing fields.
+    for (const [key, n] of Object.entries({ inputTokens, cachedTokens, outputTokens, thoughtsTokenCount,
+      toolUsePromptTokenCount, totalTokenCount })) {
+      if (n === undefined) continue;
+      const fixed = key === "inputTokens" || key === "cachedTokens";
+      if (!count(n) || (previous[key] !== undefined && (fixed ? n !== previous[key] : n < previous[key]))) throw Error();
+      previous[key] = n;
+    }
+    if (!count(inputTokens) || (previous.cachedTokens !== undefined && previous.cachedTokens > inputTokens)) throw Error();
+    const minimum = inputTokens + (previous.outputTokens ?? 0) + (previous.thoughtsTokenCount ?? 0) +
+      (previous.toolUsePromptTokenCount ?? 0);
+    const complete = outputTokens !== undefined && thoughtsTokenCount !== undefined && toolUsePromptTokenCount !== undefined;
+    if (!count(minimum) || (totalTokenCount !== undefined &&
+        (complete ? totalTokenCount !== minimum : totalTokenCount < minimum))) throw Error();
+    if (!stopped) return;
+    result = { inputTokens };
+    if (cachedTokens !== undefined) result.cachedTokens = cachedTokens;
+    if (outputTokens !== undefined) result.outputTokens = outputTokens;
+  }
+  return {
+    accept(event: string, data: string) {
+      if (!stream || event) throw Error();
+      accept(parseDocument(data, true));
+    },
+    document(text: string) {
+      const value = parseDocument(text, true);
+      if (stream && Array.isArray(value)) {
+        for (const frame of value) accept(frame);
+      } else accept(value);
+      return result;
+    },
+    finish: () => result,
+  };
+}
+
+// A bounded response ID is used only while validating this stream. Only
+// numbers leave the observer. Errors or contradictory events cancel it.
 class Events {
   result?: ResponseUsage;
   start?: ResponseUsage;
+  private responseId?: string;
+  private blockIndex = 0;
+  private blockOpen = false;
   created = false;
   chatStopped = false;
   done = false;
+
+  private matchId(id: unknown) {
+    if (id == null) return;
+    if (typeof id !== "string" || !id.length || id.length >= 512 || (this.responseId && id !== this.responseId)) throw Error();
+    this.responseId = id;
+  }
 
   accept(format: Format, event: string, data: string) {
     if (this.done) throw Error();
@@ -129,8 +209,10 @@ class Events {
     if (!clean(v) || (event && event !== v.type) || (v.status != null && v.status !== "completed")) throw Error();
     if (format === "responses") {
       if (this.result || typeof v.type !== "string" || !v.type.startsWith("response.") ||
-          ["response.failed", "response.incomplete", "response.cancelled", "response.error"].includes(v.type) ||
-          (v.response && (!clean(v.response) || ["failed", "incomplete", "cancelled"].includes(v.response.status)))) throw Error();
+          ["response.failed", "response.incomplete", "response.cancelled", "response.canceled", "response.error"].includes(v.type) ||
+          (v.response && (!clean(v.response) || ["failed", "incomplete", "cancelled", "canceled"].includes(v.response.status)))) throw Error();
+      this.matchId(v.response_id);
+      this.matchId(v.response?.id);
       if (v.type === "response.created") {
         if (this.created) throw Error();
         this.created = true;
@@ -141,6 +223,7 @@ class Events {
       }
     } else if (format === "chat") {
       if (this.result || v.object !== "chat.completion.chunk" || !Array.isArray(v.choices) || v.choices.length > 1) throw Error();
+      this.matchId(v.id);
       if (v.choices.length) {
         const choice = v.choices[0];
         if (this.chatStopped || choice?.index !== 0) throw Error();
@@ -158,7 +241,7 @@ class Events {
       this.start = anthropic(v.message.usage);
       if (!this.start) throw Error();
     } else if (v.type === "message_delta") {
-      if (!this.start || this.result || !ended(v.delta?.stop_reason) || !count(v.usage?.output_tokens)) throw Error();
+      if (!this.start || this.blockOpen || this.result || !ended(v.delta?.stop_reason) || !count(v.usage?.output_tokens)) throw Error();
       const { output_tokens, ...rest } = v.usage;
       const first = this.start;
       if (output_tokens < (first.outputTokens ?? 0) ||
@@ -169,8 +252,15 @@ class Events {
     } else if (v.type === "message_stop") {
       if (!this.result || v.usage != null) throw Error();
       this.done = true;
-    } else if (v.type !== "ping" && (!this.start || this.result ||
-        !["content_block_start", "content_block_delta", "content_block_stop"].includes(v.type))) throw Error();
+    } else if (v.type !== "ping") {
+      // Content is optional, but each block that starts must finish in order.
+      if (!this.start || this.result || v.index !== this.blockIndex) throw Error();
+      if (v.type === "content_block_start" && !this.blockOpen) this.blockOpen = true;
+      else if (v.type === "content_block_stop" && this.blockOpen) {
+        this.blockOpen = false;
+        this.blockIndex++;
+      } else if (v.type !== "content_block_delta" || !this.blockOpen) throw Error();
+    }
   }
 }
 
@@ -180,10 +270,13 @@ class Events {
 const FRAME = 512 * 1024;
 export const RESPONSE_LIMIT = 8 * 1024 * 1024;
 export function responseUsage(path: string, headers: Record<string, string | string[] | undefined>): Observer | undefined {
+  const type = headers["content-type"], encoding = headers["content-encoding"], length = headers["content-length"];
+  if (typeof type !== "string" || (encoding !== undefined && encoding !== "identity")) return;
+  const gemini = /:(streamGenerateContent|generateContent)$/.exec(path);
+  if (gemini) return observeText(type, geminiEvents(gemini[1] === "streamGenerateContent"), length);
   const format = /\/responses$/.test(path) ? "responses" : /\/chat\/completions$/.test(path) ? "chat" :
     /\/messages$/.test(path) ? "messages" : undefined;
-  const type = headers["content-type"], encoding = headers["content-encoding"], length = headers["content-length"];
-  if (!format || typeof type !== "string" || (encoding !== undefined && encoding !== "identity")) return;
+  if (!format) return;
   const events = new Events();
   return observeResponseBody(type, {
     accept: (event, data) => events.accept(format, event, data),
@@ -197,6 +290,18 @@ export function responseUsage(path: string, headers: Record<string, string | str
 export function observeResponseBody<T>(type: string, sink: {
   accept(event: string, data: string): void;
   json(value: Json): T | undefined;
+  finish(): T | undefined;
+}, length?: string | string[]): Observer<T> | undefined {
+  return observeText(type, {
+    accept: (event, data) => sink.accept(event, data),
+    document: text => sink.json(parseResponseObject(text)),
+    finish: () => sink.finish(),
+  }, length);
+}
+
+function observeText<T>(type: string, sink: {
+  accept(event: string, data: string): void;
+  document(text: string): T | undefined;
   finish(): T | undefined;
 }, length?: string | string[]): Observer<T> | undefined {
   const mime = /^(application\/json|text\/event-stream)(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.exec(type.trim());
@@ -268,7 +373,7 @@ export function observeResponseBody<T>(type: string, sink: {
       try {
         if (!total || (expected !== undefined && total !== expected)) return;
         consume(decoder.decode());
-        if (!sse) return sink.json(parseResponseObject(data));
+        if (!sse) return sink.document(data);
         if (line || fields) return;
         return sink.finish();
       } catch { return; }

@@ -2,7 +2,7 @@
 // The child fixture replaces only the outbound TLS handshake; no remote service or model is contacted.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -12,12 +12,17 @@ import { buffer } from "node:stream/consumers";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { findImages } from "../../plugin/src/adapters/protocols/openai-responses/images.ts";
 import { WsDecoder, wsFrame } from "../../plugin/src/core/engine/ws-frames.ts";
+import { setHandoff } from "../../plugin/src/core/handoff/store.ts";
+import { readRequestStats } from "../../plugin/src/core/request-stats.ts";
+import { registerRoute } from "../../plugin/src/core/routes.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { readUsage } from "../../plugin/src/core/usage.ts";
+import { callTool, toolsFor } from "../../plugin/src/mcp-codex.ts";
 import { usualRequest, usualSession } from "./claude-fixtures.ts";
 import { engineTestPort } from "./proxy-test-ports.ts";
-import { blue, line, red, startThread, THREAD, turn } from "./testfixtures.ts";
+import { blue, line, red, startThread, THREAD, turn, upload } from "./testfixtures.ts";
 import { png } from "./testkit.ts";
 
 async function bounded<T>(promise: Promise<T>, message: string, ms = 2000): Promise<T> {
@@ -27,7 +32,8 @@ async function bounded<T>(promise: Promise<T>, message: string, ms = 2000): Prom
   } finally { clearTimeout(timer!); }
 }
 
-async function fixture(t: TestContext, handler: http.RequestListener, connectDelay = 0, engineArgs: string[] = []) {
+async function fixture(t: TestContext, handler: http.RequestListener, connectDelay = 0, engineArgs: string[] = [],
+  maxBodyMiB = process.env.CAM_MAX_BODY_MIB) {
   const root = mkdtempSync(join(tmpdir(), "cam-http-lifecycle-"));
   const upstream = http.createServer(handler);
   const sockets = new Set<net.Socket>();
@@ -39,7 +45,7 @@ async function fixture(t: TestContext, handler: http.RequestListener, connectDel
   const upstreamPort = (upstream.address() as { port: number }).port;
   const port = await engineTestPort("http");
   const child = spawn(process.execPath, [fileURLToPath(new URL("./proxy-http-fixture.ts", import.meta.url))], {
-    env: { ...process.env, CAM_DATA_DIR: root, CODEX_HOME: root, CODEX_SQLITE_HOME: root, CLAUDE_CONFIG_DIR: root, CAM_TEST_PROXY_PORT: String(port), CAM_TEST_UPSTREAM_PORT: String(upstreamPort), CAM_TEST_CONNECT_DELAY: String(connectDelay), CAM_TEST_ENGINE_ARGS: engineArgs.join(" "), NO_PROXY: "*", no_proxy: "*" },
+    env: { ...process.env, CAM_MAX_BODY_MIB: maxBodyMiB, CAM_DATA_DIR: root, CODEX_HOME: root, CODEX_SQLITE_HOME: root, CLAUDE_CONFIG_DIR: root, CAM_TEST_PROXY_PORT: String(port), CAM_TEST_UPSTREAM_PORT: String(upstreamPort), CAM_TEST_CONNECT_DELAY: String(connectDelay), CAM_TEST_ENGINE_ARGS: engineArgs.join(" "), NO_PROXY: "*", no_proxy: "*" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
@@ -72,6 +78,67 @@ function request(port: number) {
   client.end(body);
   return client;
 }
+
+async function selectionRecovery(t: TestContext, workers: boolean) {
+  const sent: string[] = [];
+  const { port, root } = await fixture(t, async (req, res) => {
+    const wire = await buffer(req);
+    assert.equal(Number(req.headers["content-length"]), wire.length);
+    sent.push(gunzipSync(wire).toString());
+    res.end("{}");
+  }, 0, workers ? [] : ["--test-no-workers"], "6");
+  const picture = upload("msg_1", "t", [["a.png", red], ["b.png", blue]]);
+  startThread(join(root, "sessions"), THREAD, { source: "cli" }, 0, turn("t") + picture);
+  const dir = join(root, "selection");
+  const request = (source: string) => bounded(new Promise<number>((resolve, reject) => {
+    const req = http.request({ hostname: "127.0.0.1", port, path: "/backend-api/codex/responses", method: "POST",
+      headers: { "x-codex-turn-metadata": JSON.stringify({ thread_id: THREAD, turn_id: "t" }),
+        "content-type": "application/json", "content-encoding": "gzip" } }, res => {
+      res.resume();
+      res.once("end", () => resolve(res.statusCode!));
+    });
+    req.once("error", reject);
+    req.end(gzipSync(source));
+  }), "Codex request did not finish", 8000);
+  const body = JSON.stringify({ input: [JSON.parse(picture).payload] });
+  for (const damaged of ["{", JSON.stringify({ threadId: THREAD, auto: "false", unchecked: {} }),
+    JSON.stringify({ threadId: THREAD, auto: false, unchecked: { "msg_1#0": null } }),
+    JSON.stringify({ threadId: THREAD, auto: true, unchecked: {}, pinned: { "msg_1#0": {} } })]) {
+    writeFileSync(join(dir, THREAD + ".json"), damaged);
+    assert.equal(await request(body), 503);
+    assert.equal(sent.length, 0);
+  }
+  writeSelection({ threadId: THREAD, auto: false, unchecked: { "msg_1#0": { id: "IMG-001", at: "2026-09-24T10:00:00Z" } } }, dir);
+  assert.equal(await request(body + "{"), 503);
+  assert.equal(sent.length, 0);
+  assert.equal(await request(body.slice(0, -1) + ',"seed":9007199254740993}'), 200);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /"seed":9007199254740993/);
+  assert.match(sent[0], /IMG-001/);
+  assert(!sent[0].includes(red.toString("base64")));
+  assert(sent[0].includes(blue.toString("base64")));
+  const large = body.slice(0, -1) + ',"extra":"' + "a".repeat(5 * 1024 * 1024) + '"}';
+  assert.equal(await request(large), 200);
+  assert.equal(sent.length, 2);
+  assert(!sent[1].includes(red.toString("base64")));
+  assert.equal(JSON.parse(sent[1]).extra.length, 5 * 1024 * 1024);
+  assert.equal(await request(large + " ".repeat(1024 ** 2)), 413);
+  assert.equal(sent.length, 2);
+  const stats = readRequestStats(THREAD, join(root, "state", "requests"))?.lastHttp;
+  assert.ok(stats);
+  assert.equal(typeof stats.workerMs === "number", workers);
+  assert.equal(!!stats.workerStartFailed, !workers);
+  assert.equal(stats.rewrite.decodedBefore, Buffer.byteLength(large));
+  assert.equal(stats.rewrite.decodedAfter, Buffer.byteLength(sent[1]));
+  return Buffer.from(sent[1]);
+}
+
+test("Codex keeps exclusions through selection recovery and sends identical streamed bytes after worker startup failure", async t => {
+  const worker = await selectionRecovery(t, true);
+  const local = await selectionRecovery(t, false);
+  assert.equal(worker.length, local.length);
+  assert.ok(worker.equals(local));
+});
 
 test("HTTP cancellation during the upstream handshake closes the pending socket", async (t) => {
   const { port, upstream } = await fixture(t, () => assert.fail("cancelled request must not reach the upstream"), 10000);
@@ -234,6 +301,124 @@ test("the normal engine refuses conflicting thread identities before a managed u
     req.once("upgrade", (_, socket) => { socket.destroy(); resolve(101); });
   }), "default engine did not decline the automatic task");
   assert.equal(status, 426);
+});
+
+function dialUpgrade(port: number, thread?: string) {
+  return http.get({ hostname: "127.0.0.1", port, path: "/backend-api/codex/responses", agent: false, headers: {
+    ...(thread && { "x-codex-turn-metadata": JSON.stringify({ thread_id: thread, turn_id: "t" }) }),
+    connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13",
+    "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+  } });
+}
+
+test("a failed managed WS dial asks only that thread for HTTP without submitting a request", async t => {
+  let posts = 0, upgrades = 0;
+  const { port, upstream, root } = await fixture(t, (req, res) => {
+    assert.equal(req.method, "POST");
+    posts++;
+    req.resume();
+    res.end("{}");
+  });
+  const other = THREAD.slice(0, -1) + "e";
+  for (const threadId of [THREAD, other]) {
+    startThread(join(root, "sessions"), threadId, { source: "cli" });
+    writeSelection({ threadId, auto: true, autoSince: new Date().toISOString(), unchecked: {} }, join(root, "selection"));
+  }
+  const status = (thread?: string) => bounded(new Promise<number>((resolve, reject) => {
+    const req = dialUpgrade(port, thread);
+    req.once("error", reject);
+    req.once("response", res => { res.resume(); resolve(res.statusCode!); });
+  }), "WS upgrade hung");
+  const address = upstream.address() as net.AddressInfo;
+  await new Promise<void>(resolve => upstream.close(() => resolve()));
+  assert.equal(await status(THREAD), 426);
+  assert.equal(await status(), 502, "transparent tunnels keep their original dial failure");
+
+  upstream.on("upgrade", (_, socket) => {
+    upgrades++;
+    socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+  });
+  await new Promise<void>(resolve => upstream.listen(address.port, address.address, resolve));
+  assert.equal(await status(THREAD), 426);
+  assert.equal(upgrades, 0);
+  assert.equal(await status(other), 401);
+  assert.equal(await status(other), 401, "real responses do not trigger a cooldown");
+  assert.equal(upgrades, 2);
+  assert.equal(posts, 0);
+  const result = await bounded(new Promise<number>((resolve, reject) => {
+    const req = http.request({ hostname: "127.0.0.1", port, path: "/backend-api/codex/responses", agent: false, method: "POST",
+      headers: { "x-codex-turn-metadata": JSON.stringify({ thread_id: THREAD, turn_id: "t" }), "content-type": "application/json" } },
+      res => { res.resume(); resolve(res.statusCode!); });
+    req.once("error", reject);
+    req.end(JSON.stringify({ input: [] }));
+  }), "HTTP retry hung", 5000);
+  assert.equal(result, 200);
+  assert.equal(posts, 1);
+});
+
+test("only an unanswered managed Upgrade requests HTTP and cools the affected thread", async t => {
+  const { port, upstream, root } = await fixture(t, () => assert.fail("the engine must not replay the task"));
+  const other = THREAD.slice(0, -1) + "e";
+  for (const threadId of [THREAD, other]) {
+    startThread(join(root, "sessions"), threadId, { source: "cli" });
+    writeSelection({ threadId, auto: true, autoSince: new Date().toISOString(), unchecked: {} }, join(root, "selection"));
+  }
+  let upgrades = 0, mode = "end";
+  upstream.on("upgrade", (_, socket, head) => {
+    upgrades++;
+    assert.equal(head.length, 0);
+    socket.on("data", () => assert.fail("no task may precede the handshake"));
+    socket.on("error", () => {});
+    if (mode === "reset") (socket as net.Socket).resetAndDestroy();
+    else if (mode === "partial") socket.end("HTTP/1.1 401 Unauthorized\r\n");
+    else if (mode === "reject") socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+    else if (mode === "end") socket.end();
+  });
+  const status = (thread?: string) => bounded(new Promise<number>(resolve => {
+    const req = dialUpgrade(port, thread);
+    req.once("error", () => resolve(0));
+    req.once("response", res => { res.resume(); resolve(res.statusCode!); });
+  }), "unanswered upgrade hung");
+  assert.equal(await status(), 0, "a transparent tunnel cannot synthesize a 426");
+  assert.equal(await status(THREAD), 426);
+  assert.equal(await status(THREAD), 426);
+  assert.equal(upgrades, 2);
+  mode = "partial";
+  assert.equal(await status(other), 0, "even a partial reply precludes a local 426");
+  mode = "reject";
+  assert.equal(await status(other), 403);
+  mode = "hold";
+  const waiting = new Promise<Duplex>(resolve => upstream.once("upgrade", (_, socket) => resolve(socket)));
+  const client = dialUpgrade(port, other);
+  client.on("error", () => {});
+  const pending = await bounded(waiting, "managed upgrade did not reach upstream");
+  const cancelled = new Promise<void>(resolve => {
+    pending.once("end", () => pending.destroy()); // HTTP upgrade sockets allow a half-close.
+    pending.once("close", () => resolve());
+  });
+  client.destroy();
+  await bounded(cancelled, "cancelled handshake stayed open");
+  mode = "reset";
+  assert.equal(await status(other), 426);
+  assert.equal(upgrades, 6, "cancelling the previous client must not start a cooldown");
+  assert.equal(await status(other), 426);
+  assert.equal(upgrades, 6);
+});
+
+test("cancelling a managed WS dial closes the pending socket without a cooldown", async t => {
+  const { port, upstream, root } = await fixture(t, () => assert.fail("unexpected POST"), 10000);
+  startThread(join(root, "sessions"), THREAD, { source: "cli" });
+  writeSelection({ threadId: THREAD, auto: true, autoSince: new Date().toISOString(), unchecked: {} }, join(root, "selection"));
+  for (let i = 0; i < 2; i++) {
+    const connected = new Promise<net.Socket>(resolve => upstream.once("connection", resolve));
+    const client = dialUpgrade(port, THREAD);
+    client.on("error", () => {});
+    t.after(() => client.destroy());
+    const socket = await bounded(connected, "managed WS dial was suppressed");
+    const closed = new Promise<void>(resolve => socket.once("close", () => resolve()));
+    client.destroy();
+    await bounded(closed, "cancelled WS dial stayed open");
+  }
 });
 
 // Exercise the actual proxy routing, with two fresh TCP upgrades and the
@@ -413,4 +598,148 @@ test("Codex's API-key requests reach api.openai.com/v1, over HTTP and WebSocket"
   t.after(() => socket.destroy());
   socket.write(["GET /backend-api/codex/responses HTTP/1.1", `Host: 127.0.0.1:${port}`, "Authorization: Bearer sk-test-not-a-real-key", "Connection: Upgrade", "Upgrade: websocket", "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "", ""].join("\r\n"));
   assert.deepEqual(await bounded(upgraded, "upgrade did not reach the upstream"), { host: "api.openai.com", url: "/v1/responses" });
+});
+
+type Item = Record<string, any>;
+
+async function generatedReplay(t: TestContext, enabled: boolean) {
+  // Scale the 464×464 PNGs and the decimal 6 MB budget by the same area factor.
+  // Six fit, seven cross the limit, and four fit after a batch is retired.
+  const prior = process.env.CAM_GENERATED_BUDGET_MB;
+  if (enabled) process.env.CAM_GENERATED_BUDGET_MB = "0.375";
+  else delete process.env.CAM_GENERATED_BUDGET_MB;
+  t.after(() => {
+    if (prior === undefined) delete process.env.CAM_GENERATED_BUDGET_MB;
+    else process.env.CAM_GENERATED_BUDGET_MB = prior;
+  });
+  const sent: string[] = [];
+  const { port, root, upstream } = await fixture(t, async (req, res) => {
+    sent.push((await buffer(req)).toString());
+    res.writeHead(200, { "content-type": "application/json" }).end("{}");
+  });
+  setHandoff(root, false);
+  // The in-process MCP handler must use the same isolated home as the proxy child.
+  for (const key of ["CAM_DATA_DIR", "CODEX_HOME", "CODEX_SQLITE_HOME"]) {
+    const old = process.env[key];
+    process.env[key] = root;
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+  }
+  const reader = toolsFor("en").find(tool => tool.name === "cam_view_image")!;
+  const tools = [{ type: "function", name: reader.name, parameters: reader.inputSchema }];
+  const message = (text: string) => ({ type: "message", role: "user", content: [{ type: "input_text", text }] });
+  const input: Item[] = [message("boat")];
+  let n = 83;
+  const channel = () => { n ^= n << 13; n ^= n >>> 17; n ^= n << 5; return n & 255; };
+  const drafts: Item[][] = Array.from({ length: 10 }, (_, i) => {
+    const call_id = "boat" + i;
+    const image_url = "data:image/png;base64," + png(116, 116, () => [channel(), channel(), channel()]).toString("base64");
+    return [
+      { type: "custom_tool_call", name: "exec", call_id, input: "generatedImage(await tools.image_gen__imagegen({}))" },
+      { type: "custom_tool_call_output", call_id, output: [{ type: "input_text", text: "ok" },
+        { type: "input_image", image_url },
+        { type: "input_text", text: "Generated images are saved to /generated_images as /generated_images/example.png" }] },
+    ];
+  });
+  const refs = findImages(drafts.flat());
+  const sessions = join(root, "sessions"), at = new Date().toISOString();
+  const record = (item: Item) => line("response_item", item);
+  const start = (turn_id: string) => turn(turn_id) + line("turn_context", { turn_id, disabled_plugin_ids: [] });
+  const file = startThread(sessions, THREAD, {}, 0, start("t1") + record(input[0]));
+  writeSelection({ threadId: THREAD, auto: true, autoSince: at, autoAt: at, unchecked: {},
+    pinned: { [refs[0].key]: { id: "IMG-001", at } } }, join(root, "selection"));
+  function append(...items: Item[]) {
+    input.push(...items);
+    appendFileSync(file, items.map(record).join(""));
+  }
+  const path = "/backend-api/codex/responses";
+  const claim = { thread_id: THREAD, turn_id: "t1" };
+  async function send(fields: Item = {}, metadata: Item = {}, endpoint = path) {
+    const target = endpoint.startsWith("/__cam/") ? port + 1 : port;
+    const response = await fetch("http://127.0.0.1:" + target + endpoint, { method: "POST", headers: {
+      "content-type": "application/json", authorization: "Bearer eyJ.synthetic.token", "chatgpt-account-id": "acct",
+      "x-codex-turn-metadata": JSON.stringify({ ...claim, ...metadata }),
+    }, body: JSON.stringify({ input, tools, tool_choice: "auto", ...fields }), signal: AbortSignal.timeout(10000) });
+    assert.equal(response.status, 200, await response.text());
+    assert.equal(sent.length, 1);
+    const wire = sent.shift()!;
+    const items: Item[] = JSON.parse(wire).input;
+    const kept = findImages(items).map(image => refs.findIndex(ref => ref.contentId === image.contentId) + 1);
+    return { wire, items, kept };
+  }
+  return { root, upstream, sessions, file, claim, input, drafts, append, send, path, message, start };
+}
+
+test("local consecutive images keep every original by default", async t => {
+  const f = await generatedReplay(t, false);
+  f.append(...f.drafts.flat());
+  assert.deepEqual((await f.send()).kept, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+});
+
+test("local consecutive images batch full HTTP replays, retain pins and recover omitted drafts by ID", async t => {
+  const f = await generatedReplay(t, true);
+  f.append(...f.drafts.slice(0, 6).flat());
+  let previous = await f.send();
+  assert.deepEqual(previous.kept, [1, 2, 3, 4, 5, 6]);
+  const batches = [[1, 5, 6, 7], [1, 5, 6, 7, 8], [1, 5, 6, 7, 8, 9], [1, 8, 9, 10]];
+  for (const [i, kept] of batches.entries()) {
+    const count = i + 7;
+    f.append(...f.drafts[count - 1]);
+    const before = readFileSync(f.file);
+    const current = await f.send();
+    assert.ok((await f.send()).wire === current.wire, "retry changed the replay at draft " + count);
+    assert.ok(readFileSync(f.file).equals(before));
+    assert.deepEqual(current.kept, kept);
+    if (count === 8 || count === 9) {
+      assert.ok(JSON.stringify(current.items.slice(0, previous.items.length)) === JSON.stringify(previous.items),
+        "appending draft " + count + " changed the previous request prefix");
+    }
+    previous = current;
+  }
+  assert.ok(Buffer.byteLength(previous.wire) < Buffer.byteLength(JSON.stringify(f.input)) / 2);
+  const omitted = f.drafts.slice(1, 7).map(([call], i) => {
+    const result = previous.items.find(item => item.call_id === call.call_id && item.type === "custom_tool_call_output")!;
+    assert.ok(result.output.every((p: Item) => p.type === "input_text"));
+    const id = result.output.map((p: Item) => p.text).join("\n").match(/IMG-\d+/)?.[0];
+    assert.equal(id, "IMG-00" + (i + 2));
+    return id;
+  });
+  const call_id = "recall", args = { ids: omitted };
+  f.append({ type: "function_call", name: "cam_view_image", call_id, arguments: JSON.stringify(args) });
+  const before = readFileSync(f.file);
+  const result = callTool("cam_view_image", args, { threadId: THREAD, callId: call_id,
+    "x-codex-turn-metadata": f.claim }, f.sessions);
+  assert.equal(result.isError, false);
+  assert.ok(readFileSync(f.file).equals(before));
+  const output = result.content.map((p: Item) => p.type === "text" ? { type: "input_text", text: p.text }
+    : { type: "input_image", image_url: "data:" + p.mimeType + ";base64," + p.data });
+  const images = output.filter((p: Item) => p.type === "input_image");
+  assert.equal(images.length, omitted.length);
+  for (const [i, id] of omitted.entries()) assert.ok(images[i].image_url === f.drafts[i + 1][1].output[1].image_url, id);
+  f.append({ type: "function_call_output", call_id, output });
+  appendFileSync(f.file, line("event_msg", { type: "task_complete", turn_id: "t1" }) + f.start("t2"));
+  f.append(f.message("text only"));
+  assert.deepEqual((await f.send({}, { turn_id: "t2" })).kept, [1]);
+});
+
+test("local consecutive images need a main-thread full replay and a usable reader in the live turn", async t => {
+  const f = await generatedReplay(t, true);
+  f.append(...f.drafts.flat());
+  const all = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  assert.deepEqual((await f.send({}, {}, f.path + "/compact")).kept, all);
+  assert.deepEqual((await f.send({ tools: [] })).kept, all);
+  assert.deepEqual((await f.send({ tools: [{ type: "function", name: "cam_view_image" }] })).kept, all);
+  assert.deepEqual((await f.send({ tool_choice: "none" })).kept, all);
+  assert.deepEqual((await f.send({ previous_response_id: "prior" })).kept, all);
+  const other = THREAD.slice(0, -1) + "e";
+  assert.deepEqual((await f.send({}, { forked_from_thread_id: other })).kept, all);
+  const baseUrl = "http://127.0.0.1:" + (f.upstream.address() as net.AddressInfo).port + "/v1";
+  const route = registerRoute({ platform: "codex", baseUrl }, f.root);
+  assert.deepEqual((await f.send({}, {}, "/__cam/routes/" + route.id + "/responses")).kept, all);
+  assert.deepEqual((await f.send()).kept, [1, 8, 9, 10]);
+  // Revoke after the last result, then retry exactly the previously accepted request.
+  appendFileSync(f.file, line("turn_context", { turn_id: "t1", disabled_plugin_ids: ["codex-attachment-manager"] }));
+  assert.deepEqual((await f.send()).kept, all);
+  const denied = callTool("cam_view_image", { ids: ["IMG-002"] }, { threadId: THREAD, "x-codex-turn-metadata": f.claim }, f.sessions);
+  assert.equal(denied.isError, true);
+  assert.ok(denied.content.every((p: Item) => p.type === "text"));
 });

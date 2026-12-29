@@ -5,7 +5,10 @@ import { join } from "node:path";
 import test, {type TestContext} from "node:test";
 import { WsTurn } from "../../plugin/src/adapters/codex/ws.ts";
 import { rewriteBody } from "../../plugin/src/adapters/codex/engine.ts";
+import { ReplayPressure, type ReplayBudget } from "../../plugin/src/adapters/codex/replay.ts";
 import { imageBatchPlan } from "../../plugin/src/adapters/codex/image-batch.ts";
+import { rolloverIndex } from "../../plugin/src/adapters/codex/screenshot-groups.ts";
+import { buildIndex, readVerifiedThreadHistory, verifiedImages } from "../../plugin/src/adapters/codex/thread-index.ts";
 import { callTool,toolsFor } from "../../plugin/src/mcp-codex.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { capacityFixture, capacityPng } from "./eval-v20-capacity.ts";
@@ -55,10 +58,10 @@ function fixture(t:TestContext) {
         {type:"function_call_output",call_id,output:"checked "+call_id});
     }
   }
-  function http(limit:number,items=input,opts:Json={}) {
+  function http(limit:number,items=input,opts:Json={},retry?:Pick<ReplayBudget,"ingressLimit"|"pressure">) {
     let confirm:(()=>void)|undefined;
     const result=rewriteBody(bytes({tools,input:items,...opts}),undefined,THREAD,ctx.sessionsDir,ctx.dir,ctx.turnId,
-      null,undefined,{replayBudget:{dir:ctx.dir,limit,stage:fn=>{assert(!confirm);confirm=fn;}}});
+      null,undefined,{replayBudget:{dir:ctx.dir,limit,...retry,stage:fn=>{assert(!confirm);confirm=fn;}}});
     return {...result,confirm,images:visible(result.body)};
   }
   const frame=(items=input)=>bytes({type:"response.create",tools,input:items,client_metadata:{thread_id:THREAD,turn_id:ctx.turnId}});
@@ -168,6 +171,30 @@ test("a screenshot too large for a single MCP reply survives both pressure and r
   writeSelection({threadId:THREAD,auto:false,unchecked:{"function_call_output:oversize#0":
     {id:"IMG-001",at:"2026-09-24T10:00:00Z"}}},f.ctx.dir);
   assert(!f.http(40000).images.includes(id),"an explicit exclusion still wins");
+});
+
+test("the verified original of an unreturnable screenshot still survives compaction", t=>{
+  const f=fixture(t);
+  const url="data:image/jpeg;base64,"+"A".repeat(16*1024**2);
+  f.add({type:"function_call",name:"screenshot",call_id:"large",arguments:"{}"},
+    {type:"function_call_output",call_id:"large",output:[{type:"input_image",image_url:url}]});
+  const kept=[{type:"compaction",id:"large",encrypted_content:"summary"}];
+  appendFileSync(f.file,line("compacted",{replacement_history:kept}));
+  const result=f.http(32*1024**2,kept);
+  assert.deepEqual(result.report.compacted?.resent,["IMG-001"]);
+  assert(result.body.includes(url));
+  const index=buildIndex(THREAD, readVerifiedThreadHistory(f.ctx.sessionsDir,THREAD));
+  const [original]=index.images;
+  index.aliases=new Map([["IMG-002",original]]);
+  const view=rolloverIndex(index,index.turns);
+  assert.equal(index.byKey.get(original.key),original);
+  assert.equal(index.aliases.get("IMG-002"),original);
+  assert(original.replaceable);
+  assert(!view.images[0].replaceable);
+  assert.equal(view.aliases?.get("IMG-002"),view.images[0]);
+  assert.equal(view.byKey.get(original.key),view.images[0]);
+  const mismatched=rolloverIndex({...index,byKey:new Map([[original.key,{...original}]])},index.turns);
+  assert.equal(verifiedImages(mismatched).data(mismatched.images[0]),null);
 });
 
 test("an incomplete, relabelled or mixed comparison cannot cut the other batches",t=>{
@@ -355,6 +382,36 @@ test("a large log is tried before sacrificing a recoverable copy",t=>{
   result.confirm!();
   const later=f.http(300000);
   assert(result.body.equals(later.body));
+});
+
+test("a 413 can shrink an over-target replay with expired copies, subject to live reader permissions",t=>{
+  const f=fixture(t);
+  f.append();f.append();f.fetch("one");
+  for(let n=0;n<5;n++)f.append();
+  const book=new ReplayPressure();
+  const send=(opts:Json={})=>{
+    const pressure=book.open();
+    const result=f.http(8192,f.input,opts,{pressure,ingressLimit:512*1024});
+    return {...result,reject:()=>pressure.reject(result.body.length)};
+  };
+  const first=send();
+  assert(first.images.includes("one"));
+  first.reject();
+  assert(send({tools:[]}).images.includes("one"));
+  const retry=send();
+  assert.deepEqual(retry.images,["s7"]);
+  assert.equal(retry.report.foldedCopies,1);
+  assert(retry.body.length>8192&&retry.body.length<first.body.length);
+  retry.reject();
+  const minimum=send();
+  assert(minimum.body.equals(retry.body));
+  const grown=send({metadata:{attempt:"10"}});
+  assert.deepEqual(grown.images,["s7"]);
+  assert.equal(grown.report.foldedCopies,1);
+  assert(f.http(500000).images.includes("one"));
+  minimum.confirm!();
+  assert(f.http(500000).body.equals(retry.body));
+  assert(f.http(500000,f.input,{tool_choice:"none"}).images.includes("one"));
 });
 
 test("unconfirmed log cut and an acknowledged cut take different reconnect paths",async t=>{

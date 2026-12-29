@@ -6,17 +6,17 @@ import type { ReplayReceipt } from "./replay.ts";
 export type Work = {
   thread: string; turn: string | null; fork: string | null; sessions: string; dir: string;
   path: string; encoding?: string; limit: number; historyLimit: number; replayLimit?: number;
-  native: boolean; resumeGroups: boolean; pause: boolean; notice: boolean;
+  native: boolean; resumeGroups: boolean;
 };
 export type Start = { port: MessagePort; work: Work };
 export type Prepared = {
   decodedBytes: number | null; details: Record<string, unknown>; imageSizes?: Record<string, number>;
   body: Uint8Array; edited: boolean; fallback?: Uint8Array; report: Record<string, any>;
-  receipt?: ReplayReceipt; note?: Uint8Array; rewriteMs: number;
+  receipt?: ReplayReceipt; rewriteMs: number;
 };
 export type Reply =
   | { type: "credit"; bytes: number }
+  | { type: "selection" }
   | { type: "error"; large: boolean; limit?: number }
-  | { type: "pause"; value: Prepared; notice: boolean }
   | { type: "prepared"; value: Prepared };
-export type Input = Uint8Array | null | "continue" | number;
+export type Input = Uint8Array | null | number;

@@ -1,17 +1,20 @@
 // Bridge native JSON requests to CAM's pure readers and rewrite plan. No session or filesystem access.
 import { imageBlocks, rewriteBlocks } from "../../plugin/src/adapters/protocols/anthropic-messages/rewrite.ts";
-import { geminiContents, geminiImages, rewriteGemini, withContents } from "../../plugin/src/adapters/protocols/gemini/rewrite.ts";
+import { geminiContents, geminiImageFilter, geminiImages, rewriteGemini, withContents } from "../../plugin/src/adapters/protocols/gemini/rewrite.ts";
 import { chatImages, rewriteChat } from "../../plugin/src/adapters/protocols/openai-chat/rewrite.ts";
 import { findImages } from "../../plugin/src/adapters/protocols/openai-responses/images.ts";
+import { assignGeminiTurns, responseItems, userTurns, type Format } from "../../plugin/src/adapters/protocols/turns.ts";
+import { allowsTool, declarations } from "../../plugin/src/adapters/protocols/tool-choice.ts";
 import { rewriteItems } from "../../plugin/src/adapters/protocols/openai-responses/rewrite.ts";
 import { CORE_FETCH_ID, fetchedIdIn, type ImageDigest, type ImageKind } from "../../plugin/src/core/images.ts";
 import type { Lang } from "../../plugin/src/core/lang.ts";
 import type { RewriteReport } from "../../plugin/src/core/plan.ts";
 import { fetchWords, type Described } from "../../plugin/src/core/words.ts";
 
-export type Format = "openai-responses" | "openai-chat" | "anthropic-messages" | "gemini";
+export type { Format };
 export type Json = Record<string, any>;
 type Image = ImageDigest & {
+  msg?: number; item?: number; part?: number | null;
   key: string; kind: ImageKind; turn: number; data: string | null;
   replaceable: boolean; fetchedOf: string | null;
 };
@@ -24,7 +27,7 @@ type History = {
 type Ref = { key: string | null };
 type Writer = (
   describe: (ref: Ref) => Described | undefined, leaveOut: Set<string>, pixels: () => null,
-  options: { lang: Lang; copies: Map<string, string>; auto: { currentTurn: number }; fetched: (ref: Ref) => boolean },
+  options: { lang: Lang; copies: Map<string, string>; auto: { currentTurn: number; numberedScreens: boolean }; fetched: (ref: Ref) => boolean },
 ) => Result;
 
 function history(images: Image[], turns: number, write: Writer): History | null {
@@ -39,7 +42,7 @@ function history(images: Image[], turns: number, write: Writer): History | null 
       const { key, turn, kind, width, height, fetchedOf } = image;
       const id = ids.get(key);
       if (!id || !CORE_FETCH_ID.test(id) || !image.replaceable || !image.data || !image.mime?.startsWith("image/")) continue;
-      const drop = turn < turns && omit.has(key);
+      const drop = omit.has(key) && (turn < turns || (turn === turns && !fetchedOf && kind === "tool"));
       if (fetchedOf) {
         if (drop && id === fetchedOf) copies.set(key, id);
         continue;
@@ -51,36 +54,8 @@ function history(images: Image[], turns: number, write: Writer): History | null 
     }
     // The shared plan already compares content digests. Avoid the optional disk-backed pixel cache.
     return write(ref => known.get(ref.key!), leaveOut, () => null,
-      { lang, copies, auto: { currentTurn: turns }, fetched: ref => fetched.has(ref.key!) });
+      { lang, copies, auto: { currentTurn: turns, numberedScreens: true }, fetched: ref => fetched.has(ref.key!) });
   } };
-}
-
-function userTurns(messages: Json[], format: Format) {
-  const kinds = messages.map(m => {
-    if (m?.role !== "user" || (format === "openai-responses" && m.type !== "message")) return null;
-    const parts = format === "gemini" ? m.parts : m.content;
-    if (typeof parts === "string") return parts.trim() ? "prompt" : null;
-    if (!Array.isArray(parts) || parts.some(p => p?.type === "tool_result" || p?.functionResponse)) return null;
-    const text = format === "openai-responses" ? "input_text" : "text";
-    if (parts.some(p => (format === "gemini" ? !p?.thought : p?.type === text)
-      && typeof p?.text === "string" && p.text.trim())) return "prompt";
-    return parts.some(p => p?.inlineData?.mimeType?.startsWith("image/") ||
-      ["image", "input_image", "image_url"].includes(p?.type)) ? "upload" : null;
-  });
-  // A host can split a question across several image-only messages and a text prompt.
-  // Keep those uploads with the following prompt, or the preceding one if text came first.
-  const at = new Array<number>(messages.length);
-  let count = 0;
-  for (let i = 0; i < kinds.length; i++) {
-    const start = i;
-    if (kinds[i] === "upload") {
-      while (kinds[i + 1] === "upload") i++;
-      if (kinds[i + 1] === "prompt") i++;
-      if (kinds[i] === "prompt" || kinds[start - 1] !== "prompt") count++;
-    } else if (kinds[i] === "prompt") count++;
-    at.fill(Math.max(1, count), start, i + 1);
-  }
-  return { at, turns: Math.max(1, count) };
 }
 
 // CAM caches digests on part identity. Give each read its own part wrappers because
@@ -105,14 +80,9 @@ export function snapshot(rows: Json[]): Json[] {
 }
 
 function responses(body: Json, input: Json[]) {
-  // EasyInputMessage omits type. Restore that spelling after the writer inserts its developer note.
-  if (input.some(item => !item)) return null;
-  const short = new Set<number>();
-  const items = input.map((item, index) => {
-    if (item.type !== undefined || item.role !== "user") return item;
-    short.add(index);
-    return { ...item, type: "message" };
-  });
+  const normalized = responseItems(input);
+  if (!normalized) return null;
+  const { items, restore } = normalized;
   const { at, turns } = userTurns(items, "openai-responses");
   const images = findImages(items, true).map(ref => {
     const item = items[ref.item];
@@ -124,12 +94,7 @@ function responses(body: Json, input: Json[]) {
   return history(images, turns, (describe, omit, pixels, options) => {
     const out = rewriteItems(items, describe, omit, pixels, { ...options, allowRef: true });
     if (out.items === items) return { body, report: out.report };
-    for (const index of short) {
-      const pos = index + Number(out.report.noteAt !== undefined && out.report.noteAt <= index);
-      const { type, ...message } = out.items[pos];
-      out.items[pos] = message;
-    }
-    return { body: { ...body, input: out.items }, report: out.report };
+    return { body: { ...body, input: restore(out) }, report: out.report };
   });
 }
 
@@ -139,24 +104,17 @@ export function readHistory(format: Format, body: Json): History | null {
     const original = geminiContents(body);
     if (!original) return null;
     const contents = snapshot(original);
-    const { images } = geminiImages(contents, true);
-    const { at, turns } = userTurns(contents, format);
-    const editable = images.filter(ref => {
-      const part = contents[ref.msg].parts[ref.part];
-      const image = ref.responsePart === null ? part : part.functionResponse.parts[ref.responsePart];
-      return !part.thought && !part.thoughtSignature && !part.thought_signature
-        && !image.thought && !image.thoughtSignature && !image.thought_signature;
-    }).map(ref => ({ ...ref, turn: at[ref.msg] }));
-    return history(editable, turns, (...args) => {
-      const out = rewriteGemini(contents, editable, ...args);
+    const { images } = geminiImages(contents, true, geminiImageFilter);
+    const turns = assignGeminiTurns(contents, images);
+    return history(images, turns, (...args) => {
+      const out = rewriteGemini(contents, images, ...args);
       return { body: withContents(body, out.contents), report: out.report };
     });
   }
   if (!Array.isArray(body?.messages)) return null;
   const messages = snapshot(body.messages);
   if (format === "openai-chat") {
-    const { at, turns } = userTurns(messages, format);
-    const images = chatImages(messages, true).images.map(ref => ({ ...ref, turn: at[ref.msg] }));
+    const { images, turns } = chatImages(messages, true);
     return history(images, turns, (...args) => {
       const out = rewriteChat(messages, images, ...args);
       return { body: { ...body, messages: out.messages }, report: out.report };
@@ -197,31 +155,9 @@ export function declaration(format: Format, lang: Lang): Json {
   }
 }
 
-function allowsGemini(request: Json): boolean {
-  const config = request.toolConfig ?? request.tool_config;
-  if (config === undefined) return true;
-  if (!config || typeof config !== "object" || Array.isArray(config)) return false;
-  const choice = config.functionCallingConfig ?? config.function_calling_config;
-  if (choice === undefined) return true;
-  if (!choice || typeof choice !== "object" || Array.isArray(choice)) return false;
-  const mode = choice.mode ?? "AUTO";
-  if (!["AUTO", "ANY", "VALIDATED", "MODE_UNSPECIFIED"].includes(mode)) return false;
-  const allowed = choice.allowedFunctionNames ?? choice.allowed_function_names;
-  return allowed === undefined || (mode === "ANY" && Array.isArray(allowed) && allowed.includes(name));
-}
-
 export function available(format: Format, body: Json): boolean {
   const request = format === "gemini" && !Array.isArray(body?.contents) && body?.request ? body.request : body;
-  if (!Array.isArray(request?.tools)) return false;
-  const functions: Json[] = request.tools.flatMap((tool: Json) => {
-    if (format === "gemini") {
-      const entries = tool?.functionDeclarations ?? tool?.function_declarations;
-      return Array.isArray(entries) ? entries : [];
-    }
-    if (format === "anthropic-messages") return [tool];
-    return tool?.type === "function" ? [format === "openai-chat" ? tool.function : tool] : [];
-  });
-  const matches = functions.filter(fn => fn?.name === name);
+  const matches = declarations(format, request).filter(fn => fn?.name === name);
   if (matches.length !== 1) return false;
   const schema = format === "anthropic-messages" ? matches[0].input_schema : matches[0].parameters;
   const ids = schema?.properties?.ids;
@@ -233,15 +169,5 @@ export function available(format: Format, body: Json): boolean {
     || !only(schema.properties, "ids") || !only(ids, "type", "items", "description")
     || !only(ids.items, "type", "description")) return false;
 
-  if (format === "gemini") return allowsGemini(request);
-  const choice = request.tool_choice;
-  if (choice === undefined) return true;
-  if (format === "anthropic-messages") {
-    return choice?.type === "auto" || choice?.type === "any" || (choice?.type === "tool" && choice.name === name);
-  }
-  if (choice === "auto" || choice === "required") return true;
-  const cam = (tool: Json) => tool?.type === "function" && (format === "openai-chat" ? tool.function?.name : tool.name) === name;
-  if (choice?.type !== "allowed_tools") return cam(choice);
-  const allowed = format === "openai-chat" ? choice.allowed_tools : choice;
-  return (allowed?.mode === "auto" || allowed?.mode === "required") && Array.isArray(allowed.tools) && allowed.tools.some(cam);
+  return allowsTool(format, request, new Set([name]));
 }

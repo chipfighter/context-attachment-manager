@@ -3,7 +3,7 @@
 // Input: synthetic rollouts and selection files in temporary folders; output: Node test assertions only.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempDisposableSync, mkdtempSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -17,6 +17,23 @@ const FORK = "01a0d301-0000-7000-8000-0000000000f1";
 const FORK2 = "01a0d301-0000-7000-8000-0000000000f2";
 const PLAIN = "01a0d301-0000-7000-8000-0000000000f3";
 const LATE = "01a0d301-0000-7000-8000-0000000000f4";
+
+test("a panel replacement with the same size and timestamp invalidates the previous selection", t => {
+  const tmp = mkdtempDisposableSync(join(tmpdir(), "cam-selection-"));
+  t.after(() => tmp.remove());
+  const file = join(tmp.path, PLAIN + ".json");
+  const timestamp = new Date("2026-10-17T00:00:00Z");
+  const panel = (key: string) => {
+    const next = file + ".next";
+    writeFileSync(next, JSON.stringify({ threadId: PLAIN, unchecked: { [key]: { id: "IMG-001", at: timestamp } } }));
+    utimesSync(next, timestamp, timestamp);
+    renameSync(next, file);
+  };
+  panel("msg_1#0");
+  assert.deepEqual(Object.keys(readSelection(PLAIN, tmp.path).unchecked), ["msg_1#0"]);
+  panel("msg_2#0");
+  assert.deepEqual(Object.keys(readSelection(PLAIN, tmp.path).unchecked), ["msg_2#0"]);
+});
 
 function setup() {
   const root = mkdtempSync(join(tmpdir(), "cam-fork-"));

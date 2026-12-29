@@ -12,16 +12,18 @@ import { rewriteItems } from "../protocols/openai-responses/rewrite.ts";
 import { isUserThread } from "./binding.ts";
 import { currentAlias, rewriteIndexedInput } from "./engine.ts";
 import { pureGeneration } from "./generated.ts";
+import { changesReaderTools, liveReader } from "./history-readers.ts";
 import { currentLang } from "./language.ts";
 import { canonicalSelection } from "./recalled.ts";
 import { requestIndex } from "./request-index.ts";
+import { rolloverIndex } from "./screenshot-groups.ts";
 import { effectiveSelection } from "./selection.ts";
 import { buildIndex, readVerifiedThreadHistory, sessionMetaOf, type Parsed, type ThreadIndex } from "./thread-index.ts";
 
 type Json = Record<string, any>;
 export type WsContext = {
   threadId: string; turnId: string; sessionsDir: string; dir: string;
-  // A conflicting socket or frame identity disables only the audio reader.
+  // A conflicting socket or frame identity disables native reader policies.
   native?: boolean;
   calls?: readonly string[];
   featureAfterTools?: boolean;
@@ -45,8 +47,9 @@ export type WsPrefix = {
   // Current-turn screenshots already replaced in a confirmed full replay.
   // Independent of the normal 15/25/... schedule and its retry fingerprint.
   omitted?: ReadonlySet<string>;
-  // Only when this prefix relies on a reader for newly archived images.
+  // Only when this prefix relies on a reader for archived images or drafts.
   readerTools?: string;
+  generatedReader?: "explicit" | "deferred";
   // Only a completed, unmodified text response on this very socket can
   // fill in answer. No transcript or response ID is kept in this proof.
   text?: { settings:string; request:string; answer?:string };
@@ -62,6 +65,9 @@ const fingerprint = (value: Selection | unknown[]) => createHash("sha256").updat
 export function batchFingerprint({ threadId, turnId, selection, through, screenshots, retired, imageChain }:
     Pick<WsPrefix, "threadId" | "turnId" | "selection" | "through" | "screenshots" | "retired" | "imageChain">) {
   return fingerprint([threadId, turnId, selection, through, screenshots, retired, imageChain]);
+}
+function sameHistory(prefix: WsPrefix, history: Parsed[]) {
+  return history.length >= prefix.through && prefix.pages.every(({ at, record }) => record.deref() === history[at]);
 }
 export function stillSelected(ctx: Pick<WsContext, "threadId" | "sessionsDir" | "dir">, prefix: WsPrefix) {
   return prefix.selection === fingerprint(effectiveSelection(ctx.threadId, ctx.sessionsDir, ctx.dir));
@@ -130,6 +136,7 @@ function toolFloor(input: Json[]) {
 // Track the same groups as HTTP, including parallel results. A cached prefix
 // cannot be edited when the next batch of screenshots is due for omission.
 function screens(index: ThreadIndex, input: Json[], pinned: Record<string, unknown>, refs:ImageRef[], prior?: WsPrefix) {
+  index = rolloverIndex(index, index.turns);
   const screenshots = prior?.screenshots.slice() ?? [];
   let imageChain = prior?.imageChain ?? "";
   const replayBytes = (prior?.replayBytes ?? 0) + replayFloor(input);
@@ -181,6 +188,28 @@ function deferredNotice(item: Json, turnId: string): boolean {
   const meta = item.internal_chat_message_metadata_passthrough;
   const kinds = meta?.content_item_kinds;
   return meta?.turn_id === turnId && Array.isArray(kinds) && kinds.length === 1 && kinds[0] === "tools.deferred_namespaces";
+}
+
+// A frame can wait in the compression queue. Check both when extending a
+// prefix and just before sending. Like requestIndex, honor a revocation
+// beyond the matched output without advancing the verified prefix.
+export function stillReadable(ctx: Pick<WsContext, "sessionsDir" | "dir" | "native">, prior: WsPrefix, history?: Parsed[]) {
+  if (!prior.generatedReader) return true;
+  if (ctx.native === false || (prior.generatedReader === "deferred" && !liveReader(ctx.dir, false))) return false;
+  if (!history) {
+    history = readVerifiedThreadHistory(ctx.sessionsDir, prior.threadId);
+    if (!sameHistory(prior, history)) return false;
+  }
+  let turn = prior.turnId;
+  for (let i = prior.through; i < history.length; i++) {
+    const { type, payload } = history[i];
+    if (type === "event_msg" && payload.type === "task_started") turn = payload.turn_id;
+    if (turn === prior.turnId && type === "response_item" && changesReaderTools(payload)) return false;
+    if (type !== "turn_context" || (payload.turn_id ?? turn) !== prior.turnId) continue;
+    const ids = payload.disabled_plugin_ids;
+    if (!Array.isArray(ids) || ids.some(id => typeof id !== "string" || id.split("@")[0] === "codex-attachment-manager")) return false;
+  }
+  return true;
 }
 
 // Missing tools inherit the verified declaration. A changed tool list or
@@ -462,14 +491,13 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
       }
       return { ok: true, changed, json: next, report,
         prefix: { ...prefix, through, attemptedImage, features: report.featureAt !== undefined, ...(text?{text}:{}),
-          ...(report.archivedImages > 0 ? { readerTools: fingerprint([json.tools]) } : {}),
+          ...(report.archivedImages > 0 || report.generatedOmissions > 0 ? { readerTools: fingerprint([json.tools]) } : {}),
+          ...(report.generatedOmissions > 0 ? { generatedReader: report.generatedDeferred ? "deferred" : "explicit" } : {}),
           sharedInstructions: !index.requestTurn.disabled?.some(id => id.split("@")[0] === "codex-attachment-manager"),
           pages: pagesThrough(history, through), ...(omitted?.size ? { omitted } : {}), ...batch } };
     }
     const prior = previous!;
-    if (history.length < prior.through || prior.pages.some(({ at, record }) => record.deref() !== history[at])) {
-      return reject("history changed");
-    }
+    if (!sameHistory(prior, history)) return reject("history changed");
     if (prior.turnId!==turnId) {
       const through=nextText(history,prior,turnId,json);
       if (!through) return pending();
@@ -486,7 +514,7 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
     if (!through) return pending();
     if (through < 0) return reject("unverified tool group");
     const extension = history.slice(prior.through, through);
-    if (readerChanged(prior, json, end, extension)) return reject("image reader changed");
+    if (readerChanged(prior, json, end, extension) || !stillReadable(ctx, prior, history)) return reject("image reader changed");
     const pages = pagesThrough(history, through, prior);
     const refs = findImages(input);
     const results = extension.flatMap(r => r.type === "response_item" && output(r.payload) ? [r.payload] : []);

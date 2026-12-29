@@ -1,13 +1,13 @@
 // Synthetic Chat Completions histories. The request index and all images
 // belong to the fixture, independent of any real MCP client or session.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { rewritePlatformRequest } from "../../plugin/src/adapters/protocols/any.ts";
 import { CORE_FETCH_REF_MARKER } from "../../plugin/src/core/request-index.ts";
-import { fetchedLabel } from "../../plugin/src/core/words.ts";
+import { autoNote, fetchedLabel } from "../../plugin/src/core/words.ts";
 import { png } from "./testkit.ts";
 
 type Json = Record<string, any>;
@@ -63,6 +63,68 @@ test("chat folds only excess complete reads, preserving earlier originals, pair 
     const fresh = batch(["01", "01", "01", last]);
     assert.deepEqual(send(fresh).messages, fresh);
   }
+});
+
+test("chat keeps a folded prefix across other tools and starts each new comparison from scratch", t => {
+  const { send, ids, batch, upload } = setup(t);
+  const input = [upload, ...batch(["0", "0", "0", "0", "0", "0", "0", "0"])];
+  const first = send(input.slice(0, 10));
+  assert.deepEqual(first.report.copies, [ids[0]]);
+  const status = [
+    { role: "assistant", tool_calls: [{ type: "function", id: "status", function: { name: "status", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "status", content: [{ type: "text", text: "new observation" }, pictures[2]] },
+  ];
+  const plain = send([...input.slice(0, 10), status[0], { ...status[1], content: "ready" }]);
+  assert.equal(JSON.stringify(plain.messages.slice(0, 10)), JSON.stringify(first.messages));
+  assert.equal(plain.report.sentImageHashes.length, 3);
+  input.splice(10, 0, ...status);
+  const extended = send(input.slice(0, 12));
+  assert.deepEqual(extended.messages, [...first.messages, ...status]);
+  assert.deepEqual(extended.report.copies, first.report.copies);
+  assert.equal(extended.report.sentImageHashes.length, 4);
+  const all = send(input);
+  assert.deepEqual(all.messages.slice(0, 12), extended.messages);
+  assert.deepEqual(all.messages.slice(12, -1), input.slice(12, -1));
+  assert.deepEqual(all.report.copies, [ids[0], ids[0]]);
+  assert.deepEqual(all.report.sentImageHashes, [...extended.report.sentImageHashes, ...first.report.sentImageHashes]);
+  assert.deepEqual(send(input), all);
+});
+
+test("chat leaves long text and other earlier parts before the first omission note", t => {
+  const { send } = setup(t);
+  const prefix = [{ type: "text", text: "a".repeat(16384) }, { type: "text", text: "inspect this" }];
+  const input = { role: "user", content: [...prefix, ...pictures] };
+  const first = send([input]);
+  const next = send([input, prompt]);
+  assert.deepEqual(first.messages, [input]);
+  assert.equal(next.messages[0].content[0].text.length, 16384);
+  assert.deepEqual(next.messages[0].content.slice(0, 2), prefix);
+  assert.deepEqual(next.messages[0].content[2], { type: "text", text: autoNote("en") });
+  assert.ok(next.messages[0].content[3].text.includes(next.report.replaced[0].id));
+  assert.equal(next.messages[0].content.length, prefix.length + 1 + pictures.length);
+});
+
+test("chat checks tool identity, pairing and original bytes for historical comparisons", t => {
+  const { send, ids, batch, root } = setup(t);
+  const input = batch(["0", "0", "0", "0"]);
+  const alias = "cam_view_image";
+  const mixed = structuredClone(input);
+  mixed[5].tool_calls[0].function.name = alias;
+  const declarations = [...tools, { type: "function", function: { name: alias, description: CORE_FETCH_REF_MARKER } }];
+  assert.deepEqual(send(mixed, { tools: declarations }).messages, mixed);
+  const ambiguous = [...input, { role: "tool", tool_call_id: "call-0", content: "different observation" }];
+  assert.deepEqual(send(ambiguous).messages, ambiguous);
+  const before = send(input);
+  const more = batch(["0", "0", "0", "0", "1", "0", "1", "0", "1", "0", "0", "0", "0"]);
+  writeFileSync(join(root, "platforms", "workbuddy", "refs", ids[1].split("-")[2] + ".json"), "{}");
+  const after = send(more);
+  assert.deepEqual(after.messages.slice(0, input.length), before.messages);
+  assert.deepEqual(after.messages.slice(input.length, -1), more.slice(input.length, -1));
+  assert.deepEqual(after.report.copies, [ids[0], ids[0]]);
+  const platform = join(root, "platforms", "workbuddy");
+  const ref = JSON.parse(readFileSync(join(platform, "refs", ids[0].split("-")[2] + ".json"), "utf8"));
+  writeFileSync(join(platform, "images", ref.contentId), pictures[2].image_url.url.split(",")[1]);
+  assert.deepEqual(send(more).messages, more);
 });
 
 test("chat requires exact, uninterrupted, unambiguous successful calls and results", t => {

@@ -40,7 +40,15 @@
 
 **多会话并发。** 常规 Codex HTTP 改写由[工作线程池](../plugin/src/adapters/codex/http-pool.ts)分配，最多两个线程，空闲两分钟后释放。每个请求有独立的消息通道，未确认的正文分块达到 1 MiB 时暂停读取，降到一半以下再继续。只传正文切片和处理所需的本地标识，不传网络凭据。主线程继续管理连接、上传、响应和健康检查。相同会话优先复用已有索引，等待响应头或持有 413 提示时保持分配。两个线程同时忙于计算时，后来的改写仍可能排队。
 
-[请求处理](../plugin/src/adapters/codex/http-worker.ts)在同一线程完成解压、流式入口核验、索引、附件选择和序列化。流式处理失败时禁止回退原件。主线程复查恢复条件，并只在成功响应转发完成时提交本次选中的[回执](../plugin/src/adapters/codex/replay.ts)。工作线程不持有交接和项目媒体授权。需要这些授权回调的请求、诊断转储和 WebSocket 沿用原处理路径。见[并发与 413 隔离测试](../spike/src/codex-http-isolation.test.ts)和[取消及正文边界测试](../spike/src/codex-http-pool.test.ts)。
+[工作线程](../plugin/src/adapters/codex/http-worker.ts)负责解压和读取，和主线程共用[流式正文改写](../plugin/src/adapters/codex/http-stream.ts)。历史抵扣核验、选图、序列化和最终硬限检查在同一执行路径完成。流式处理失败时禁止回退原件。主线程复查恢复条件，并只在成功响应转发完成时提交本次选中的[回执](../plugin/src/adapters/codex/replay.ts)。工作线程不持有交接和项目媒体授权。需要这些授权回调的请求、诊断转储和 WebSocket 沿用原处理路径。见[主线程和工作线程对照](../spike/src/codex-http-stream.test.ts)、[并发与 413 隔离测试](../spike/src/codex-http-isolation.test.ts)和[取消及正文边界测试](../spike/src/codex-http-pool.test.ts)。
+
+工作线程首次处理时，网络线程按 64 KiB 分块暂存已读的传输字节，每个请求最多 8 MiB，合计 16 MiB。超过任一预算立即放弃该请求的副本。线程退出或端口意外断开时，若已读前缀完整，优先用另一个现有线程重放前缀再继续读入，最多一次。明确的解析错误、超限、取消和关闭不重做。处理完成后立即释放副本。
+
+扩充线程池失败时复用健康线程。没有可用线程且两次构造都失败时，仅当未开始任何交换、上传流仍完整可读、请求未取消且线程池未关闭，才在主线程按正常流程处理。已经开始交换的请求即使读入零字节也不能走这条路径。无法恢复时返回 503 和 `Retry-After`，不会向上游发送残缺请求。
+
+编码失败时，[代理](../plugin/src/proxy.ts)保留选图后的完整正文，再核对授权和大小，移除压缩头并重算长度。Antigravity 的 Gemini 请求在图片索引读写失败时保留原图，独立核实后仍可省略已读的旧音视频。此时标记 `imagesSkipped`，跳过交接和项目媒体。旧引擎仍持有写入权时保留原请求。缺少内联数据、流式解析失败或大小不合规时拒绝。见[流式回归](../spike/src/antigravity-stream.test.ts)和[项目媒体回归](../spike/src/project-ag-replay.test.ts)。
+
+Codex 读取选择文件、目录、分段页和原件遇到短暂占用或读盘中断时重读一次。旧目录缓存遗漏会话时，按既有限频规则重新查找。分段冲突、原件变动和权限不明时不沿用旧结论。若选择文件无法核实，托管握手转向完整 HTTP。仍无法核实选择或无法安全执行手动排除时返回 `503 cam_selection_unavailable`。见[读取故障回归](../spike/src/codex-verified-history.test.ts)。
 
 [历史索引](../plugin/src/adapters/codex/thread-index.ts)按请求复用已解析的文件页，每次查找仍核验文件状态、分支和严格读取要求。重复的长事件字段按需从原行校验回读。文件追加时检查首尾样本并从完整行边界继续，截断或换文件后重新解析。索引依赖宿主的追加写入约定，首尾抽样无法识别所有中间改写。取图、音频和工具日志仍各自核验原件。每个 JavaScript 运行环境内的可重建缓存共用 256 MiB 估算预算，超预算的文件可保留最多 192 MiB 的完整前缀。此预算不代表进程总内存上限。见[缓存、追加和失效测试](../spike/src/codex-history-cache.test.ts)。
 
@@ -50,13 +58,15 @@
 
 其他响应头前的传输失败仍按主对话计数。内部建连重试不另计，取消不计，有效 HTTP 响应打断连续失败。五分钟内连续三次失败后，两分钟内由客户端提交的新请求使用独立 HTTP/1.1 连接。受管 WebSocket 后续输入退回完整 HTTP，正在接收的输出不受影响。恢复分支各自最多记住 128 项。无法确认是否已处理的 POST 不自动重发。
 
-仅对已核实的自动模式主对话，在无手动排除、完整输入可安全处理且符合重放预算时跳过自动处理。需要依赖历史省略额度的大包仍走原有校验。提示只加入允许普通文本回复的用户请求副本。一次仅有一个请求携带提示，成功终态和向客户端的完整转发共同确认递送。见[状态和提示](../spike/src/codex-recovery.test.ts)与[代理回归](../spike/src/proxy-recovery.test.ts)。
+HTTP/2 响应已开始且检测到上游截断时，沿用协议重置后的连接切换。只影响宿主的后续请求，不补写成功结尾。引擎交接的十分钟超时从最近一次 HTTP 正文传输或忙碌的托管 WebSocket 活动算起。见[断流、取消及升级回归](../spike/src/proxy-recovery.test.ts)。托管 WebSocket 建连失败，或在首个上游响应字节和首个任务帧之前失去连接时，向仍在等待的客户端返回 426，启动本会话 60 秒冷却。收到部分响应后不再合成 426，完整握手前仍处理客户端取消。真实上游的拒绝响应仍转发，透明连接行为不变。见[握手回归](../spike/src/proxy-http.test.ts)与[关闭回归](../spike/src/codex-ws-drain.test.ts)。
+
+连接隔离只影响发出请求时的线路选择。先完成选图、取回说明和历史核验，再读取当前隔离状态，避免长时间上传期间状态过期。连接变化记录在本机日志，模型输入与普通请求一致。见[状态回归](../spike/src/codex-recovery.test.ts)与[代理回归](../spike/src/proxy-recovery.test.ts)。
 
 **依赖方向。** `plugin/src/` 顶层负责组装，`core/` 不依赖平台，`panel/` 只依赖核心和同层模块，`adapters/protocols/` 可依赖核心与其他协议模块。平台适配器可依赖自己的模块、协议、核心及面板，不能横向导入其他平台。共同行为优先放核心，宿主身份、文件格式和工具能力保留在适配器。边界由[分层测试](../spike/src/layers.test.ts)执行。
 
 ## 选择、历史与原图
 
-桌面端按出现位置保存选择，用内容指纹校验图片。显示编号只在所属会话有意义。自动固定与手动取消分别存储，默认值和用户显式设置分开。[Codex 继承](../plugin/src/adapters/codex/selection.ts)与 [Claude 继承](../plugin/src/adapters/claude/selection.ts)各自处理分叉或前序会话。
+桌面端按出现位置保存选择，用内容指纹校验图片。显示编号只在所属会话有意义。自动固定与手动取消分别存储，默认值和用户显式设置分开。[选择文件](../plugin/src/core/selection.ts)通过独立临时文件原子替换。每次核对都读取当前文件，因为连续两次设置可能有相同的大小和修改时间。[Codex 继承](../plugin/src/adapters/codex/selection.ts)与 [Claude 继承](../plugin/src/adapters/claude/selection.ts)各自处理分叉或前序会话。
 
 - [session.ts](../plugin/src/core/session.ts) 的 `autoChoice` 计算候选及待补特征的例外，`inTurnOut` 处理同轮工具图。分组边界来自协议历史。省略范围恰好落在组尾时，下一组完整保留。落在组内时要检查整组退出后是否仍保留足够的图。验证时跑[两端完整请求用例](../spike/src/in-turn.test.ts)，只按张数构造的用例覆盖不到并行分组。
 - 宿主已压缩移出的图另用 `canArchiveCompacted` 判断是否只列清单。各端先核对取图声明和当前请求可见的最后一次模型动作。共享规则只接受动作之前、同轮、可替换、未固定的内联图。无需存储“上次发送”的全局状态，重试根据当时的历史前缀重新判断。
@@ -92,7 +102,11 @@
 
 符合条件的 ChatGPT 官方主任务开启自动选图后可由 CAM 管理一轮 WebSocket。首个完整请求建立前缀，[后续增量](../plugin/src/adapters/codex/ws-input.ts)要与已完成响应、轮次、选择和历史一致。[图片保护](../plugin/src/adapters/codex/ws-images.ts)可以在完整工具组之间插入空消息，不拆并行结果，不缩放原图。同组同尺寸异图或无法核验时改走完整请求。
 
+官方自动主任务的完整 HTTP 请求在身份、轮次、启用状态及历史可核实时，按同一规则重建工具截图组之间的空消息，避免冷启动后丢掉已提交的分组。遇到原生音画等必须走 HTTP 的结果、未知尺寸或同组冲突时停止追加，保留此前的完整组。预算试算计入这些消息，接近硬限时优先保留位置较早的分隔。估算故障时仍可在普通选图的结果上恢复分组。不会把旧连接的响应编号带到新连接上。见[冷启动及大小边界对照](../spike/src/codex-replay.test.ts)和[跨进程回放](../spike/src/engine-guard.test.ts)。
+
 需要改写而无法管理的握手可用 426 促使客户端走 HTTP，未托管连接也可透传。中途失配走[恢复与冷却](../plugin/src/adapters/codex/ws-recovery.ts)，特定换批允许一次核验过的完整重连。排查时区分完整请求、增量、重连和 HTTP 回退。离线复现见[传输验证](../eval/validation/transport/README_CN.md)。
+
+完整请求和 WS 增量共用[截图换批条件](../plugin/src/adapters/codex/screenshot-groups.ts)。原生视频帧、只有文件编号的引用、单张就装不进取图工具回复的截图不推进换批。仅本次调度使用的索引保持数组、键及别名指向同一出现位置，压缩后仍须按原件校验。重建历史占位的说明截止点时，按每一轮当时能参与换批的图计数。该计算不改变跨轮选择和手动排除。见[超大截图补发](../spike/src/codex-history-replay.test.ts)、[增量边界](../spike/src/codex-ws-input.test.ts)和[跨轮前缀](../spike/src/codex-screenshot-prefix.test.ts)。
 
 `WsPrefix.replayBytes` 从首次完整请求累计可见的增量，`fixedBytes` 从实际出站请求扣除可换批截图的 Base64，随后计入新工具文字、固定图和当轮取回的副本。二者仅用于预判是否主动换连接。最后五组、必带内容或未改写历史已经很大时继续发增量。核对整批是否已省略时，按 `inTurnOut` 给出的压缩前后完整顺序逐一核对出现位置。已经补发原图的位置不计入省略。每个增量仍须验证已完成的响应、选择、来源和工具组。连接状态不保留正文、图片或能在新连接复用的上游响应编号。
 
@@ -118,6 +132,16 @@ Code Mode 的日志声明须包含 `id`、`start`、`count` 及可选的 `offset
 
 ### 响应计量与 Claude Code 的缓存标记
 
+[转发线路](../plugin/src/proxy-routing.ts)区分旧直连、已核验的官方注册根地址和其他中继。Claude Code 的标记历史按线路、身份、模型和相关设置划分。只在完整交付后发布提示，按发送顺序保留最近四次，较早请求晚完成时不覆盖新的断点。同一消息的后半部分改变时仍可核对先前标记覆盖的内容块。严格签名路径不参考或更新低读取校准。见[完成顺序](../spike/src/proxy-cache-order.test.ts)和[线路回环](../spike/src/proxy-provider-http.test.ts)。
+
+[交付观察](../plugin/src/proxy-cache.ts)在响应确认后一次性读取计量，通用协议仅记本地 `platform-usage`。日志中的平台指适配器，不能推断底层供应商。Gemini 读取直接响应或 App 的 response 封装，使用明确报告的提示、缓存和候选文本计数。候选用量不含另列的思考或工具提示。一个响应内编号矛盾、内容块不配对、缺少必要终态或计数超限时放弃采样。见[模拟上游对照](../spike/src/proxy-platform-usage.test.ts)。
+
+[通用协议轮次](../plugin/src/adapters/protocols/turns.ts)、[工具限制](../plugin/src/adapters/protocols/tool-choice.ts)及[截图分组](../plugin/src/adapters/protocols/screenshots.ts)在代理和 SDK 之间共用。完整调用和结果证明动作组后，交给通用会话模块计算换批位置。首次换批使用明确的轮次编号，后续换轮无需改写原有占位的时间。Gemini 和 Chat 的说明放在首次实际替换处。Hermes 在 Python 端保留显式缓存标记，冻结最后一个签名思考块之前的内容。见[跨协议换批](../spike/src/platform-screenshots.test.ts)、[拆分上传](../spike/src/platform-turns.test.ts)及[进程内插件](../spike/src/hermes.test.ts)。
+
+[历史余量](../plugin/src/request-history.ts)在普通入口预算处筛选已收全的图片字段。最终核验匹配当前会话、原件和可读工具声明，以已收全、实际替换、输出中净减少的出现次数三者的最小值抵扣。相同图片后来再次取回时仍须保留新位置。越限请求仅在核验成功后为后续请求登记新图，签名重试逐个核验，原样转发不能绕过硬限制。见[入站与重试测试](../spike/src/request-history.test.ts)。
+
+普通受管 Codex 主请求可在现有轮转日志留下 `codex-usage` 行。用 `engineId` 和 `id` 对应一次 HTTP 请求或一条连接，WebSocket 另用 `inputSeq` 对应连接内的输入。引擎重启后不能单凭 `id` 关联。只记录可核验的 `inputTokens`、`cachedTokens` 和 `outputTokens` 数值，不记录响应正文或响应编号。HTTP 要求未重试的 200 响应完整转发，WS 核对已发输入及完成事件。计量不改压缩协商，不单独解压响应。预热、缺项、不支持的编码、超限事件及异常请求可能没有样本。只有明确返回零才算零命中。见[计量与选图隔离](../spike/src/proxy-cache-feedback.test.ts)及[响应校验](../spike/src/response-usage.test.ts)。
+
 [计量读取器](../plugin/src/core/engine/response-usage.ts)分别核对 Responses 和 Messages 的计数口径。Responses 的输入已含缓存读取。Messages 的总输入由普通输入、缓存读取、新建缓存三项相加。Claude Code 使用可核实的直接会话响应调整缓存标记。Codex 音频回执可单独记录用量，不用于选图。HTTP 在首个无重试成功响应完整转发后才提交，检查 JSON 或 SSE 的成功终态。编码不受支持、缺项、重复终态、截断或畸形计量均不能作为一次未命中。单个未压缩 JSON 或 SSE 事件至多 512 KiB，SSE 总计最多 8 MiB。超出即停止旁路读取，原响应继续转发。WS 使用与当前请求绑定的完成事件。没有额外服务请求。
 
 [会话内校准](../plugin/src/core/cache-feedback.ts)按本机目录、平台、传输和任务隔离，模型及相关请求设置改变时重建比较链。最多 128 个会话分区，每个保留前一次可比输入的摘要、输入量及至多六条带时间的结论。空闲 30 分钟、时钟回退或缺少数据时不再给出旧判断。不写入磁盘。只使用已经完成的请求，旧回执不能覆盖新位置。
@@ -132,17 +156,21 @@ Code Mode 的日志声明须包含 `id`、`start`、`count` 及可选的 `offset
 
 在本地数据目录的 `selection/replay/` 按任务、轮次与自动选择时点分文件追加首次省略位置、有序动作摘要及可选的压缩边界。不存正文、图片、响应 ID 或工具参数。WS 在 `response.completed` 后确认，HTTP 在 2xx 响应完整转发后确认，后者只代表 HTTP 层完成。新出现的不完整调用不撤销已核实前缀的记录，也不能授权新的省略。核实压缩边界、原调用和图片后，先尝试只调整压缩后的新组。仍放不下时才考虑本轮由 CAM 补回的历史截图。较早的请求不会读到压缩后才作出的决定。已完成轮次的记录只用于复现占位文字，后写的特征和更正仍留在助手回复。回复缺失或已压缩时按可见历史重建。
 
-官方主任务收到上游 HTTP 413 后，`ReplayPressure` 可在 60 秒内给同一轮后续完整 HTTP 请求一个临时大小参考。最多保存 128 个选择摘要及对应的弱引用、位置和数值。旧位置、换轮、选择改变和失效的记录不能继承新限额。同一位置首次被拒后尝试小于上次的请求，第二次在必发图片以外折半预留，第三次及以后尝试只保留必发内容。达到最小组合后继续保留该组合。引擎不发起重试。客户端不再重试、记录失效或最小组合过大仍可失败。见[强制拒收及未知限额回环](../eval/benchmarks/v20-tight-wire_CN.md)。
+官方主任务收到上游 HTTP 413 后，`ReplayPressure` 可在 60 秒内给同一轮后续完整 HTTP 请求一个临时大小参考。最多保存 128 个选择摘要及对应的弱引用、位置和数值。旧位置、换轮、选择改变和失效的记录不能继承新限额。同一位置首次被拒后尝试小于上次的请求，第二次在必发图片以外折半预留，第三次及以后尝试只保留必发内容。若目标无解，仅在同一位置有拒收记录时，可采用比本次常规方案更小且满足 HTTP 硬上限的最小可核实组合。外层元数据略增时仍能保留精简结果。引擎不发起重试。客户端不再重试、记录失效或最小组合过大仍可失败。见[压力回归](../spike/src/codex-replay-pressure.test.ts)和[强制拒收及未知限额回环](../eval/benchmarks/v20-tight-wire_CN.md)。
 
 WS 入口在默认预算下可暂收 32–64 MiB 的完整历史，复用 [HTTP 延迟读取和省略核验](../plugin/src/adapters/codex/request-reader.ts)。每段最多 64 KiB，只有已完整匹配的字段先获得暂时余量。出站前重新核对出现键、调用、部件位置、类型、原件可读和实际替换，扣除压缩后新补发原件。守住 32 MiB 出站上限。显式 `CAM_MAX_BODY_MIB`、预热和增量不使用历史余量。
 
 [原图保留计算器](../spike/src/eval-v20-retention.ts)只给出候选组和成本分解。普通 HTTP、WS 与 MCP 均不传入实验的 `replayUploads`。[隔离回放](../spike/src/eval-v20-upload.ts)从上一次成功发送的上传位置和内容指纹生成候选，按消息整体评估。手动、旁聊、历史不明、压缩和实验生成图路径不启用。临时保留不能作为重复指向，仍参与版本冲突核对。见[参数和局限](../eval/benchmarks/v20-retention_CN.md)。
 
-[请求体读取](../plugin/src/core/engine/request-body.ts)按解码字节计量。可流式处理的 Codex 和 Antigravity Gemini 路径超过 4 MiB 转分块读取，普通预算 256 MiB。其他受管请求以及 Antigravity 分离内联媒体后剩余的 JSON 默认上限均为 128 MiB。配置和限制见[大请求说明](../INSTALL.md#long-screenshot-sessions)。只有仍持有完整原件的缓冲路径才能在改写不安全时回退原字节。超限在本地返回 413，流式处理失败返回 400，不能转发半个请求。
+[请求体读取](../plugin/src/core/engine/request-body.ts)按解码字节计量。可流式处理的 Codex 和 Antigravity Gemini 路径超过 4 MiB 转分块读取，普通预算 256 MiB。其他受管请求以及 Antigravity 分离内联媒体后剩余的 JSON 默认上限均为 128 MiB。配置和限制见[大请求说明](../INSTALL.md#long-screenshot-sessions)。Codex HTTP 通过 JSON 解析器提供的原始数字文本保留超出安全范围的整数，缓冲路径只在发现大整数时重新解析。可选重放规划失败时可按普通选图重做，历史抵扣仍须完整核验。只有仍持有完整原件且无需手动排除的缓冲路径才能回退原字节。超限在本地返回 413，流式正文无法安全解析时返回 400，不能转发半个请求。
 
 Codex 超出普通入口预算时，可在核验过的音频位置替换已使用且支持回听的片段。只有净节省为正时才采用。清单先预留大小，在图片位置核验后插入。每次候选试算同时检查最终大小和已核实图片的抵扣额。仅最终核验能批准请求，音频节省不参与抵扣。见[跨预算音频回归](../spike/src/codex-large-audio.test.ts)。
 
 Codex HTTP 主任务只在没有显式上限时多给一份 256 MiB 的历史预算。压缩输入另允许 1 MiB 封装开销。超过 16 MiB 内联图片后，[流式读取器](../plugin/src/adapters/codex/request-reader.ts)对已经读完、可从本地记录按内容回读的字段临时记账，每次先消耗已有空间。整个请求解析后，按本次已核实的历史前缀复查字段位置、出现键、编号、内容摘要、MIME 和原件。只有正常自动省略确实移除的 Base64 可抵扣，包含同轮已整批退出的工具截图。压缩后重新补回的同图不能抵扣，额外补发量也须预留。超额路径不追加交接素材，核验成功后才采集原请求统计。实际出站序列化后再次检查 256 MiB 上限。见[入口、增量和重连实验](../eval/benchmarks/v20-continuity_CN.md)。
+
+[图片改写](../plugin/src/adapters/codex/engine.ts)在筛选独立图片前保留完整的图片列表和历史索引。入口试算和最终核验都用完整列表核对已记账的字段。原生视频及音画混合结果中的画面参与核对，但不提供抵扣。[重放规划](../plugin/src/adapters/codex/replay.ts)用完整记录逐项匹配工具调用和结果，锁定含受保护画面的并行动作组。仅含受保护画面的动作不推进截图窗口。见[混合结果与独立截图回归](../spike/src/codex-large-audio.test.ts)和[抵扣边界测试](../spike/src/codex-ingress.test.ts)。
+
+首次查历史时也核对之前缓冲的图片摘要，保留其内存原字节。完整 HTTP 请求的正常重放目标若无法容纳必发内容，只有已通过匹配但实际抵扣不足的候选才可在 HTTP 上限内重新规划一次。沿用同一份历史、用户选择和原件校验。其他核验错误直接拒绝。无需抵扣的主请求在重放优化异常时可按常规选图重做。只有最终候选的回执能进入发送流程。见[候选回退测试](../spike/src/codex-replay.test.ts)。
 
 <a id="pdf"></a>
 ### Claude Code 与 PDF
@@ -178,7 +206,7 @@ Codex HTTP 主任务只在没有显式上限时多给一份 256 MiB 的历史预
 - **同一段的不同编号**。整段回听产生的新编号只有在来源唯一、实际结果与原调用可核对时才沿用原来的计数。两个静音区间即使字节相同，也保留各自的区间身份。
 - **Codex 项目片段**。[引擎](../plugin/src/adapters/codex/media-loop.ts)核对同一租约范围内的宿主动作、回执位置和成功发送记录，只有已确认交付的组参与判断。工作线程核验当前文件或历史版本后，音频按实际采样区间比较，命中则在写入回执前回滚。视频按实际页范围、帧数、音轨、下一页偏移和游标比较，命中时跳过画面和音轨的渲染。同路径覆盖后可读取新版。继续请求同一循环内的片段仍可返回重复状态。见[发送确认与换版测试](../spike/src/media-relay.test.ts)和[视频翻页测试](../spike/src/media-video-cycle.test.ts)。
 - **Claude Code**。[发送前检查](../plugin/src/adapters/claude/read-loop.ts)在正常选图和 PDF 展开后逐对匹配串行调用及结果。图片核对本轮副本、编号、类型和内容，PDF 核对取页标记、页码参数和实际文档字节。只替换仍有相同内容在场的重复副本，保留缓存标记并更新发送统计。
-- **通用 Chat Completions**。[取图检查](../plugin/src/adapters/protocols/openai-chat/image-loop.ts)只处理请求末尾连续、未经改写的单次调用和结果对。核实工具声明、唯一调用 ID、完整引用、标签及本地原图字节。客户端去重后补回的图不作交付证据。[通用入口](../plugin/src/adapters/protocols/any.ts)另行修正旧轮 Chat 去重提示和 Antigravity 的外置图片提示，避免让模型误以为本次已附图。见[平台回归](../spike/src/platforms.test.ts)。
+- **通用 Chat Completions**。[取图检查](../plugin/src/adapters/protocols/openai-chat/image-loop.ts)逐段处理连续、未经改写的单次调用和结果对。无关动作只重置后续比较，已核验的折叠结果保持原位。核实工具声明、唯一调用 ID、完整引用、标签及本地原图字节。客户端去重后补回的图不作交付证据。[通用入口](../plugin/src/adapters/protocols/any.ts)另行修正旧轮 Chat 去重提示和 Antigravity 的外置图片提示，避免让模型误以为本次已附图。见[平台回归](../spike/src/platforms.test.ts)。
 
 ## 对话音频的省略和回听
 
@@ -317,6 +345,10 @@ HTTP、完整 WebSocket 请求和 MCP 回听共用[主任务身份检查](../plu
 
 ### 引擎与旧 MCP
 
+- [Codex 监督](../plugin/src/engine-codex.ts)将配置维护与请求收发分开。只有数据目录、Codex 主目录、进程号和启动时间一致的本机登记能启动配置维护。守护拉起的引擎可以继续接收请求，配置维护仍需新登记。
+- [进程守护](../plugin/src/engine-guard.ts)随登记且启用了受管线路的引擎运行。它监听独立的本机进程通信通道，不监听网络端口，不接收对话。通道断开后先确认原进程退出，再核对原线路、安装状态、构建、守护记录和监听端口。启动锁内再次核验。守护不会替换已在服务的引擎，不会切换到直连。正常退役或空闲退出先撤销守护，手动 `--stay`、强制 HTTP 及诊断转储不启用这一机制。
+- 各 MCP 与守护共用[自动启动记录](../plugin/src/engine-restarts.ts)和启动锁。一次异常退出可以立即恢复，短期反复失败逐步延迟。自动启动按端口和构建记录最近一分钟的有限次数。已发请求的正文、认证和响应编号不进入守护记录。新引擎继续等待尚未排空的旧写入者，后者退出后清除等待标记。见[连续崩溃、并发争用和停用测试](../spike/src/engine-guard.test.ts)与[配置登记隔离](../spike/src/engine-scope.test.ts)。
+
 - [引擎启动](../plugin/src/engine.ts)的就绪等待默认 8 秒。WSL 从 `/mnt/<盘符>/` 加载 Windows 上的插件时为 20 秒。收到可用状态立即继续。此项不延长模型请求或媒体读取的时限。引擎健康后才重新检查并应用路由配置。
 - 已知构建相同时沿用运行引擎。常规监督允许不同构建的更高版本接替，也兼容缺少构建标识的旧引擎。`cam install` 自检成功后内部传 `force: true`，允许同版本不同构建接替。普通监督和 `cam setup` 不强制切换。见[引擎回归](../spike/src/engine.test.ts)。
 - [MCP 服务](../plugin/src/plugin-server.ts)每三秒监督一次，同一时间只做一次检查。旧缓存的 `proxy.ts` 消失后不从缺失目录启动或替换健康引擎。Codex 可用启动时已加载的目录解析函数向新引擎登记。探测异常留待下次重试，单个请求异常不结束标准输入输出会话。项目工具延迟加载失败时仍列出已加载的宿主工具，模块加载和文件系统错误只报告类别。见[旧进程与新引擎](../spike/src/plugin-server-lifetime.test.ts)。
@@ -326,3 +358,13 @@ HTTP、完整 WebSocket 请求和 MCP 回听共用[主任务身份检查](../plu
 - [Codex 安装](../plugin/src/adapters/codex/install.ts)管理插件缓存，[setup.ts](../plugin/src/adapters/codex/setup.ts)负责路由与配置。启用后切换供应商会触发有限次重接。更新时[Codex 适配器](../plugin/src/adapters/codex/update.ts)将本项目 GitHub 市场的 `ref` 固定到发布提交，失败时先检查该值是否仍由 CAM 管理。[Claude 适配器](../plugin/src/adapters/claude/update.ts)通过 Claude 插件命令更新，市场引用发布标签。不能把两端的规则互换。
 - [路径](../plugin/src/core/paths.ts)统一解析 CAM 数据目录。桌面选择与原始记录分开。无面板代理可在 `platforms/` 下缓存会话索引、原图和引用。[缓存清理](../plugin/src/core/disk-cache.ts)的像素指纹预算不适用于仍有引用的原图。交接索引在 `state/handoff/`，保存本地密钥、开关和核验引用，不复制整份对话或素材库。
 - [用量](../plugin/src/core/usage.ts)按本地日记录最近 30 天的汇总。[诊断日志](../plugin/src/core/diagnostic-log.ts)单独轮转。[doctor](../plugin/src/doctor.ts)用于排查安装与运行状态。统计缺失不能当作零，面板估算不能代替实测。
+
+## Codex 生成图的完整重放
+
+[生成记录匹配](../plugin/src/adapters/codex/generated.ts)按调用与返回的实际顺序核对整个并行组。宿主提供可用性证明的实验路径仍使用独立的检查点。[生图预算](../plugin/src/adapters/codex/generated-budget.ts)只在官方主任务的完整回放路径运行，核对单次直接生成、保存提示、图片摘要、可取回大小与原件。不会按提示打开文件。
+
+从每一组加入时的剩余字节数重建首次超额的位置，每批保留最近两组和固定项。先前省略的图不再重复计入下一次超额，不用墙钟时间或进程内计数。所有大小试算共用一次计划。前序轮次只可提供已显示的说明位置，不能批准本轮省图。后补的特征若仍在原回复中，保留原处，避免改写之前的占位。
+
+[取图检查](../plugin/src/adapters/codex/history-readers.ts)核验工具声明和参数，动态发现另需会话记录与出站命名空间通知相符且服务仍在线。HTTP 重试会检查已匹配历史之后的撤权。WS 完整帧记录工具指纹，增量与排队发送时再次核验，失去依据则交由完整请求重新处理。
+
+回归覆盖[连续 65 张与并行结果](../spike/src/codex-generated-budget.test.ts)、[真实本机 HTTP 和按编号取回](../spike/src/proxy-http.test.ts)以及[增量与撤权](../spike/src/codex-generated-ws.test.ts)。

@@ -6,17 +6,17 @@ Give a Node.js agent a way to reopen an original screenshot after earlier turns 
 
 For shared files and decisions, follow the [project guide](../docs/projects.md). To try the two-session example offline, run `node spike/src/project-demo.ts` from the repository root.
 
-With Node.js 24+ and ESM, [download the SDK archive](https://github.com/chipfighter/context-attachment-manager/releases/download/v0.22.0/context-attachment-manager-sdk-0.2.0.tgz) into your agent project and run the following command.
+With Node.js 24+ and ESM, [download the SDK 0.3.0 archive](https://github.com/chipfighter/context-attachment-manager/releases/download/sdk-v0.3.0/context-attachment-manager-sdk-0.3.0.tgz) into your agent project and run the following command.
 
 ```sh
-npm install ./context-attachment-manager-sdk-0.2.0.tgz
+npm install ./context-attachment-manager-sdk-0.3.0.tgz
 ```
 
 ## Install from this checkout
 
-To try the SDK directly from source with Node.js 24+, run `node --test spike/src/sdk.test.ts` from the repository root. The offline tests cover switching providers, tenant isolation, rebuilding a catalog after a restart and the Chat Completions gateway requirement. They need no build, dependencies or model account.
+To try the SDK directly from source with Node.js 24+, run `node --test spike/src/sdk.test.ts spike/src/platform-screenshots.test.ts` from the repository root. The offline tests cover screenshot batches, switching providers, tenant isolation, rebuilding a catalog after a restart and the Chat Completions gateway requirement. They need no build, dependencies or model account.
 
-Build the tarball with the TypeScript development dependencies from the repository root. You can then install it offline.
+From the repository root, install the SDK's TypeScript development dependencies and build the tarball. You can then install it offline.
 
 ```sh
 cd sdk
@@ -27,7 +27,7 @@ npm pack
 In your agent project, supply the actual path to the archive.
 
 ```sh
-npm install /path/to/context-attachment-manager-sdk-0.2.0.tgz
+npm install /path/to/context-attachment-manager-sdk-0.3.0.tgz
 ```
 
 Run [the two-provider example](examples/orders.mjs) from a built checkout with `node examples/orders.mjs` in the SDK directory. It uses inline PNGs, simulated provider calls and no model account.
@@ -58,7 +58,8 @@ async function answer(input, model, complete) {
 }
 ```
 
-- Send only `prepared.body` to the model. Keep original messages for retries. The first turn retains its original images. On subsequent turns CAM replaces eligible older inline images with IDs. `stats.omitted` counts those replacements and `stats.copies` counts earlier fetched copies.
+- Send only `prepared.body` to the model. Keep original messages for retries. CAM replaces eligible images from earlier turns with IDs. `stats.omitted` counts replacements across all turns and `stats.copies` counts earlier fetched copies.
+- Starting in SDK 0.3.0, CAM can also replace older tool screenshots within a long turn. With 15 complete, single-image screenshot calls, CAM replaces the first 10 and keeps the newest 5 inline. CAM checks calls against their results and keeps parallel results together, so a batch can exceed 10 images. Direct uploads stay inline during their own turn. For Anthropic Messages, CAM leaves messages through the last thinking or redacted thinking block unchanged.
 - `prepared.images` contains metadata and scoped IDs in request order. Images reuse an ID within a session when both the Base64 string and MIME type match exactly. Keep Base64 padding consistent. Use `task.describe(id, "Order FL-47247, picked")` for short, non-sensitive labels from your app. CAM does not run OCR or call another model. Optionally pin existing IDs via `prepare(format, body, { keep: [id] })`.
 - Pass a completed model tool call to `task.result`. The result contains only the requested images, in the requested order. Keep the original assistant message and any signatures. With several concurrent calls, group Anthropic result blocks or Gemini response parts into a single user message as your provider requires.
 - For a provider switch inside the same process, reuse the same manager and exact scope. Record a confirmed choice with `task.decide(id, "Use the approved layout")` or clear it with `task.decide(null)`. Add `task.handoff()` as low-priority reference data to the new agent's prompt together with its native tool declaration. It includes the catalog and latest choice, never image bytes. Treat all descriptions and images as untrusted content.
@@ -79,7 +80,7 @@ For Gemini, `compactGeminiMedia(body)` returns `{ body, omitted }`. Use it only 
 
 ## Same-machine projects
 
-Use SDK 0.2.0 and a trusted CAM 0.22.0 checkout or plugin installation on the same machine for `connectProject()`. The owner enables the physical project directory in CAM. The host and CAM need access to the same local CAM data directory.
+Use SDK 0.3.0 and a trusted CAM 0.23.0 checkout or plugin installation on the same machine for `connectProject()`. The owner enables the physical project directory in CAM. The host and CAM need access to the same local CAM data directory.
 
 In the host, generate a 32-byte secret once with `randomBytes(32)` from `node:crypto`. Keep it in your application's private key store and reuse it across restarts. Never put the secret in command arguments, environment variables, logs, prompts or tool arguments. Pass the raw bytes directly to the SDK. It derives the participant identity from this secret, the application ID and the tenant ID. Changing any of them requires fresh approval. Sessions for the same participant share its project grants.
 
@@ -153,6 +154,6 @@ Run `node --test spike/src/project-sdk.test.ts spike/src/review-sdk.test.ts` fro
 - This is an in-memory manager. The default limits are 128 sessions, 1,024 unique images and 128 MiB of encoded image data across the manager, 64 images per fetch and one hour from session creation. Expiry is checked on use. Call `task.close()` or `cam.clear()` to release data immediately.
 - After a restart or session expiry, old IDs are invalid even if you reuse the same scope. Keep the original history in your app. Rebuild the catalog in a new session by passing a copy with original uploads to `prepare`. Omit old `cam_view_image` calls and their matching results from that copy. Use the new IDs for descriptions, decisions and handoffs.
 - If `prepare` reports `stats.skipped === "unverified-copy"`, it could not verify a fetched image in this session. It returns the original request and leaves the catalog unchanged, including any existing entries. Check the returned status before forwarding the request.
-- Full histories with inline PNG, JPEG, WebP and GIF data are supported. Linked files, unsupported parts and current-turn images stay in place. Check `stats.skipped` for passthrough caused by missing tools, deltas, capacity or unsupported history. A passthrough may send the original full request.
+- Full histories with inline PNG, JPEG, WebP and GIF data are supported. Linked files, unsupported parts and current-turn uploads stay in place. Check `stats.skipped` for passthrough caused by missing tools, deltas, capacity or unsupported history. A passthrough may send the original full request.
 - The host authorizes users, scope, provider access and tool execution. Never accept the scope from model arguments. Sharing a scope gives an agent access to every image in that task. Sending a handoff, description or tool result can disclose data to another provider. Use separate scopes for private tasks. The desktop plugin's project discovery, automatic user-feedback parsing and disk indexes are separate from this API.
 - Compare correctness, total input, **uncached** input and latency with your own workload. Retrieving originals adds tool calls, and a provider may already cache an unchanged history.

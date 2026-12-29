@@ -69,6 +69,23 @@ test("v0.10: a request that only adds to the last one keeps Claude Code's marks"
   assert.equal(keepCacheRead(next, [sentPrefixOf(before)], 2).marks, null);
 });
 
+test("a changed block can reuse a mark earlier in that message, only through its exact boundary", () => {
+  const intro = user(text("intro"));
+  const sent = sentPrefixOf([intro, assistant(text("first", true), text("second", true), text("old"))]);
+  const changed = (first: string, second: string, start = intro, role = "assistant") =>
+    keepCacheRead([start, { role, content: [text(first), text(second), text("new")] }, user(text("end", true))], [sent], 2);
+  assert.deepEqual(marked(changed("first", "second").messages), ["1.1", "2.0"]);
+  assert.deepEqual(marked(changed("first", "changed").messages), ["1.0", "2.0"]);
+  assert.equal(changed("changed", "second").marks, null);
+  assert.equal(changed("first", "second", user(text("different"))).marks, null);
+  assert.equal(changed("first", "second", intro, "user").marks, null);
+  const partial = sentPrefixOf([user(text("same", true))]);
+  const added = [user(text("same"), text("more")), assistant(text("end", true))];
+  assert.deepEqual(marked(keepCacheRead(added, [partial], 2).messages), ["0.0", "1.0"]);
+  const shorter = [intro, assistant(text("first")), user(text("end", true))];
+  assert.deepEqual(marked(keepCacheRead(shorter, [sent], 2).messages), ["1.0", "2.0"]);
+});
+
 test("v0.10: no mark is moved when nothing before the change was marked, or nothing is known of the last request", () => {
   const early = after.map((message, i) => (i === 0 ? user(text("look at a.png again")) : message));
   assert.equal(keepCacheRead(early, [sentPrefixOf(before)], 2).marks, null);

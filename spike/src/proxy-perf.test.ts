@@ -295,9 +295,13 @@ test("a large Codex history drops old screenshots, preserves pinned and new imag
     assert.equal(log.rewrite.decodedBefore, body.length);
     assert.equal(log.rewrite.encodedBefore, log.requestBytes);
   }
-  const unsafe = Buffer.from(source.slice(0, -1) + ',"id":9007199254740993}');
-  assert.equal((await e.sendRaw(path, headers, unsafe)).status, 400);
-  assert.equal(e.seen.length, 2);
+  const numbered = Buffer.from(source.slice(0, -1) + ',"id":9007199254740993}');
+  assert.equal((await e.sendRaw(path, headers, numbered)).status, 200);
+  assert.match(e.seen.at(-1)!.raw.toString(), /"id":9007199254740993/);
+  assert(e.seen.at(-1)!.raw.length < 600 * 1024);
+  const invalid = Buffer.from(source.slice(0, -1) + ',"id":1e999}');
+  assert.equal((await e.sendRaw(path, headers, invalid)).status, 400);
+  assert.equal(e.seen.length, 3);
 });
 
 test("Claude and core model requests respect the decoded limit, side requests still pass through", async (t) => {
