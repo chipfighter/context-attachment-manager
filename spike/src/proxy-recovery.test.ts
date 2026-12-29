@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempDisposableSync } from "node:fs";
+import { mkdtempDisposableSync, realpathSync } from "node:fs";
 import http from "node:http";
 import http2 from "node:http2";
 import { tmpdir } from "node:os";
@@ -26,7 +26,9 @@ type Sent = { version: string; input: Item[]; connection?: number };
 const image = red.toString("base64");
 
 async function fixture(t: TestContext) {
-  const tmp = mkdtempDisposableSync(join(tmpdir(), "cam-recovery-"));
+  // Handoff requires a canonical home. On macOS TMPDIR can start at
+  // /var, which resolves to /private/var and fails the ownership check.
+  const tmp = mkdtempDisposableSync(join(realpathSync.native(tmpdir()), "cam-recovery-"));
   const root = tmp.path;
   const seen: Sent[] = [];
   let outcome: Outcome | ((stream: http2.ServerHttp2Stream) => void) = 200;
