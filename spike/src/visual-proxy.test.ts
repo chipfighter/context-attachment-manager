@@ -71,7 +71,7 @@ test("proxy restart, Codex → Claude → Codex, scoped controls and revocation 
     const send = async (c:Client) => {
       if (c.host==="codex") await post(base+"/backend-api/codex/responses",c.json,{
         authorization:"Bearer synthetic","chatgpt-account-id":w.account.codex,
-        "x-codex-turn-metadata":JSON.stringify({turn_id:c.turn,thread_id:c.session}),
+        "x-codex-turn-metadata":JSON.stringify({turn_id:c.turn,thread_id:c.session,turn_trigger:"composer",agent_path:"/root"}),
       });
       else await post(route.baseUrl+"/v1/messages?beta=true",c.json,{
         authorization:"Bearer sk-ant-oat01-synthetic","x-claude-code-session-id":c.session,"anthropic-version":"2023-06-01",

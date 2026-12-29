@@ -278,6 +278,14 @@ HTTP、完整 WebSocket 请求和 MCP 回听共用[主任务身份检查](../plu
 
 **先区分数据来源。** 同端续接和跨端 PNG 交接凭索引重读原生历史。项目工具只读取已另行保存、当前可见的项目内容。首次建库后，已经缓存工具列表的客户端要重启，才能发现 `cam_project_list`、`cam_project_read`、`cam_project_decide` 和 `cam_project_publish`。
 
+**Codex 主会话。** [历史索引](../plugin/src/adapters/codex/thread-index.ts)和[会话核验](../plugin/src/adapters/codex/session-chain.ts)共用[段名、继承位置和末段判定](../plugin/src/adapters/codex/segments.ts)。授权入口要求唯一的活动主会话，逐页核对创建者、账号、目录和来源。即使图片索引能从分叉、归档、压缩记录或多个末段中恢复图片，授权入口仍拒绝这些来源。面板和路由只需核对有界的页头、链接、换行边界和文件身份。最多 32 段，单个页头最多 4 MiB，合计最多 16 MiB。
+
+[项目和媒体调用](../plugin/src/adapters/codex/scope-history.ts)按前段的字节截点取有效前缀，核对可用的累计行号。只在段首消费已验证的会话头。经核实的代理通信事件不更改调用位置。其余记录按顺序交给同一次[轮次核验](../plugin/src/adapters/codex/media-scope.ts)，跨段检查重号、取消、结果与插件启用状态。大结果的精简记录按原行摘要复用，每次重新读取原始字节。授权和调用结果不参与缓存。
+
+[项目工具工作线程](../plugin/src/adapters/codex/project-worker.ts)按会话串行，同时最多处理两个会话，排队和核验共用 5 秒。返回前复核代理观察到的账号。项目工具与视频面板各自最多扫描 2 GiB 有效历史，单行最多 32 MiB，整链最多 10 万行。同步媒体发送核验仍限 256 MiB。媒体版本按会话文件身份和继承边界隔离，续段会建立新的媒体窗口。PNG 交接与自动续接按原有 64 MiB 和 512 MiB 预算预检全部有效前缀，原图按所属段和偏移重新核对。
+
+回归覆盖[项目面板与调用](../spike/src/project-codex-route.test.ts)、[并发和账号冲突](../spike/src/project-codex-worker.test.ts)、[音视频历史](../spike/src/media-scope.test.ts)、[原图交接](../spike/src/handoff-segments.test.ts)和[跨段选稿](../spike/src/review-segments.test.ts)。
+
 | 核对点 | 实现 | 回归 |
 | --- | --- | --- |
 | 发起者与项目目录从哪里来 | [身份绑定](../plugin/src/project-identity.ts)与[本机 RPC](../plugin/src/project-identity-rpc.ts)核对受支持的官方请求、原生主会话及工作目录。身份、目录和权限都不能由模型传入。[SDK 桥](../plugin/src/project-bridge.ts)只接收可信宿主建立的独立连接。 | [身份](../spike/src/project-identity.test.ts)、[Codex 路由](../spike/src/project-codex-route.test.ts)、[SDK](../spike/src/project-sdk.test.ts) |

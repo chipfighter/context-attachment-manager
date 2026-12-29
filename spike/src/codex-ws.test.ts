@@ -47,6 +47,21 @@ const version = (id: string, value: number, height = 32) => ({
   ...result, call_id: id, output: [{ type: "input_image",
     image_url: "data:image/png;base64," + png(64, height, () => [value,0,0]).toString("base64") }],
 });
+test("only an ordinary main frame reaches native handoff and media after a verified handshake", async t => {
+  const { ctx } = fixture(t);
+  for (const claim of [{ agent_path: "/root", turn_trigger: "composer" },
+    { agent_path: "/root/child" }, { turn_trigger: "composer_predictions" }, { turn_trigger: "edit_user_message" }]) {
+    const actions: string[] = [];
+    const flow = new WsTurn({ ...ctx,
+      handoff: async () => { actions.push("handoff"); return null; },
+      audioHttp: async () => { actions.push("audio"); return false; },
+    });
+    await flow.prepare(request([user], undefined, { client_metadata: {
+      thread_id: THREAD, turn_id: "t", "x-codex-turn-metadata": JSON.stringify(claim) } }));
+    assert.deepEqual(actions, claim.turn_trigger === "composer" ? ["audio", "handoff"] : []);
+  }
+});
+
 test("usage waits for a successful WS completion and excludes warmups, failed responses and duplicate completions", async t => {
   const { ctx, file } = fixture(t);
   for (const item of [call, result]) appendFileSync(file, line("response_item", item));

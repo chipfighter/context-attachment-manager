@@ -87,8 +87,11 @@ node spike/src/eval-compaction-resend.ts --no-reader
 node spike/src/project-demo.ts
 node spike/src/review-demo.ts --lang zh
 node --test --test-concurrency=1 "spike/src/project-*.test.ts" "spike/src/review-*.test.ts"
+node --test --test-concurrency=1 spike/src/media-scope.test.ts spike/src/handoff-segments.test.ts spike/src/codex-http-isolation.test.ts
 node --test spike/src/docs.test.ts spike/src/layers.test.ts
 ```
+
+Codex 分段回归覆盖面板、手动选图时的 HTTP 回退、跨段工具调用与取消、跨段交接和共享选稿。设置 `CAM_TEST_LARGE_ROLLOUT=1` 后运行 `media-scope.test.ts`，还会在临时目录生成超过 256 MiB 的单文件历史，复查项目调用和取消。无需真实会话。
 
 - [选稿与反馈](src/review-reduce.test.ts)核对中英文改选、用户确认、待核验和撤回。[同端续接与共享](src/review-sharing.test.ts)分别检查未建库时的回顾和授权后的跨端更新。[权限回归](src/review-exchange.test.ts)检查独立授权、并发冲突、撤回与过期。
 - [四端交接](src/project-four-clients.test.ts)复现改选、冲突、重启和 SDK 读回。[SDK 回归](src/review-sdk.test.ts)核对图片顺序、跨会话原件与撤权。在 `sdk/` 中运行 `npm run test:pack`，用临时宿主离线安装本地构建的归档，核对类型声明和跨进程调用。

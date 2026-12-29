@@ -19,6 +19,14 @@ export function nativeOwner(thread: string, source: Json, turn?: string) {
     (trigger == null || trigger === "composer" || trigger === "edit_user_message" || trigger === "resume_interrupted_task");
 }
 
+// Visual handoff and local media require an ordinary user turn. Resumed
+// project tools have their own checks, as do history links on page headers.
+export function directOwner(thread: string, source: Json, turn?: string) {
+  return nativeOwner(thread, source, turn) && source.history_base == null &&
+    (source.turn_trigger == null || source.turn_trigger === "composer") &&
+    ["threadId", "thread_id", "sessionId", "session_id"].every(k => !(k in source) || source[k] === thread);
+}
+
 function sameMarker(a: Json, b: Json) {
   const fields = ["id", "encrypted_content"];
   return a?.type === b?.type && fields.some(k => typeof a[k] === "string" && a[k] && a[k] === b[k]) &&

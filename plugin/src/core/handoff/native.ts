@@ -18,6 +18,7 @@ export type NativeSession = {
   }[];
 };
 export type NativeTurn = NativeSession["turns"][number];
+export const reviewReadBytes = 512 * 1024 ** 2;
 
 // One budget per resolution, shared by the target and every candidate. Even a
 // cache hit must rehash its bytes before the witness can be trusted.

@@ -85,6 +85,8 @@ Leave the terminal open. **The printed URL gives owner access.** Use your own br
 
 Desktop calls require a verified main session through CAM on the official service. API keys, gateways and subagents cannot establish that identity.
 
+Codex can split one main conversation across several files. Existing grants still apply for the same verified account, profile and project folder. If a segment is missing, several continuations compete or identities conflict, you may still see images while project access is unavailable. Start a separate main conversation in the same folder to use the library. Leave the original session files intact.
+
 | Client | Setup and limits |
 | --- | --- |
 | Codex | Quit Codex. With its CLI available, run `node ./plugin/src/cam.ts install` from the CAM checkout to refresh the cached plugin. Restart and sign in with ChatGPT. In Code Mode, ask for the returned text, images and audio in order. |
