@@ -358,3 +358,13 @@ HTTP、完整 WebSocket 请求和 MCP 回听共用[主任务身份检查](../plu
 - [Codex 安装](../plugin/src/adapters/codex/install.ts)管理插件缓存，[setup.ts](../plugin/src/adapters/codex/setup.ts)负责路由与配置。启用后切换供应商会触发有限次重接。更新时[Codex 适配器](../plugin/src/adapters/codex/update.ts)将本项目 GitHub 市场的 `ref` 固定到发布提交，失败时先检查该值是否仍由 CAM 管理。[Claude 适配器](../plugin/src/adapters/claude/update.ts)通过 Claude 插件命令更新，市场引用发布标签。不能把两端的规则互换。
 - [路径](../plugin/src/core/paths.ts)统一解析 CAM 数据目录。桌面选择与原始记录分开。无面板代理可在 `platforms/` 下缓存会话索引、原图和引用。[缓存清理](../plugin/src/core/disk-cache.ts)的像素指纹预算不适用于仍有引用的原图。交接索引在 `state/handoff/`，保存本地密钥、开关和核验引用，不复制整份对话或素材库。
 - [用量](../plugin/src/core/usage.ts)按本地日记录最近 30 天的汇总。[诊断日志](../plugin/src/core/diagnostic-log.ts)单独轮转。[doctor](../plugin/src/doctor.ts)用于排查安装与运行状态。统计缺失不能当作零，面板估算不能代替实测。
+
+## Codex 生成图的完整重放
+
+[生成记录匹配](../plugin/src/adapters/codex/generated.ts)按调用与返回的实际顺序核对整个并行组。宿主提供可用性证明的实验路径仍使用独立的检查点。[生图预算](../plugin/src/adapters/codex/generated-budget.ts)只在官方主任务的完整回放路径运行，核对单次直接生成、保存提示、图片摘要、可取回大小与原件。不会按提示打开文件。
+
+从每一组加入时的剩余字节数重建首次超额的位置，每批保留最近两组和固定项。先前省略的图不再重复计入下一次超额，不用墙钟时间或进程内计数。所有大小试算共用一次计划。前序轮次只可提供已显示的说明位置，不能批准本轮省图。后补的特征若仍在原回复中，保留原处，避免改写之前的占位。
+
+[取图检查](../plugin/src/adapters/codex/history-readers.ts)核验工具声明和参数，动态发现另需会话记录与出站命名空间通知相符且服务仍在线。HTTP 重试会检查已匹配历史之后的撤权。WS 完整帧记录工具指纹，增量与排队发送时再次核验，失去依据则交由完整请求重新处理。
+
+回归覆盖[连续 65 张与并行结果](../spike/src/codex-generated-budget.test.ts)、[真实本机 HTTP 和按编号取回](../spike/src/proxy-http.test.ts)以及[增量与撤权](../spike/src/codex-generated-ws.test.ts)。

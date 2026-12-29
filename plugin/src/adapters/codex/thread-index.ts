@@ -52,6 +52,7 @@ export type ThreadIndex = Omit<SessionIndex<IndexedImage>, "copies"> & {
   };
   // Revocation anywhere in this turn also bars reads on a retry of its prefix.
   readerDisabled?: boolean;
+  readerToolsChanged?: boolean;
   requestAmbiguous?: boolean;
   // Only a matched MCP invocation has a known action and a trustworthy
   // start for consecutive reads. The invocation itself stays out of items.

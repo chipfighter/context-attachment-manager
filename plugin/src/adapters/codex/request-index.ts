@@ -3,6 +3,7 @@
 // images. The panel independently reads the complete timeline.
 import { lastCompaction } from "../protocols/openai-responses/compaction.ts";
 import { findImages } from "../protocols/openai-responses/images.ts";
+import { changesReaderTools } from "./history-readers.ts";
 import { buildIndex, readVerifiedThreadHistory, type Parsed, type ThreadIndex } from "./thread-index.ts";
 
 type Json = Record<string, any>;
@@ -232,6 +233,8 @@ export function requestIndex(threadId: string, history: Parsed[], input: Json[],
   // response item or attachment from the suffix.
   for (let i = end; turnId && i < history.length; i++) {
     const r = history[i];
+    if ((next < 0 || i < next) && r.type === "response_item" && changesReaderTools(r.payload))
+      index.readerToolsChanged = true;
     if (r.type !== "turn_context") continue;
     const owner = r.payload.turn_id ?? (next < 0 || i < next ? turnId : null);
     if (owner === turnId && Array.isArray(r.payload.disabled_plugin_ids) &&

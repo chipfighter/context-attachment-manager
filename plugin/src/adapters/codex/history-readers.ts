@@ -29,7 +29,7 @@ export function announceReaders(dir: string) {
   process.once("exit", () => { try { unlinkSync(file); } catch { /* Already gone. */ } });
 }
 
-function liveReader(dir: string, audio: boolean) {
+export function liveReader(dir: string, audio: boolean) {
   const folder = join(dir, "readers");
   try {
     return readdirSync(folder).some(name => {
@@ -150,33 +150,60 @@ function matchingNamespace(json: Json, index: ThreadIndex, turn: string, mode: "
 const imageNamespace = "mcp__codex_attachment_manager";
 const imageNames = ["cam_view_image", imageNamespace + "__cam_view_image"];
 
+// Codex may deliver a namespace change alongside unrelated developer
+// instructions. A stale request must not reuse a superseded reader list.
+export function changesReaderTools(item: Json): boolean {
+  if (item?.type === "additional_tools") return true;
+  if (item?.type !== "message" || item.role !== "developer") return false;
+  const kinds = item.internal_chat_message_metadata_passthrough?.content_item_kinds;
+  return (Array.isArray(kinds) && kinds.includes("tools.deferred_namespaces")) ||
+    (Array.isArray(item.content) && item.content.some((p: Json) =>
+      p?.type === "input_text" && typeof p.text === "string" && p.text.startsWith("<tools>")));
+}
+
 // Both early removal of copies and retirement after compaction require
 // an actionable IDs schema. A broken declaration overrides discovery.
-function imageDeclaration(json: Json) {
-  let declared = false, discoverable = false;
-  function direct(t: Json) {
+function imageDeclaration(json: Json, unique = false) {
+  let declarations = 0, usable = 0, discoverable = false;
+  const found = (valid: boolean) => {
+    declarations++;
+    if (valid) usable++;
+    // With unique=true, visit every declaration, even after a match.
+    return valid && !unique;
+  };
+  function direct(t: Json, deferred = false) {
     if (t?.type !== "function" || !imageNames.includes(t.name) ||
         (t.namespace != null && !(t.namespace === imageNamespace && t.name === imageNames[0]))) return false;
-    declared = true;
-    return acceptsImageIds(t.parameters);
+    return found((!unique || (!deferred && !t.defer_loading)) && acceptsImageIds(t.parameters));
   }
-  const available = declaresTool(json, t => {
+  declaresTool(json, t => {
     if (t?.type === "namespace" && t.name === imageNamespace && Array.isArray(t.tools))
-      return t.tools.some((fn: Json) => fn?.name === imageNames[0] && direct(fn));
+      return t.tools.some((fn: Json) => fn?.name === imageNames[0] && direct(fn, !!t.defer_loading));
     if (t?.type !== "custom" || t.name !== "exec") return direct(t);
     if ((t.namespace && t.namespace !== "functions") || typeof t.description !== "string") return false;
+    if (unique && t.defer_loading) return found(false);
     const description: string = t.description;
     if (/\bimage\(/.test(description) && /\bALL_TOOLS\b/.test(description)) discoverable = true;
     return imageNames.some(name => {
       const signature = codeModeSignature(description, name);
       if (!signature) return false;
-      declared = true;
       const { at, args } = signature;
-      return /\bimage\(/.test(description.slice(0, at)) && args.length === 1 &&
-        /^ids:\s*(?:string\[\]|Array<string>)(?: \/\* minItems: 1 \*\/)?$/.test(args[0]);
+      if (unique && description.indexOf("### `" + name + "`", at + 1) >= 0)
+        return found(false);
+      return found(/\bimage\(/.test(description.slice(0, at)) && args.length === 1 &&
+        /^ids:\s*(?:string\[\]|Array<string>)(?: \/\* minItems: 1 \*\/)?$/.test(args[0]));
     });
   });
-  return { available, declared, discoverable };
+  return { available: usable > 0 && (!unique || declarations === 1), declared: declarations > 0, discoverable };
+}
+
+// Without a matching rollout and a live server, only an explicit,
+// unambiguous declaration may authorize a generated-image replay.
+export function hasGeneratedReader(json: Json, index?: ThreadIndex, turn?: string, dir?: string): boolean {
+  if (!Array.isArray(json.input) || (json.tool_choice != null && json.tool_choice !== "auto")) return false;
+  const { available, declared, discoverable } = imageDeclaration(json, true);
+  return available || (!declared && discoverable && !!index && !index.readerToolsChanged && !!turn && !!dir &&
+    matchingNamespace(json, index, turn, "recent") && liveReader(dir, false));
 }
 
 export function hasCompactionReader(json: Json, index: ThreadIndex, turn: string, dir: string): boolean {

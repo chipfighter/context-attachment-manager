@@ -16,7 +16,7 @@ import { applyHandoff, type Offer } from "../protocols/handoff.ts";
 import { groupOriginals, needsFullMedia, SAME_SIZE } from "./ws-images.ts";
 import { imageSizesOf } from "./engine.ts";
 import { directOwner, nativeOwner } from "./native-boundary.ts";
-import { batchFingerprint, mayDisplayImage, rewriteWsPayload, stillSelected, textAnswer, type WsContext, type WsPrefix } from "./ws-input.ts";
+import { batchFingerprint, mayDisplayImage, rewriteWsPayload, stillReadable, stillSelected, textAnswer, type WsContext, type WsPrefix } from "./ws-input.ts";
 import type { WsAttempt } from "./ws-recovery.ts";
 import { replayTarget, WS_INPUT_LIMIT as INPUT_LIMIT } from "./replay.ts";
 import { readLargeReplay } from "./request-reader.ts";
@@ -103,6 +103,7 @@ export class WsTurn {
   checkSelection() {
     const prefix = this.flight?.prefix;
     if (prefix && !stillSelected(this.ctx, prefix)) throw new Refusal("selection changed");
+    if (prefix && !stillReadable(this.ctx, prefix)) throw new Refusal("image reader changed");
     const audio = this.flight?.audio;
     if (audio?.commit) {
       if (!audio.commit()) throw new Refusal("audio permission changed");

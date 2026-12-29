@@ -33,6 +33,7 @@ import { loadRequestIndex } from "./request-index.ts";
 import { exactInteger, InsufficientOmissions, type CheckOmissions } from "./request-reader.ts";
 import { applyHandoff, type Offer } from "../protocols/handoff.ts";
 import { generatedOmissions, type Access } from "./generated.ts";
+import { generatedBudget, type GeneratedBatch } from "./generated-budget.ts";
 import { earlierReplayNotes, fitReplay, replayBytes, replayTurn, type ReplayBudget } from "./replay.ts";
 import { fitHistory, historyBytes } from "./history-budget.ts";
 import { hasLogReader } from "./tool-logs.ts";
@@ -320,6 +321,7 @@ type RenderContext={
   ingressImages:ImageRef[];
   requestImages:ImageRef[];
   httpGroups?: ReplayBudget;
+  drafts?: GeneratedBatch;
   history?: (omitted: ReadonlySet<string>) => ReturnType<typeof compactedHistory>;
 };
 const audioNote = (text: string) => ({ type: "message", role: "developer", content: [{ type: "input_text", text }] });
@@ -402,11 +404,15 @@ function rewriteVisualInput(json: Json, index: ThreadIndex, saved: Selection, se
         if (plan === undefined) plan = compactedHistory(json, index, selection, turnId, dir, refs, omitted) ?? null;
         return plan ?? undefined;
       } : undefined;
-  const context={index,selection,sessionsDir,turnId,origin,replayIndex,ingressImages,requestImages:refs,history,
+  const context: RenderContext={index,selection,sessionsDir,turnId,origin,replayIndex,ingressImages,requestImages:refs,history,
     httpGroups: options.httpGroups ? options.budget : undefined};
   const budget=options.budget;
-  if (budget && turnId && !origin && !options.access && !options.replayUploads &&
-      replayTurn(index,turnId,selection) && isUserThread(sessionMetaOf(sessionsDir,saved.threadId))) {
+  const meta = budget && turnId && !origin && !options.access && !options.replayUploads
+    ? sessionMetaOf(sessionsDir, saved.threadId) : null;
+  if (budget && turnId && meta && replayTurn(index,turnId,selection) && isUserThread(meta)) {
+    // All history and size trials must see the same generation boundaries.
+    if (options.nativeDir && meta.id === saved.threadId && (meta.source === "cli" || meta.source === "vscode"))
+      context.drafts = generatedBudget(json, index, selection, turnId, options.nativeDir);
     const render = (body: Json, amount: ReplayBudget, folded?: ReadonlySet<string>) =>
       renderIndexed(body, context, { ...options, budget: amount, folded });
     const canReadLogs = () => hasLogReader(json, index, turnId, budget.dir);
@@ -500,6 +506,8 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
   if (generated) for (const key of generated.cutoffs.keys()) leaveOut.add(key);
   const primary = selection.auto && features && !!turnId && !!index.requestTurn && !index.requestAmbiguous &&
     !index.requestTurn.disabled?.some(id => id.split("@")[0] === "codex-attachment-manager");
+  const drafts = primary ? context.drafts : undefined;
+  if (drafts) for (const key of drafts.cutoffs.keys()) leaveOut.add(key);
   // Trials run the real renderer from the same immutable source. Only the
   // final pass can approve HTTP ingress credit or change the outgoing input.
   let cuts = trial?.cuts;
@@ -549,7 +557,7 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
   }
   const triggers = primary && leaveOut.size && index.notes.size
     ? inTurnTriggers(rolloverIndex(index, "all"), selection.pinned ?? {}, batches) : undefined;
-  const missing = triggers?.size || cuts?.size || earlier?.size ? lastMissingReply(index, json.input) : -1;
+  const missing = triggers?.size || cuts?.size || earlier?.size || drafts ? lastMissingReply(index, json.input) : -1;
   const describe = (ref: ImageRef): Described | undefined => {
     const known = index.byKey.get(ref.key);
     if (known && known.contentId !== ref.contentId) return undefined;
@@ -557,7 +565,8 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
     const trigger = triggers?.get(ref.key);
     const regular = trigger ? index.byKey.get(trigger)?.item : undefined;
     const pressure = cuts?.get(ref.key) ?? earlier?.get(ref.key);
-    const at = Math.min(regular ?? Infinity, pressure ?? Infinity);
+    const draft = drafts?.cutoffs.get(ref.key) ?? drafts?.notes.get(ref.key);
+    const at = Math.min(regular ?? Infinity, pressure ?? Infinity, draft ?? Infinity);
     const cutoff = Number.isFinite(at) && at > missing ? at : generated?.cutoffs.get(ref.key);
     const notes = known ? shownNotes(index, known, cutoff) : undefined;
     if (known) return { ...known, ...(notes ? { notes } : {}), ...(awaiting.has(known.key) ? { awaiting: true } : {}) };
@@ -691,6 +700,8 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
     sentImageHashes: report.sentContentIds.map((id) => id.slice(0, 16)),
     ...(selection.auto ? { auto: true } : {}),
     ...(cuts?.size ? { replayOmitted: cuts.size } : {}),
+    ...(drafts?.cutoffs.size ? { generatedOmissions: report.replaced.filter(r => drafts.cutoffs.has(r.key)).length,
+      ...(drafts.deferred ? { generatedDeferred: true } : {}) } : {}),
     ...(archivedImages ? { archivedImages } : {}),
     ...(uploadBatch ? { uploadBatch: true } : {}),
     ...(conflict.length ? { revisionConflict: conflict } : {}),
