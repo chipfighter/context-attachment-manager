@@ -7,6 +7,8 @@ import { WsTurn } from "../../plugin/src/adapters/codex/ws.ts";
 import { rewriteBody } from "../../plugin/src/adapters/codex/engine.ts";
 import { ReplayPressure, type ReplayBudget } from "../../plugin/src/adapters/codex/replay.ts";
 import { imageBatchPlan } from "../../plugin/src/adapters/codex/image-batch.ts";
+import { rolloverIndex } from "../../plugin/src/adapters/codex/screenshot-groups.ts";
+import { buildIndex, readVerifiedThreadHistory, verifiedImages } from "../../plugin/src/adapters/codex/thread-index.ts";
 import { callTool,toolsFor } from "../../plugin/src/mcp-codex.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { capacityFixture, capacityPng } from "./eval-v20-capacity.ts";
@@ -169,6 +171,30 @@ test("a screenshot too large for a single MCP reply survives both pressure and r
   writeSelection({threadId:THREAD,auto:false,unchecked:{"function_call_output:oversize#0":
     {id:"IMG-001",at:"2026-09-24T10:00:00Z"}}},f.ctx.dir);
   assert(!f.http(40000).images.includes(id),"an explicit exclusion still wins");
+});
+
+test("the verified original of an unreturnable screenshot still survives compaction", t=>{
+  const f=fixture(t);
+  const url="data:image/jpeg;base64,"+"A".repeat(16*1024**2);
+  f.add({type:"function_call",name:"screenshot",call_id:"large",arguments:"{}"},
+    {type:"function_call_output",call_id:"large",output:[{type:"input_image",image_url:url}]});
+  const kept=[{type:"compaction",id:"large",encrypted_content:"summary"}];
+  appendFileSync(f.file,line("compacted",{replacement_history:kept}));
+  const result=f.http(32*1024**2,kept);
+  assert.deepEqual(result.report.compacted?.resent,["IMG-001"]);
+  assert(result.body.includes(url));
+  const index=buildIndex(THREAD, readVerifiedThreadHistory(f.ctx.sessionsDir,THREAD));
+  const [original]=index.images;
+  index.aliases=new Map([["IMG-002",original]]);
+  const view=rolloverIndex(index,index.turns);
+  assert.equal(index.byKey.get(original.key),original);
+  assert.equal(index.aliases.get("IMG-002"),original);
+  assert(original.replaceable);
+  assert(!view.images[0].replaceable);
+  assert.equal(view.aliases?.get("IMG-002"),view.images[0]);
+  assert.equal(view.byKey.get(original.key),view.images[0]);
+  const mismatched=rolloverIndex({...index,byKey:new Map([[original.key,{...original}]])},index.turns);
+  assert.equal(verifiedImages(mismatched).data(mismatched.images[0]),null);
 });
 
 test("an incomplete, relabelled or mixed comparison cannot cut the other batches",t=>{

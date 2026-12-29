@@ -28,8 +28,7 @@ import { pixelHashOf, sessionMetaOf, sideChatOrigin, verifiedImages, writesNotes
 import { sideChatIndex } from "./side-chat.ts";
 import { canonicalSelection, compactedImages, inferSideRecalled } from "./recalled.ts";
 import { compactedHistory } from "./compacted-history.ts";
-import { fitsImageLine } from "./image-batch.ts";
-import { screenshotGroups } from "./screenshot-groups.ts";
+import { rolloverIndex, screenshotGroups } from "./screenshot-groups.ts";
 import { loadRequestIndex } from "./request-index.ts";
 import { exactInteger, InsufficientOmissions, type CheckOmissions } from "./request-reader.ts";
 import { applyHandoff, type Offer } from "../protocols/handoff.ts";
@@ -384,16 +383,7 @@ function rewriteVisualInput(json: Json, index: ThreadIndex, saved: Selection, se
   // stay in a protected result and never participate in image selection.
   const ingressImages = findImages(json.input);
   let refs = ingressImages;
-  // A whole screenshot that cannot fit even a single MCP result must
-  // survive both ordinary rollover and pressure cuts this turn. This
-  // temporary view must not create user pins or revive previous turns.
-  if (selection.auto && !origin && !options.access) {
-    const current = currentTurnOf(index, turnId);
-    const keep = (im: IndexedImage) => im.turn === current && im.replaceable && im.kind === "tool" &&
-      im.base64Chars > 0 && !fitsImageLine(im);
-    if (index.images.some(keep))
-      index = { ...index, images: index.images.map(im => keep(im) ? { ...im, replaceable: false } : im) };
-  }
+  if (selection.auto && !origin && !options.access) index = rolloverIndex(index, currentTurnOf(index, turnId));
   const nativeVideoKeys = nativeVideoImageKeys(json.input, refs, index.nativeVideoKeys);
   if (nativeVideoKeys) index = { ...index, nativeVideoKeys };
   // Replay checks entire actions against the rollout, even when only
@@ -558,7 +548,7 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
     }
   }
   const triggers = primary && leaveOut.size && index.notes.size
-    ? inTurnTriggers(index, selection.pinned ?? {}, batches) : undefined;
+    ? inTurnTriggers(rolloverIndex(index, "all"), selection.pinned ?? {}, batches) : undefined;
   const missing = triggers?.size || cuts?.size || earlier?.size ? lastMissingReply(index, json.input) : -1;
   const describe = (ref: ImageRef): Described | undefined => {
     const known = index.byKey.get(ref.key);

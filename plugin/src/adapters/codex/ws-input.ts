@@ -15,6 +15,7 @@ import { pureGeneration } from "./generated.ts";
 import { currentLang } from "./language.ts";
 import { canonicalSelection } from "./recalled.ts";
 import { requestIndex } from "./request-index.ts";
+import { rolloverIndex } from "./screenshot-groups.ts";
 import { effectiveSelection } from "./selection.ts";
 import { buildIndex, readVerifiedThreadHistory, sessionMetaOf, type Parsed, type ThreadIndex } from "./thread-index.ts";
 
@@ -130,6 +131,7 @@ function toolFloor(input: Json[]) {
 // Track the same groups as HTTP, including parallel results. A cached prefix
 // cannot be edited when the next batch of screenshots is due for omission.
 function screens(index: ThreadIndex, input: Json[], pinned: Record<string, unknown>, refs:ImageRef[], prior?: WsPrefix) {
+  index = rolloverIndex(index, index.turns);
   const screenshots = prior?.screenshots.slice() ?? [];
   let imageChain = prior?.imageChain ?? "";
   const replayBytes = (prior?.replayBytes ?? 0) + replayFloor(input);

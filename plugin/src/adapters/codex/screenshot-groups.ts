@@ -1,9 +1,35 @@
-// Only the repeated fields of consecutive screenshots can be shared.
-// IDs, original bytes, selections and ratings remain per occurrence.
+// Which screenshot occurrences can roll over or share repeated fields.
 import type { IndexedImage, ThreadIndex } from "./thread-index.ts";
 import { lineParts } from "../../core/notes.ts";
 import { screenshotSource } from "../protocols/openai-responses/screenshot-runs.ts";
+import { fitsImageLine } from "./image-batch.ts";
 
+// Count only screenshots that an individual tool reply could restore.
+// Keep protection local to this turn. The all-turn view is only for
+// reconstructing the original cutoff when rendering an older placeholder.
+export function rolloverIndex(index: ThreadIndex, turn: number | "all"): ThreadIndex {
+  let view: ThreadIndex | undefined;
+  for (const [i, image] of index.images.entries()) {
+    if (image.kind !== "tool" || !image.replaceable || (turn !== "all" && image.turn !== turn) ||
+        (!index.nativeVideoKeys?.has(image.key) && fitsImageLine(image))) continue;
+    view ??= { ...index, images: index.images.slice(), byKey: new Map(index.byKey) };
+    const kept = { ...image, replaceable: false };
+    view.images[i] = kept;
+    // Original verification requires the exact same occurrence in both
+    // collections. Never repair or grant identity to an unmatched key.
+    if (index.byKey.get(image.key) === image) view.byKey.set(image.key, kept);
+  }
+  if (view && index.aliases) {
+    view.aliases = new Map(index.aliases);
+    for (const [id, original] of index.aliases) {
+      if (index.byKey.get(original.key) === original) view.aliases.set(id, view.byKey.get(original.key)!);
+    }
+  }
+  return view ?? index;
+}
+
+// Only the repeated fields of consecutive screenshots can be shared.
+// IDs, original bytes, selections and ratings remain per occurrence.
 export function screenshotGroups(index: ThreadIndex, allowed: ReadonlySet<string>, pinned: ReadonlySet<string> = new Set()): IndexedImage[][] {
   if (!index.items || index.requestAmbiguous || allowed.size < 2) return [];
   const items = index.items;

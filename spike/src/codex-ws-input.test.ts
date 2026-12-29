@@ -248,6 +248,46 @@ test("a matched compaction is applied once, and the delta cannot cross a new bou
 
 const capture = (i: number) => [call("s" + i, "image(await tools.screenshot({}))"), output("s" + i)];
 
+test("an unreturnable screenshot counts as fixed bytes, never as the first rollover slot", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const { send, append, ctx } = fixture(tmp.path);
+  const large = [call("big", "image(await tools.screenshot({}))"),
+    output("big", [{ type: "input_image", image_url: "data:image/jpeg;base64," + "A".repeat(16 * 1024 ** 2) }])];
+  const ordinary = Array.from({length: 14}, (_, i) => capture(i + 1)).flat();
+  append(...large, ...ordinary);
+  const full = send([first, ...large, ...ordinary]);
+  assert.equal(full.report.replaced.length, 0);
+  assert.equal(full.prefix.retired, 0);
+  assert.equal(full.prefix.screenshots.flat().length, 14);
+  assert(full.prefix.fixedBytes >= 16 * 1024 ** 2);
+  const last = capture(15);
+  append(...last);
+  assert.deepEqual(rewriteWsInput(frame([last[1]], true), ctx, full.prefix),
+    { ok: false, reason: "screenshot batch due" });
+  const tight = rewriteWsInput(frame([last[1]], true), { ...ctx, fullLimit: 16 * 1024 ** 2 }, full.prefix);
+  assert(tight.ok);
+  assert.equal(tight.report.rolloverDeferred, "required replay exceeds target");
+  assert.equal(tight.prefix.retired, 0);
+});
+
+test("compacted native video frames cannot advance the screenshot rollover", () => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
+  const { send, append, ctx, file } = fixture(tmp.path);
+  const marker = { type:"compaction", id:"video", encrypted_content:"summary" };
+  append({ type:"function_call", name:"video_read", call_id:"v", arguments:"{}" },
+    { type:"function_call_output", call_id:"v", output:[image(blue)] });
+  appendFileSync(file, line("compacted", { replacement_history:[marker] }));
+  const ordinary = Array.from({length: 14}, (_, i) => capture(i + 1)).flat();
+  append(...ordinary);
+  const replay = send([marker, ...ordinary]);
+  assert.equal(replay.report.replaced.length, 0);
+  assert.equal(replay.prefix.retired, 0);
+  const next = capture(15);
+  append(...next);
+  assert.deepEqual(rewriteWsInput(frame([next[1]], true), ctx, replay.prefix),
+    { ok: false, reason:"screenshot batch due" });
+});
+
 test("a full rollover preserves the appended feature note through two batches and the next WS turn", () => {
   using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-ws-"));
   const { send, append, ctx, file } = fixture(tmp.path);
