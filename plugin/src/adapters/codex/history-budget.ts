@@ -9,7 +9,7 @@ import { copyGroups, type CopyGroup } from "./copy-groups.ts";
 import { verifiedToolText, toolText } from "./thread-index.ts";
 import { groupOriginals } from "./ws-images.ts";
 import { nativeVideoPositions } from "./video-native.ts";
-import { replayBytes, stageReplay, type ReplayBudget, type ReplayIndex, type ReplayReceipt } from "./replay.ts";
+import { replayBytes, retryReplayLimit, stageReplay, type ReplayBudget, type ReplayIndex, type ReplayReceipt } from "./replay.ts";
 import { replayItemBytes } from "./request-reader.ts";
 import { hasCopyReader, historyScope } from "./history-readers.ts";
 import { anchor, prepareHistory, historyFile, logSource, logId, preview, savedHistory } from "./tool-logs.ts";
@@ -181,8 +181,8 @@ export function fitHistory(json:Json,index:ReplayIndex,
       if(trial.bytes<last.bytes)last=trial;
     }
   }
-  // No normal solution. The configured HTTP bound still applies when the
-  // smallest possible replay itself has received a 413.
-  if(pressure&&last.bytes<=budget.limit&&last.bytes<base.bytes)return accept(last);
+  // Apply the same last-resort HTTP ceiling to the complete render, after
+  // all image, log and copy edits, including a retry of the minimum.
+  if(pressure&&last.bytes<=retryReplayLimit(budget,pressure)&&last.bytes<base.bytes)return accept(last);
   return accept(base);
 }

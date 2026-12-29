@@ -192,6 +192,34 @@ test("unrecoverable image credit refuses the request even when the audio alone w
   assert.throws(() => small(bytes, limit), BodyTooLarge);
 });
 
+test("a failed optional planner keeps normal selection and the full ingress proof", () => {
+  using root = mkdtempDisposableSync(join(tmpdir(), "cam-proof-recovery-"));
+  const input = [user, ...Array.from({ length: 16 }, (_, n) => picture(n, 64)).flat()];
+  const { sessions, dir } = session(root.path, input);
+  const bytes = serialize(input);
+  function send(required: number, broken = false) {
+    const reader = codexRequestReader(sessions, THREAD, null, true, true);
+    reader.write(bytes);
+    const parsed = reader.finish();
+    const proof = reader.check(parsed.json.input, required);
+    const pressure = { bind(): never { throw Error("planner unavailable"); }, reject() {} };
+    const budget = { dir, limit: bytes.length, stage() { assert.fail("no receipt"); }, pressure: broken ? undefined : pressure };
+    const { report } = rewriteCodexInput(parsed, THREAD, sessions, dir, "t", null, undefined, false, null,
+      broken ? () => { checks++; throw Error("proof unavailable"); } : proof.verify, budget);
+    proof.assertApproved();
+    assert(Buffer.byteLength(JSON.stringify(parsed.json)) <= bytes.length - required);
+    assert.deepEqual(parsed.json.input.at(-1).output.at(-1), still(15, 64));
+    return report;
+  }
+  let checks = 0;
+  assert.throws(() => send(4096, true), /proof unavailable/);
+  assert.equal(checks, 1);
+  const report = send(4096);
+  assert.equal(report.replayUnavailable, true);
+  assert(report.replaced.length > 0);
+  assert.throws(() => send(bytes.length - 4096), BodyTooLarge);
+});
+
 test("HTTP can fit verified omissions under the hard limit when mandatory data exceeds the replay target", () => {
   using root = mkdtempDisposableSync(join(tmpdir(), "cam-http-limit-"));
   const input = [user, ...picture(1, 64), ...picture(2, 64), ...picture(3, 64)];

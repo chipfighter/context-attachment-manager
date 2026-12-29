@@ -14,7 +14,7 @@
 // plus "auto", "autoAt", "autoSince" and "pinned" (same shape as "unchecked") once automatic selection has been used.
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { selectionDirOf } from "./paths.ts";
 
@@ -36,12 +36,20 @@ export function fileFor(threadId: string, dir: string): string {
 }
 
 export function readSelection(threadId: string, dir = selectionDir): Selection {
+  return storedSelection(threadId, dir) ?? { threadId, unchecked: {} };
+}
+
+// Only an absent file permits a new or inherited selection. A failed stat
+// must not look like a thread without settings.
+export function storedSelection(threadId: string, dir: string): Selection | undefined {
   const file = fileFor(threadId, dir);
-  if (!existsSync(file)) return { threadId, unchecked: {} };
-  const { mtimeMs, size } = statSync(file);
+  const stat = statSync(file, { throwIfNoEntry: false });
+  if (!stat) return;
+  const { mtimeMs, size } = stat;
   const known = cache.get(file);
   if (known && known.mtimeMs === mtimeMs && known.size === size) return known.selection;
   const selection = JSON.parse(readFileSync(file, "utf8")) as Selection;
+  if (!selection || typeof selection !== "object") throw Error("Invalid attachment selection");
   cache.set(file, { mtimeMs, size, selection });
   return selection;
 }

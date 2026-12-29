@@ -17,7 +17,7 @@ import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { readUsage } from "../../plugin/src/core/usage.ts";
 import { usualRequest, usualSession } from "./claude-fixtures.ts";
 import { engineTestPort } from "./proxy-test-ports.ts";
-import { blue, line, red, startThread, THREAD, turn } from "./testfixtures.ts";
+import { blue, line, red, startThread, THREAD, turn, upload } from "./testfixtures.ts";
 import { png } from "./testkit.ts";
 
 async function bounded<T>(promise: Promise<T>, message: string, ms = 2000): Promise<T> {
@@ -72,6 +72,49 @@ function request(port: number) {
   client.end(body);
   return client;
 }
+
+for (const workers of [true, false]) test(`Codex keeps exclusions through selection recovery (workers: ${workers})`, async t => {
+  const sent: string[] = [];
+  const { port, root } = await fixture(t, async (req, res) => {
+    sent.push(gunzipSync(await buffer(req)).toString());
+    res.end("{}");
+  }, 0, workers ? [] : ["--test-no-workers"]);
+  const picture = upload("msg_1", "t", [["a.png", red], ["b.png", blue]]);
+  startThread(join(root, "sessions"), THREAD, { source: "cli" }, 0, turn("t") + picture);
+  const dir = join(root, "selection");
+  const request = (source: string) => bounded(new Promise<number>((resolve, reject) => {
+    const req = http.request({ hostname: "127.0.0.1", port, path: "/backend-api/codex/responses", method: "POST",
+      headers: { "x-codex-turn-metadata": JSON.stringify({ thread_id: THREAD, turn_id: "t" }),
+        "content-type": "application/json", "content-encoding": "gzip" } }, res => {
+      res.resume();
+      res.once("end", () => resolve(res.statusCode!));
+    });
+    req.once("error", reject);
+    req.end(gzipSync(source));
+  }), "Codex request did not finish", 8000);
+  const body = JSON.stringify({ input: [JSON.parse(picture).payload] });
+  for (const damaged of ["{", JSON.stringify({ threadId: THREAD, auto: "false", unchecked: {} }),
+    JSON.stringify({ threadId: THREAD, auto: false, unchecked: { "msg_1#0": null } }),
+    JSON.stringify({ threadId: THREAD, auto: true, unchecked: {}, pinned: { "msg_1#0": {} } })]) {
+    writeFileSync(join(dir, THREAD + ".json"), damaged);
+    assert.equal(await request(body), 503);
+    assert.equal(sent.length, 0);
+  }
+  writeSelection({ threadId: THREAD, auto: false, unchecked: { "msg_1#0": { id: "IMG-001", at: "2026-09-24T10:00:00Z" } } }, dir);
+  assert.equal(await request(body + "{"), 503);
+  assert.equal(sent.length, 0);
+  assert.equal(await request(body.slice(0, -1) + ',"seed":9007199254740993}'), 200);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /"seed":9007199254740993/);
+  assert.match(sent[0], /IMG-001/);
+  assert(!sent[0].includes(red.toString("base64")));
+  assert(sent[0].includes(blue.toString("base64")));
+  const large = body.slice(0, -1) + ',"extra":"' + "a".repeat(5 * 1024 * 1024) + '"}';
+  assert.equal(await request(large), 200);
+  assert.equal(sent.length, 2);
+  assert(!sent[1].includes(red.toString("base64")));
+  assert.equal(JSON.parse(sent[1]).extra.length, 5 * 1024 * 1024);
+});
 
 test("HTTP cancellation during the upstream handshake closes the pending socket", async (t) => {
   const { port, upstream } = await fixture(t, () => assert.fail("cancelled request must not reach the upstream"), 10000);
@@ -287,6 +330,55 @@ test("a failed managed WS dial asks only that thread for HTTP without submitting
   }), "HTTP retry hung", 5000);
   assert.equal(result, 200);
   assert.equal(posts, 1);
+});
+
+test("only an unanswered managed Upgrade requests HTTP and cools the affected thread", async t => {
+  const { port, upstream, root } = await fixture(t, () => assert.fail("the engine must not replay the task"));
+  const other = THREAD.slice(0, -1) + "e";
+  for (const threadId of [THREAD, other]) {
+    startThread(join(root, "sessions"), threadId, { source: "cli" });
+    writeSelection({ threadId, auto: true, autoSince: new Date().toISOString(), unchecked: {} }, join(root, "selection"));
+  }
+  let upgrades = 0, mode = "end";
+  upstream.on("upgrade", (_, socket, head) => {
+    upgrades++;
+    assert.equal(head.length, 0);
+    socket.on("data", () => assert.fail("no task may precede the handshake"));
+    socket.on("error", () => {});
+    if (mode === "reset") (socket as net.Socket).resetAndDestroy();
+    else if (mode === "partial") socket.end("HTTP/1.1 401 Unauthorized\r\n");
+    else if (mode === "reject") socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+    else if (mode === "end") socket.end();
+  });
+  const status = (thread?: string) => bounded(new Promise<number>(resolve => {
+    const req = dialUpgrade(port, thread);
+    req.once("error", () => resolve(0));
+    req.once("response", res => { res.resume(); resolve(res.statusCode!); });
+  }), "unanswered upgrade hung");
+  assert.equal(await status(), 0, "a transparent tunnel cannot synthesize a 426");
+  assert.equal(await status(THREAD), 426);
+  assert.equal(await status(THREAD), 426);
+  assert.equal(upgrades, 2);
+  mode = "partial";
+  assert.equal(await status(other), 0, "even a partial reply precludes a local 426");
+  mode = "reject";
+  assert.equal(await status(other), 403);
+  mode = "hold";
+  const waiting = new Promise<Duplex>(resolve => upstream.once("upgrade", (_, socket) => resolve(socket)));
+  const client = dialUpgrade(port, other);
+  client.on("error", () => {});
+  const pending = await bounded(waiting, "managed upgrade did not reach upstream");
+  const cancelled = new Promise<void>(resolve => {
+    pending.once("end", () => pending.destroy()); // HTTP upgrade sockets allow a half-close.
+    pending.once("close", () => resolve());
+  });
+  client.destroy();
+  await bounded(cancelled, "cancelled handshake stayed open");
+  mode = "reset";
+  assert.equal(await status(other), 426);
+  assert.equal(upgrades, 6, "cancelling the previous client must not start a cooldown");
+  assert.equal(await status(other), 426);
+  assert.equal(upgrades, 6);
 });
 
 test("cancelling a managed WS dial closes the pending socket without a cooldown", async t => {

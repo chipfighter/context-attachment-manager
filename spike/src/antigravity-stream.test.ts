@@ -13,7 +13,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { gzipSync, gunzipSync } from "node:zlib";
-import { rewriteAntigravityStream } from "../../plugin/src/adapters/protocols/any.ts";
+import { rewriteAntigravityStream, rewritePlatformRequest } from "../../plugin/src/adapters/protocols/any.ts";
 import { antigravityRequestReader } from "../../plugin/src/adapters/protocols/gemini/request-reader.ts";
 import { BodyTooLarge } from "../../plugin/src/core/engine/request-body.ts";
 import { CORE_FETCH_REF_MARKER, namedRequestSession, referencedImage } from "../../plugin/src/core/request-index.ts";
@@ -105,9 +105,9 @@ function pair(file: string, mimeType: string, data?: string) {
   ];
 }
 
-function mixedRequest() {
+function mixedRequest(audioBytes = 3_200_000) {
   const image = { inlineData: { mimeType: "image/png", data: Buffer.alloc(100_000, 1).toString("base64") } };
-  const audio = pair("old.mp3", "audio/mpeg", Buffer.alloc(3_200_000, 255).toString("base64"));
+  const audio = pair("old.mp3", "audio/mpeg", Buffer.alloc(audioBytes, 255).toString("base64"));
   const prompt = "<USER_REQUEST>\nDetails?\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nfixture\n</ADDITIONAL_METADATA>";
   const contents = [{ ...user, parts: [...user.parts, image] }, ...audio, reply, { role: "user", parts: [{ text: prompt }] }];
   const declarations = [read, { name: "cam_view_image", description: CORE_FETCH_REF_MARKER }];
@@ -125,7 +125,7 @@ test("while a previous engine owns the index, Gemini restores only complete, val
   await send(plain + " ".repeat(3 * MiB), { gzip: true, status: 413 });
 });
 
-test("Gemini index failures restore every streamed field and disclose no error details", t => {
+test("Gemini index failures preserve images and independent read_file omissions without a handoff", t => {
   const root = mkdtempSync(join(tmpdir(), "cam-ag-index-"));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
   const key = namedRequestSession("antigravity", "test");
@@ -147,18 +147,36 @@ test("Gemini index failures restore every streamed field and disclose no error d
   assert.ok(control.raw.includes(offer.brief));
   assert.equal(control.report.omittedMedia, 1);
   assert.equal(control.report.replaced.length, 1);
+  const expected = JSON.parse(original.toString());
+  expected.request.contents[2] = JSON.parse(control.raw.toString()).request.contents[2];
+  const partial = { format: "gemini", auto: true, images: 1, replaced: [], omittedMedia: 1 };
   const failed = build();
-  assert.deepEqual(failed.report, { skipped: "request index could not be saved" });
-  assert.ok(failed.raw.equals(original));
+  assert.deepEqual(failed.report, { ...partial, imagesSkipped: "request index could not be saved" });
+  assert.deepEqual(JSON.parse(failed.raw.toString()), expected);
   assert.equal(existsSync(file), false);
   writeFileSync(file, "private broken index");
   const damaged = build();
-  assert.deepEqual(damaged.report, { skipped: "request index could not be opened" });
-  assert.ok(damaged.raw.equals(original));
+  assert.deepEqual(damaged.report, { ...partial, imagesSkipped: "request index could not be opened" });
+  assert.ok(damaged.raw.equals(failed.raw));
   assert.equal(readFileSync(file, "utf8"), "private broken index");
-  assert.throws(() => build(original.length - 1), BodyTooLarge);
+  assert.throws(() => build(damaged.raw.length - 1), BodyTooLarge);
   reader.payloads.clear();
   assert.throws(() => build(), /unresolved inline data/);
+
+  // A smaller, buffered request follows the same policy. A failed reread
+  // invalidates the omission, leaving the original compressed bytes intact.
+  const small = JSON.parse(mixedRequest(8192));
+  const buffered = (body: Buffer) => rewritePlatformRequest("antigravity", "/v1internal:streamGenerateContent",
+    body, "gzip", "test", root, "en", undefined, false, offer);
+  const result = buffered(gzipSync(JSON.stringify(small)));
+  assert.equal(result.report.imagesSkipped, damaged.report.imagesSkipped);
+  assert.equal(result.report.omittedMedia, 1);
+  assert.deepEqual(JSON.parse(gunzipSync(result.body).toString()), expected);
+  small.request.contents.push(...pair("old.mp3", "audio/mpeg"));
+  const intact = gzipSync(JSON.stringify(small));
+  const skipped = buffered(intact);
+  assert.deepEqual(skipped.report, { skipped: "request index could not be opened" });
+  assert.ok(skipped.body.equals(intact));
 });
 
 test("Antigravity streams large Gemini and Code Assist requests through the HTTP engine", async t => {

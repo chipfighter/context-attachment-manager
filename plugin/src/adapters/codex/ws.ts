@@ -416,6 +416,14 @@ export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: 
   let ended = false, passthrough = false, cannotExtend = false, closePending = false;
   let up: Transform | undefined;
   let partialUpload = head.length > 0;
+  // Until the full headers arrive no pipe consumes a client FIN. An
+  // abandoned half-open Upgrade must not wait for the rest of the headers.
+  const cancelHandshake = () => {
+    ended = true;
+    socket.destroy();
+    client.destroy();
+  };
+  client.once("end", cancelHandshake);
   const stop = (error: unknown) => {
     if (ended) return;
     ended = true;
@@ -482,6 +490,7 @@ export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: 
         const at = header.indexOf("\r\n\r\n");
         if (at > 65536 || (at < 0 && header.length > 65536)) throw Error("bad headers");
         if (at < 0) return done();
+        client.off("end", cancelHandshake);
         const status = header.toString("latin1", 0, at);
         if (!/^HTTP\/1\.1 101\b/.test(status)) { passthrough = true; return done(null, header); }
         start(negotiation(status, ctx.key, ctx.offer));

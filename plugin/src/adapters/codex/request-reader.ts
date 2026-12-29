@@ -12,6 +12,14 @@ type Deferred = { digest: ImageDigest; read: () => string; stored:boolean; urlBy
 type Json = Record<string, any>;
 const deferredBytes = new WeakMap<object,number>();
 
+// Node 24 supplies the original numeric token to the JSON reviver.
+// An opaque seed or numeric identifier must survive the rewrite exactly.
+export function exactInteger(_key: string, value: unknown, context?: { source?: string }) {
+  if (typeof value !== "number" || Number.isSafeInteger(value) || (Number.isFinite(value) && !Number.isInteger(value))) return value;
+  if (!context?.source) throw Error("missing numeric token");
+  return (JSON as JSON & { rawJSON(token: string): unknown }).rawJSON(context.source);
+}
+
 // Exact size of a JSON item after re-encoding, without loading deferred URLs
 // from a rollout during a tentative capacity check. Include every other field.
 export function replayItemBytes(item: Json) {
@@ -107,7 +115,7 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
   }
 
   // Scan only JSON string boundaries. Keep escapes (including a backslash at a chunk boundary)
-  // verbatim. JSON.parse below still validates the complete structure and the integer guard
+  // verbatim. JSON.parse below still validates the complete structure and the reviver
   // still sees the original numeric tokens. A quoted example inside a tool result is just text.
   function scan(chunk: string) {
     const delimiters = trackHistory ? /["\\:]/g : /["\\]/g;
@@ -201,8 +209,9 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
     finish() {
       scan(decoder.decode());
       if (literal) throw new Error("incomplete JSON string");
-      const json: Json = JSON.parse(text, (_key, value) => {
+      const json: Json = JSON.parse(text, (key, value, context?: { source?: string }) => {
         if (typeof value==="number" && !Number.isFinite(value)) throw new Error("invalid numeric value");
+        if (typeof value === "number") return exactInteger(key, value, context);
         if (trackHistory && value && typeof value === "object" && !Array.isArray(value))
           parsedMembers+=Object.keys(value).length;
         if (value && typeof value === "object" && Object.hasOwn(value, "image_url")) {
@@ -216,7 +225,7 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
         }
         return value;
       });
-      return { text, json };
+      return { text, json, exactIntegers: true as const };
     },
   };
 }

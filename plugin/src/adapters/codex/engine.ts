@@ -17,8 +17,8 @@ import { groupOriginals } from "./ws-images.ts";
 import { nativeVideoImageKeys } from "./video-native.ts";
 import { hasNativeAudio, nativeOwner, nativeReplay } from "./native-audio.ts";
 import { currentLang } from "./language.ts";
-import { effectiveSelection, sideChatSelection } from "./selection.ts";
-import { selectionDir, type Selection } from "../../core/selection.ts";
+import { effectiveSelection, SelectionUnavailable, sideChatSelection } from "./selection.ts";
+import { SESSION_KEY, selectionDir, type Selection } from "../../core/selection.ts";
 import { findImages, type ImageRef } from "../protocols/openai-responses/images.ts";
 import { addCodexCompacted, rewriteItems } from "../protocols/openai-responses/rewrite.ts";
 import { codexHome } from "./codexconfig.ts";
@@ -31,7 +31,7 @@ import { compactedHistory } from "./compacted-history.ts";
 import { fitsImageLine } from "./image-batch.ts";
 import { screenshotGroups } from "./screenshot-groups.ts";
 import { loadRequestIndex } from "./request-index.ts";
-import { InsufficientOmissions, type CheckOmissions } from "./request-reader.ts";
+import { exactInteger, InsufficientOmissions, type CheckOmissions } from "./request-reader.ts";
 import { applyHandoff, type Offer } from "../protocols/handoff.ts";
 import { generatedOmissions, type Access } from "./generated.ts";
 import { earlierReplayNotes, fitReplay, replayTurn, type ReplayBudget } from "./replay.ts";
@@ -86,7 +86,25 @@ export function needsRewrite(threadId: string | null, dir = selectionDir, sessio
     if (sideChatOrigin(threadId, forkedFrom, sessionsDir)) return true;
     const selection = effectiveSelection(threadId, sessionsDir, dir);
     return Object.keys(selection.unchecked).length > 0 || !!selection.autoSince;
-  } catch { return false; }
+  } catch {
+    // A locked selection file cannot authorize a long-lived transparent
+    // tunnel. Recheck on the full request, with its latest selection.
+    return SESSION_KEY.test(threadId);
+  }
+}
+
+function requestSelection(threadId: string, sessionsDir: string, dir: string, forkedFrom: string | null) {
+  try {
+    const origin = sideChatOrigin(threadId, forkedFrom, sessionsDir);
+    const saved = origin ? sideChatSelection(origin, sessionsDir, dir) : effectiveSelection(threadId, sessionsDir, dir);
+    return { origin, saved };
+  } catch { throw new SelectionUnavailable(); }
+}
+
+// A failed edit is never permission to send manually excluded originals.
+export function assertOriginalAllowed(threadId: string, sessionsDir: string, dir: string, forkedFrom: string | null) {
+  const { saved } = requestSelection(threadId, sessionsDir, dir, forkedFrom);
+  if (Object.keys(saved.unchecked).length) throw new SelectionUnavailable();
 }
 
 // The turn a request belongs to, as numbered in the index; a turn not written to the rollout yet comes after the last.
@@ -139,8 +157,8 @@ export function currentAlias(index: ThreadIndex, ref: ImageRef, current: number)
   return { ...original, turn: copy.turn };
 }
 
-// P2: replace the thread's unchecked images with placeholders. Whenever the body cannot be handled safely it is
-// forwarded unchanged and the reason is logged; the report never contains conversation content.
+// P2: replace the thread's unchecked images with placeholders.
+// The report never contains conversation content.
 // v0.3: with automatic selection on, the images of earlier turns that are not pinned instead; in either mode, copies
 // the model fetched in an earlier turn.
 // v0.7: a side chat's request carries the history of the task it came from: that task's index, with every one of its
@@ -152,6 +170,11 @@ export function rewriteBody(original: Buffer, encoding: string | undefined, thre
   const text = pre?.text ?? decoded.toString("utf8");
   let json: Json;
   try { json = pre?.json ?? JSON.parse(text); } catch { return { body: original, report: { skipped: "unparsable body" } }; }
+  if (hasUnsafeInteger(text)) {
+    // Only buffered inputs retain the entire source for a second parse.
+    json = JSON.parse(text, exactInteger);
+    if (pre) pre.json = json;
+  }
   const budget = options.replayBudget;
   const input = json.input;
   // Ordinary buffered requests already have a final serialization below.
@@ -160,7 +183,7 @@ export function rewriteBody(original: Buffer, encoding: string | undefined, thre
   const quick = budget && !budget.confirmedOnly && decoded.length <= budget.limit &&
     !options.handoff && Array.isArray(input) && !input.some(isCompactionItem)
     ? {...budget,confirmedOnly:true} : undefined;
-  const rewrite = (amount?: ReplayBudget) => rewriteCodexInput({ json, text }, threadId, sessionsDir, dir,
+  const rewrite = (amount?: ReplayBudget) => rewriteCodexInput({ json, text, exactIntegers: true }, threadId, sessionsDir, dir,
     turnId, forkedFrom, undefined, options.resumeGroups, options.handoff, undefined, amount, options.native);
   let { changed, report } = rewrite(quick ?? budget);
   if (!changed) return { body: original, report };
@@ -179,14 +202,13 @@ export function rewriteBody(original: Buffer, encoding: string | undefined, thre
 
 // Both the buffered and streaming readers hand over the whole input sequence, including tool call pairs.
 // Only the buffered path can fall back to the original bytes when rewriting is unsafe.
-export function rewriteCodexInput({ json, text }: Pick<ParsedBody, "json" | "text">, threadId: string, sessionsDir: string, dir: string,
+export function rewriteCodexInput({ json, text, exactIntegers }: Pick<ParsedBody, "json" | "text"> & { exactIntegers?: true },
+  threadId: string, sessionsDir: string, dir: string,
   turnId: string | null, forkedFrom: string | null, access?: Access, resumeGroups = false, handoff?: Offer | null,
   checkOmissions?: CheckOmissions, replayBudget?: ReplayBudget, native = true): { changed: boolean; report: Json } {
-  if (!Array.isArray(json.input)) return { changed: false, report: { skipped: "no input array" } };
-  if (hasUnsafeInteger(text)) return { changed: false, report: { skipped: "integer beyond 2^53 would change when re-serialized" } };
-  const origin = sideChatOrigin(threadId, forkedFrom, sessionsDir);
-  const side = origin ? sideChatSelection(origin, sessionsDir, dir) : null;
-  const saved = side ?? effectiveSelection(threadId, sessionsDir, dir);
+  if (!exactIntegers && hasUnsafeInteger(text)) return { changed: false, report: { skipped: "integer beyond 2^53 would change when re-serialized" } };
+  if (!Array.isArray(json?.input)) return { changed: false, report: { skipped: "no input array" } };
+  const { origin, saved } = requestSelection(threadId, sessionsDir, dir, forkedFrom);
   let index: ThreadIndex;
   try {
     index = origin ? sideChatIndex(sessionsDir, dir, threadId, origin, json.input) : loadRequestIndex(sessionsDir, threadId, json.input, turnId);
@@ -207,11 +229,20 @@ export function rewriteCodexInput({ json, text }: Pick<ParsedBody, "json" | "tex
   const replay = resumeGroups && saved.auto && !origin && !index.requestAmbiguous;
   // Only the winning local render may publish a receipt. Reuse the same
   // verified timeline and selection, never an already edited candidate.
+  let proofFailed = false;
+  const verify: CheckOmissions | undefined = checkOmissions && ((...args) => {
+    try { checkOmissions(...args); }
+    catch (error) {
+      // The planner can skip an oversized trial. Never retry a broken verifier.
+      if (args[4] !== "trial" || !(error instanceof BodyTooLarge)) proofFailed = true;
+      throw error;
+    }
+  });
   const render = (amount?: ReplayBudget) => {
     let receipt: Parameters<ReplayBudget["stage"]> | undefined;
     const candidate = { ...json };
     const selected = rewriteIndexedInput(candidate, index, saved, sessionsDir, turnId, origin, { access, readerDir: dir,
-      nativeDir: native && !forkedFrom ? dir : undefined, featureAfterTools: replay || undefined, checkOmissions,
+      nativeDir: native && !forkedFrom ? dir : undefined, featureAfterTools: replay || undefined, checkOmissions: verify,
       budget: amount && { ...amount, group: replay ? "replay" : undefined, stage: (...args) => { receipt = args; } } });
     if (receipt) amount!.stage(...receipt);
     json.input = candidate.input;
@@ -228,7 +259,7 @@ export function rewriteCodexInput({ json, text }: Pick<ParsedBody, "json" | "tex
       // Re-plan once under the actual HTTP ceiling with the same proof.
       result = render({ ...replayBudget, limit: replayBudget.ingressLimit });
       result.report.replayAtIngressLimit = true;
-    } else if (!checkOmissions && !(error instanceof BodyTooLarge)) {
+    } else if (!proofFailed && !(error instanceof BodyTooLarge)) {
       // A failed optimization must not remove normal selection, pins or
       // exclusions. Never bypass a failed ingress proof or replay raw bytes.
       result = render();
@@ -468,10 +499,10 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
     let last: { input: Json[]; proposed: ReadonlyMap<string,number>; changed: boolean; report: Json } | undefined;
     const budget = options.budget;
     earlier = earlierReplayNotes(context.replayIndex,selection,leaveOut,budget.dir);
-    cuts = fitReplay(context.replayIndex, turnId, selection, json.input, context.ingressImages, leaveOut, budget, proposed => {
+    cuts = fitReplay(context.replayIndex, turnId, selection, json.input, context.ingressImages, leaveOut, budget, (proposed, trialLimit) => {
       const candidate = { ...json };
       const result = renderIndexed(candidate, context,
-        { featureAfterTools: options.featureAfterTools, folded:options.folded }, { cuts:proposed,limit:budget.limit,verify:options.checkOmissions,earlier });
+        { featureAfterTools: options.featureAfterTools, folded:options.folded }, { cuts:proposed,limit:trialLimit,verify:options.checkOmissions,earlier });
       // Equal-sized alternatives can refer to entirely different actions.
       // Only the exact immutable trial can be reused for the final output.
       last = result.report.trialOversize ? undefined : { input: candidate.input, proposed, ...result };

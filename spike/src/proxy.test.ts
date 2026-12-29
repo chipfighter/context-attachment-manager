@@ -134,17 +134,30 @@ test("rewriteBody swaps the unchecked image for a placeholder and re-encodes the
   assert.equal(text, JSON.stringify(JSON.parse(text)), "re-serialized as compact JSON, like Codex's own bodies");
 });
 
-test("rewriteBody forwards the original bytes when nothing applies or the body is not safe to re-serialize", () => {
-  const { threadId, sessions, selections, body } = fixture();
+test("rewriteBody forwards the original bytes when nothing applies", () => {
+  const { threadId, sessions, selections } = fixture();
   writeSelection({ threadId, unchecked: { "msg_other#0": { id: "IMG-009", at: "2026-09-24T10:00:00Z" } } }, selections);
   // v0.8: a request with images gets the feature line note (next test), so nothing applies to one without any.
   const original = zlib.zstdCompressSync(Buffer.from('{"model":"m","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}],"stream":true}'));
   assert.equal(rewriteBody(original, "zstd", threadId, sessions, selections).body, original);
+});
+
+test("large integer tokens stay exact without disabling manual exclusions or automatic selection", () => {
+  const { threadId, sessions, selections, body, red, blue } = fixture();
   writeSelection({ threadId, unchecked: { "msg_1#0": { id: "IMG-001", at: "2026-09-24T10:00:00Z" } } }, selections);
-  const risky = body(',"big":12345678901234567');
+  const extra = ',"seed":9007199254740993,"metadata":[-12345678901234567,"9007199254740993"]';
+  const risky = body(extra);
   const { body: out, report } = rewriteBody(risky, "zstd", threadId, sessions, selections);
-  assert.equal(out, risky);
-  assert.match(report.skipped, /2\^53/);
+  const sent = zlib.zstdDecompressSync(out).toString();
+  assert(!sent.includes(red));
+  assert(sent.includes(blue));
+  assert(sent.includes(extra));
+  assert.equal(report.replaced[0].id, "IMG-001");
+  writeSelection({ threadId, unchecked: {}, auto: true, autoSince: "2026-09-24T10:00:00Z" }, selections);
+  const next = zlib.zstdDecompressSync(rewriteBody(risky, "zstd", threadId, sessions, selections, "t2").body).toString();
+  assert(next.includes(extra));
+  assert(!next.includes(red) && !next.includes(blue));
+  assert.match(next, /IMG-002/);
 });
 
 // v0.3: automatic selection. The request belongs to turn 2, which the rollout has not recorded yet.

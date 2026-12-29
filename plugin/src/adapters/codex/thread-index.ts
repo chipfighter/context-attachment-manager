@@ -95,9 +95,29 @@ export function withHistoryCache<T>(run: () => T): T {
   }
 }
 
+// Retry only the failed local read. A missing path already has its own
+// throttled rediscovery, and malformed or changed evidence is final.
+function interrupted(error: unknown) {
+  const code = (error as NodeJS.ErrnoException)?.code;
+  return code === "EBUSY" || code === "EAGAIN" || code === "EINTR" || code === "ESTALE" || code === "EIO";
+}
+
+export function retryRead<T>(read: () => T): T {
+  try { return read(); }
+  catch (error) {
+    if (!interrupted(error)) throw error;
+    return read();
+  }
+}
+
 function walk(directory: string): string[] {
   let entries;
-  try { entries = readdirSync(directory, { withFileTypes: true }); } catch { return []; }
+  try { entries = retryRead(() => readdirSync(directory, { withFileTypes: true })); }
+  catch (error) {
+    // An incomplete walk could hide a competing segment for a whole minute.
+    if (interrupted(error)) throw error;
+    return [];
+  }
   return entries.flatMap((entry) => {
     const full = join(directory, entry.name);
     return entry.isDirectory() ? walk(full) : entry.isFile() ? [full] : [];
@@ -264,9 +284,9 @@ function archiveData(file: string, verifyBytes = false): Buffer {
 }
 
 function readAt(file: string, offset: number, length: number): Json {
-  return file.endsWith(".zst")
+  return retryRead(() => file.endsWith(".zst")
     ? parseLine(archiveData(file).subarray(offset, offset + length))
-    : readRecord(file, offset, length, parseLine);
+    : readRecord(file, offset, length, parseLine));
 }
 
 function loadField(source: Source, path: string[], contentId?: string, proof?: string) {
@@ -311,6 +331,10 @@ function sameBoundary(file: string, cache: FileCache) {
 }
 
 function records(plain: string, until = Infinity): FileCache {
+  return retryRead(() => scanPage(plain, until));
+}
+
+function scanPage(plain: string, until: number): FileCache {
   const file = existing(plain);
   if (!file) throw missing(plain);
   const stat = statSync(file);
@@ -436,7 +460,11 @@ function allSegments(sessionsDir: string, missed = false): Tree {
   const previousSize = tree.segments.size;
   for (const folder of recentFolders(sessionsDir, now)) {
     let names: string[];
-    try { names = readdirSync(folder); } catch { continue; }
+    try { names = retryRead(() => readdirSync(folder)); }
+    catch (error) {
+      if (interrupted(error)) throw error;
+      continue;
+    }
     for (const name of names) addSegment(tree, join(folder, name));
   }
   if (tree.segments.size !== previousSize) trees.set(sessionsDir, tree);
@@ -656,7 +684,11 @@ const available = new WeakMap<object, { key: string; contentId: string; digest: 
 // After an append the old bytes could also have changed. Check them directly
 // without rebuilding the large JSON string or decoding all of its image URLs.
 // Native audio records also use this digest at first read.
-function checkedRow(file: string, { offset, length }: Source, hashOnly: boolean, batch: ReadBatch) {
+function checkedRow(file: string, source: Source, hashOnly: boolean, batch: ReadBatch) {
+  return retryRead(() => readRow(file, source, hashOnly, batch));
+}
+
+function readRow(file: string, { offset, length }: Source, hashOnly: boolean, batch: ReadBatch) {
   const hash = createHash("sha256");
   const size = length + 1;
   let bytes: Buffer;
@@ -960,6 +992,14 @@ function firstLine(file: string, strict = false): string {
 const archiveHeaders = new LruCache<{ stamp: FileStamp; header: Parsed; bytes: number }>(128, entry => entry.bytes);
 
 function firstRecord(plain: string, strict = false): Parsed | null {
+  try { return retryRead(() => readHeader(plain, strict)); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT" || interrupted(error)) throw error;
+    return null;
+  }
+}
+
+function readHeader(plain: string, strict: boolean): Parsed {
   const file = existing(plain);
   if (!file) throw missing(plain);
   const stamp = file.endsWith(".zst") ? statSync(file) : null;
@@ -967,13 +1007,11 @@ function firstRecord(plain: string, strict = false): Parsed | null {
     const cached = archiveHeaders.get(file);
     if (cached && sameFile(cached.stamp, stamp)) return cached.header;
   }
-  try {
-    const text = firstLine(file, strict);
-    const raw = JSON.parse(text);
-    const header = { offset: 0, type: raw.type, payload: raw.payload ?? {}, timestamp: typeof raw.timestamp === "string" ? raw.timestamp : null };
-    if (stamp) archiveHeaders.set(file, { stamp, header, bytes: text.length * 4 });
-    return header;
-  } catch { return null; }
+  const text = firstLine(file, strict);
+  const raw = JSON.parse(text);
+  const header = { offset: 0, type: raw.type, payload: raw.payload ?? {}, timestamp: typeof raw.timestamp === "string" ? raw.timestamp : null };
+  if (stamp) archiveHeaders.set(file, { stamp, header, bytes: text.length * 4 });
+  return header;
 }
 
 const origins = new LruCache<{ parent: string; at: string } | null>();
@@ -1119,10 +1157,17 @@ function registeredHead(sessionsDir: string, threadId: string, heads: string[], 
 // A non-null list collects gaps for the panel after retrying moved files.
 // The model's strict path passes null, and a permanent gap fails the read.
 function readHistory(sessionsDir: string, threadId: string, missing: string[] | null): Parsed[] {
+  const cached = trees.get(sessionsDir);
   const read = (tree: Tree, gaps: string[] | null) => {
     const { segments, threadOf } = tree;
     const own = [...segments.keys()].filter((id) => threadOf.get(id) === threadId);
-    if (!own.length) throw new Error(`no rollout found for thread ${threadId}`);
+    if (!own.length) {
+      // A restored old directory won't appear in the recent folders.
+      // Refresh a stale listing once, never repeat a just-completed walk.
+      const error: NodeJS.ErrnoException = new Error(`no rollout found for thread ${threadId}`);
+      if (tree === cached && Date.now() - tree.missedAt >= MISSED_WALK_MS) error.code = "ENOENT";
+      throw error;
+    }
     const heads = segmentHeads(own, id => baseOf(firstRecord(segments.get(id)!) ?? undefined)?.thread_id);
     const head = heads.length > 1 ? registeredHead(sessionsDir, threadId, heads, segments) : heads[0];
     if (!head) throw new Error(`expected one latest rollout segment for ${threadId}, found ${heads.length}`);

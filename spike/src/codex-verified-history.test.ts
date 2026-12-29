@@ -1,13 +1,15 @@
 // #33. A partial timeline is useful to a person browsing the panel, but its remaining
 // IMG numbers cannot be used to resolve references from an earlier model request.
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempDisposableSync, renameSync, writeFileSync } from "node:fs";
+import fs, { appendFileSync, mkdirSync, mkdtempDisposableSync, renameSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { zstdCompressSync } from "node:zlib";
 import { callTool } from "../../plugin/src/mcp-codex.ts";
-import { loadThreadIndex, loadVerifiedThreadIndex, verifiedImages } from "../../plugin/src/adapters/codex/thread-index.ts";
+import { needsRewrite } from "../../plugin/src/adapters/codex/engine.ts";
+import { lazyImageUrls, loadThreadIndex, loadVerifiedThreadIndex, verifiedImages } from "../../plugin/src/adapters/codex/thread-index.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { line, turn, upload, red, blue, THREAD } from "./testfixtures.ts";
 
@@ -43,6 +45,113 @@ function fixture(t: TestContext) {
   const load = () => loadVerifiedThreadIndex(sessions, THREAD);
   return { parent, child, sessions, file, request, load, dir };
 }
+
+function interruptRead(t: TestContext, name: "readdirSync" | "openSync" | "readFileSync", file: string) {
+  const original = fs[name];
+  const state = { left: 1, attempts: 0 };
+  const hook = t.mock.method(fs, name, (...args: unknown[]) => {
+    if (args[0] === file) {
+      state.attempts++;
+      if (state.left > 0) {
+        state.left--;
+        throw Object.assign(new Error("temporary lock"), { code: "EBUSY" });
+      }
+    }
+    return Reflect.apply(original, fs, args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { hook.mock.restore(); syncBuiltinESMExports(); });
+  return state;
+}
+
+test("a transient selection lock cannot turn an active exclusion into a transparent tunnel", t => {
+  const { sessions, dir } = fixture(t);
+  writeSelection({ threadId: THREAD, auto: false, unchecked: {
+    "msg_1#0": { id: "IMG-001", at: "2026-12-14T00:00:00Z" },
+  } }, dir);
+  const busy = interruptRead(t, "readFileSync", join(dir, THREAD + ".json"));
+  assert.equal(needsRewrite(THREAD, dir, sessions), true);
+  assert.equal(busy.attempts, 2);
+});
+
+test("a busy directory retries locally without hiding a competing archived segment", t => {
+  const { sessions, parent, load } = fixture(t);
+  const archive = join(sessions, "../archived_sessions");
+  mkdirSync(archive);
+  writeFileSync(join(archive, basename(parent)), first);
+  const busy = interruptRead(t, "readdirSync", archive);
+  assert.throws(load, /ambiguous rollout segment/);
+  assert.equal(busy.attempts, 2);
+});
+
+test("an interrupted cold walk never caches an empty history or spins on a busy directory", t => {
+  const { sessions, load } = fixture(t);
+  const busy = interruptRead(t, "readdirSync", sessions);
+  busy.left = 2;
+  assert.throws(load, { code: "EBUSY" });
+  assert.equal(busy.attempts, 2);
+  assert.deepEqual(load().images.map(i => i.name), ["a.png", "b.png"]);
+  assert.equal(busy.attempts, 3);
+});
+
+test("a cached empty tree can rediscover a restored older folder without rescanning on every miss", t => {
+  const { sessions, load } = fixture(t);
+  const hidden = sessions + ".moving";
+  renameSync(sessions, hidden);
+  const walk = interruptRead(t, "readdirSync", sessions);
+  walk.left = 0;
+  assert.throws(load, /no rollout found/);
+  assert.equal(walk.attempts, 1);
+  renameSync(hidden, sessions);
+  assert.equal(load().images.length, 2);
+  for (let i = 0; i < 3; i++) assert.throws(() => loadVerifiedThreadIndex(sessions, PAGE), /no rollout found/);
+  assert.equal(walk.attempts, 2);
+});
+
+test("a transient header read failure cannot turn a linear history into competing heads", t => {
+  const { file, load } = fixture(t);
+  const segment = file(THREAD + "_" + PAGE);
+  writeFileSync(segment, meta(THREAD, base(THREAD, Buffer.byteLength(fork()))) + turn("tc"));
+  const busy = interruptRead(t, "openSync", segment);
+  assert.equal(load().turns, 3);
+  assert.equal(busy.attempts, 3, "two header attempts and one complete page read");
+});
+
+test("a busy page or deferred image gets one retry, with the same occurrence and content checks", t => {
+  const { child, load, sessions } = fixture(t);
+  const data = Buffer.concat([red, Buffer.alloc(8192, 5)]);
+  const body = fork() + upload("msg_big", "tb", [["big.png", data]]);
+  writeFileSync(child, body);
+  const busy = interruptRead(t, "openSync", child);
+  const index = load(), image = index.images[2];
+  assert.equal(busy.attempts, 2);
+  const url = lazyImageUrls(sessions, THREAD).get(image.contentId)!;
+  busy.left = 1;
+  assert.equal(url(), "data:image/png;base64," + data.toString("base64"));
+  assert.equal(busy.attempts, 4);
+  busy.left = 1;
+  assert.equal(verifiedImages(index).data(image), data.toString("base64"));
+  assert.equal(busy.attempts, 6);
+  busy.left = 3;
+  assert.equal(verifiedImages(index).available(image), false);
+  assert.equal(busy.attempts, 8);
+  writeFileSync(child, body.replace("msg_big", "msg_bad"));
+  assert.equal(verifiedImages(index).data(image), null);
+  assert.equal(busy.attempts, 10);
+});
+
+test("cold compressed parent reads and verified fetches recover a transient read failure", t => {
+  const { parent, load } = fixture(t);
+  const file = parent + ".zst";
+  writeFileSync(file, zstdCompressSync(Buffer.from(first)));
+  renameSync(parent, parent + ".gone");
+  const busy = interruptRead(t, "readFileSync", file);
+  const index = load();
+  assert.equal(busy.attempts, 2);
+  busy.left = 1;
+  assert.equal(verifiedImages(index).data(index.images[0]), red.toString("base64"));
+  assert.equal(busy.attempts, 4);
+});
 
 const spawn = {
   session_id: PARENT, parent_thread_id: PARENT, thread_source: "subagent",

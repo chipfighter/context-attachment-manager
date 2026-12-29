@@ -5,6 +5,7 @@ import type { Readable } from "node:stream";
 import { MessageChannel, Worker, type MessagePort } from "node:worker_threads";
 import { BodyTooLarge } from "../../core/engine/request-body.ts";
 import type { Prepared, Reply, Start, Work } from "./http-work.ts";
+import { SelectionUnavailable } from "./selection.ts";
 
 type Slot = {
   worker: Worker; active: number; touched: number; idle?: NodeJS.Timeout;
@@ -19,6 +20,8 @@ type Completion = { value: Prepared; status: (rejectedBytes?: number) => void };
 export class WorkerUnavailable extends Error {
   constructor() { super("Codex request worker unavailable"); }
 }
+
+export class WorkerStartFailed extends WorkerUnavailable {}
 
 // Retain only the exact wire prefix consumed by the first worker. Fixed
 // blocks bound the overhead even if the client sends one byte at a time.
@@ -92,20 +95,24 @@ export class HttpRewriters {
         (this.slots.size < THREADS || [...this.slots].some(s => !s.active))) owner = undefined;
     if (!owner) {
       let slot = [...this.slots].filter(s => s !== avoid).sort((a, b) => a.active - b.active || a.touched - b.touched)[0];
-      if (this.slots.size < THREADS) {
+      // Prefer a surviving peer on retry. Failure to grow the pool should
+      // never discard a usable slot or send the request back to its failed one.
+      if (this.slots.size < THREADS && !(avoid && slot)) {
         // Let Node filter process-only options (the installed engine uses
         // --report-*). Explicitly replaying those flags invalidates Worker().
-        let worker: Worker;
+        let worker: Worker | undefined;
         try {
           worker = new Worker(new URL("./http-worker.ts", import.meta.url),
             process.execArgv.some(arg => arg.startsWith("--input-type")) ? { execArgv: [] } : {});
-        } catch { throw new WorkerUnavailable(); }
-        const created: Slot = { worker, active: 0, touched: 0, ports: new Set() };
-        worker.once("error", () => this.retire(created));
-        worker.once("exit", () => this.retire(created));
-        worker.unref();
-        this.slots.add(created);
-        slot = created;
+        } catch { if (!slot) throw new WorkerUnavailable(); }
+        if (worker) {
+          const created: Slot = { worker, active: 0, touched: 0, ports: new Set() };
+          worker.once("error", () => this.retire(created));
+          worker.once("exit", () => this.retire(created));
+          worker.unref();
+          this.slots.add(created);
+          slot = created;
+        }
       }
       owner = { slot, requests: 0, holdUntil: 0 };
     }
@@ -116,8 +123,7 @@ export class HttpRewriters {
     return owner;
   }
 
-  async prepare(req: Readable, work: Work, signal: AbortSignal, count: (bytes: number) => void,
-    acceptPause: (notice: boolean) => boolean): Promise<Completion> {
+  async prepare(req: Readable, work: Work, signal: AbortSignal, count: (bytes: number) => void): Promise<Completion> {
     const prefix = new RetryBuffer();
     let sent = 0;
     let avoid: Slot | undefined;
@@ -133,23 +139,29 @@ export class HttpRewriters {
         try {
           const owner = this.pick(work.thread, avoid);
           avoid = owner.slot;
-          const result = await this.exchange(owner, req, work, signal, consume, acceptPause, retry ? prefix : undefined);
+          const result = await this.exchange(owner, req, work, signal, consume, retry ? prefix : undefined);
           if (retry) result.value.report.workerRetried = true;
           return result;
         } catch (error) {
+          // A constructor failure with no surviving slot is the only way
+          // pick can fail before assigning avoid. Even a zero-byte exchange
+          // has taken ownership of the stream and cannot hand it back.
+          if (error instanceof WorkerUnavailable && retry && !avoid && !sent && !this.closed &&
+              !signal.aborted && req.readable && !req.readableDidRead && !req.readableFlowing)
+            throw new WorkerStartFailed();
           if (!(error instanceof WorkerUnavailable) || retry || !prefix.available || this.closed) throw error;
           // Only the local processor failed. No upstream request has started.
           prefix.available = false;
         }
       }
     } catch (error) {
-      req.resume();
+      if (!(error instanceof WorkerStartFailed)) req.resume();
       throw error;
     } finally { prefix.release(); }
   }
 
   private async exchange(owner: Owner, req: Readable, work: Work, signal: AbortSignal,
-    consume: (part: Buffer) => void, acceptPause: (notice: boolean) => boolean, replay?: RetryBuffer): Promise<Completion> {
+    consume: (part: Buffer) => void, replay?: RetryBuffer): Promise<Completion> {
     const { slot } = owner;
     owner.requests++;
     clearTimeout(slot.idle);
@@ -221,13 +233,10 @@ export class HttpRewriters {
             if (pending < WINDOW / 2) pump();
             return;
           }
+          if (reply.type === "selection") return fail(new SelectionUnavailable());
           if (reply.type === "error") return fail(reply.large ? new BodyTooLarge(reply.limit) : new Error("Codex body processing failed"));
-          if (reply.type === "pause" && !acceptPause(reply.notice)) {
-            try { port.postMessage("continue"); } catch { unavailable(); }
-            return;
-          }
           clean();
-          if (reply.type === "pause" || work.replayLimit === undefined) port.close();
+          if (work.replayLimit === undefined) port.close();
           resolve({ value: reply.value, status: statusHandler(port, owner) });
         };
         signal.addEventListener("abort", interrupted, { once: true });

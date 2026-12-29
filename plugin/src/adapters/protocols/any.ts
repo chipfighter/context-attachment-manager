@@ -334,13 +334,18 @@ function planPlatformRequest(platform: string, format: FormatName, json: Json, t
   if (!read) return asIs({ skipped: `no ${format} history` });
   const session = sessionOfRequest(platform, named, read.first);
   if (!session) return asIs({ skipped: "no session" });
+  const inputImages = read.images.length;
+  // Only the verified read_file edits in json are independent of this index.
+  // Discard image edits, offload repairs and any proposed handoff together.
+  const indexFailure = (reason: string) => media?.count
+    ? changed(json, { format, auto: true, images: inputImages, replaced: [], imagesSkipped: reason }, session)
+    : asIs({ skipped: reason }, session);
   let index: RequestIndex;
   try { index = openRequestIndex(platform, session, root); } catch {
-    return asIs({ skipped: "request index could not be opened" }, session);
+    return indexFailure("request index could not be opened");
   }
   if (index.firstPrompt !== !named) { index.firstPrompt = !named; index.changed = true; }
   const current = read.turns;
-  const inputImages = read.images.length;
   let offloadedCopies = 0;
   let restored = 0;
   let cleaned = false;
@@ -365,7 +370,7 @@ function planPlatformRequest(platform: string, format: FormatName, json: Json, t
   }
   try { saveRequestIndex(index, root); }
   catch {
-    return asIs({ skipped: "request index could not be saved" }, session);
+    return indexFailure("request index could not be saved");
   }
   const fetchable = (image: AnyImage) => hasStoredImage(root, platform, image.contentId);
   const copies = new Map(read.images.filter((image) => image.fetchedOf && image.turn < current && fetchable(image)).map((image) => [image.key, image.fetchedOf!]));

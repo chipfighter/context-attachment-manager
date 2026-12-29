@@ -294,7 +294,9 @@ To set an absolute limit, set `CAM_MAX_BODY_MIB` to a whole number from `1` to `
 
 For automatic selection on a main Codex task, CAM targets **32 MiB** for a full replay after rewriting. If you know a smaller decoded request limit, set `CAM_CODEX_REPLAY_MIB` in the engine environment. It accepts whole numbers from `1` to `512`. HTTP treats the target as a best effort. When required content prevents reaching the target and the request needs more verified omissions, CAM can try the selection again locally under the HTTP limit. All image checks and hard limits still apply.
 
-If a local Codex worker stops before forwarding, CAM can repeat the local processing once while it still has every byte read so far. It keeps up to 8 MiB per upload and 16 MiB in total in memory for this purpose. A local `503 cam_worker_unavailable` means no request reached the provider. The client can retry in the same chat. If an upstream response breaks off midstream, CAM leaves resubmission to the client to avoid duplicating work.
+If a local Codex worker cannot start, CAM uses another available worker. If no worker can start and the upload is untouched, the engine can process it directly with the same selection and size checks. If a worker stops during processing, CAM can repeat the local work once while it still has every byte read so far. It keeps up to 8 MiB per upload and 16 MiB in total for this purpose.
+
+CAM retries a transient local read failure once. A local `503 cam_worker_unavailable` or `503 cam_selection_unavailable` means CAM could not recover the complete request or verify the attachment selection. Nothing reached the provider. The client can retry in the same chat. If an upstream response breaks off midstream, CAM leaves resubmission to the client to avoid duplicating work.
 
 When possible, CAM keeps the latest five groups of tool screenshots. If those cannot fit, it keeps the latest complete group and chooses among the others. Pins and originals the agent has just requested remain available. CAM remembers confirmed omissions across reconnects. The agent can request an original again by ID.
 
@@ -304,7 +306,7 @@ If space is still tight, CAM may fold older copies of images retrieved earlier i
 
 For Codex local images, a single `cam_view_image` reply must fit a 16 MiB JSON-RPC line. If a request is too large, the reply contains a plan with no images. In Code Mode, follow the returned groups in order and forward both text and images. Skip and report any single item marked `tooLarge`. Splitting a reply does not shrink later requests that still contain the complete comparison.
 
-If the provider returns HTTP 413, CAM can use the rejected size to shrink a client retry within the next minute in the same turn. CAM does not issue retries itself. A request can still fail if the required images and tool output alone exceed the limit, or if the client cannot send the request to CAM.
+If the provider returns HTTP 413, CAM can use the rejected size to shrink a client retry within the next minute in the same turn. Even when required content alone exceeds the replay target, CAM can still remove older, retrievable material on a retry at the same point. The HTTP size limit still applies. CAM does not issue retries itself. A request can still fail if the required images and tool output alone exceed the limit, or if the client cannot send the request to CAM.
 
 When a new turn starts, Auto-select replaces eligible earlier screenshots with placeholders. Pin a screenshot to keep sending it or ask the agent to retrieve the original by ID. The size of later logs and the provider's cache counts do not extend screenshot retention. CAM only shortens logs to fit a request or to apply an already confirmed omission. Short, verified text-only conversations can continue on the same WebSocket across turns.
 
@@ -344,7 +346,7 @@ Stats are local and best effort. Only dates and counters are kept under `state/u
 
 When Codex uses ChatGPT, an HTTP/2 protocol reset before response headers prompts CAM to try a fresh connection on the next request in that chat. If the new connection also resets, CAM temporarily uses separate HTTP/1.1 connections and tests HTTP/2 again after a cooldown. Automatic attachment processing stays on during this switch. CAM does not resubmit requests that may already have reached the service.
 
-Other transport failures before response headers have a separate recovery path. Three consecutive failures within five minutes put that managed chat on a separate connection for two minutes. Cancellations and HTTP error responses do not count. During those two minutes CAM can pause automatic processing for full requests within the replay budget when there are no manual exclusions. The original input may include older attachments and use more tokens. Manual exclusions and size checks remain in force. CAM may ask the model to mention the interruption once in a regular reply.
+Three consecutive failures of other kinds before response headers within five minutes put that managed chat on a separate connection for two minutes. A cancellation does not count and any HTTP response breaks the streak. The very first request on the new connection keeps the usual attachment selection, retrieval instructions and manual exclusions. If a managed WebSocket fails to connect or closes before any response byte or task frame, CAM asks Codex to use HTTP.
 
 This requires a running engine and a working network. To connect directly if errors persist, disable CAM in the panel and restart Codex.
 

@@ -4,10 +4,12 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import test from "node:test";
+import { sessionOfRequest } from "../../plugin/src/adapters/protocols/any.ts";
 import { decodeBody } from "../../plugin/src/core/engine/transport.ts";
 import { ProjectStore } from "../../plugin/src/core/project/store.ts";
 import { ANTIGRAVITY_GOOGLE_ENDPOINT, registerRoute, routeBaseUrl } from "../../plugin/src/core/routes.ts";
@@ -195,6 +197,29 @@ test("App project goes from pending to a fresh-session read, publish and revocat
     assert.equal(delivered.id, clip.id);
     assert.equal(delivered.audioDelivery, "attached");
     assert.ok(!("projectAudio" in delivered));
+
+    // Losing the image index must not let a successful native media
+    // omission enable a pending project audio attachment.
+    const mixed = await audioTurn();
+    const prior = "Review the old recording.";
+    mixed.request.tools[0].functionDeclarations.push({ name: "read_file" });
+    mixed.request.contents.unshift(
+      { role: "user", parts: [{ text: prior }] },
+      { role: "model", parts: [{ functionCall: { name: "read_file", args: { Path: "/fixture/old.mp3" } } }] },
+      { role: "model", parts: [{ functionResponse: { name: "read_file", response: { output: "Read." },
+        parts: [{ inlineData: { mimeType: "audio/mpeg", data: "AQID" } }] } }] },
+      { role: "model", parts: [{ text: "Done." }] });
+    assert.equal(sounds(await post(googleRoute.url, mixed)), 1);
+    const key = sessionOfRequest("antigravity", null, prior);
+    const index = join(w.root, "platforms", "antigravity", "sessions", `${key}.json`);
+    const saved = readFileSync(index);
+    writeFileSync(index, "broken index");
+    const partial = await post(googleRoute.url, mixed);
+    assert.deepEqual(partial.request.contents[2].parts[0].functionResponse.parts, []);
+    assert.deepEqual(last(partial), last(mixed));
+    assert.equal(sounds(partial), 0);
+    writeFileSync(index, saved);
+    assert.equal(sounds(await post(googleRoute.url, mixed)), 1);
 
     // Reusing the receipt under another session, modifying the requested
     // interval, or signing the tool result must not attach any audio.
