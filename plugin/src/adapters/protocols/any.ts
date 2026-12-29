@@ -335,9 +335,8 @@ function planPlatformRequest(platform: string, format: FormatName, json: Json, t
   const session = sessionOfRequest(platform, named, read.first);
   if (!session) return asIs({ skipped: "no session" });
   let index: RequestIndex;
-  try { index = openRequestIndex(platform, session, root); } catch (error) {
-    if (payloads) throw error;
-    return asIs({ skipped: `request index: ${String(error)}` }, session);
+  try { index = openRequestIndex(platform, session, root); } catch {
+    return asIs({ skipped: "request index could not be opened" }, session);
   }
   if (index.firstPrompt !== !named) { index.firstPrompt = !named; index.changed = true; }
   const current = read.turns;
@@ -365,8 +364,7 @@ function planPlatformRequest(platform: string, format: FormatName, json: Json, t
     if (id) ids.set(image.key, { id, name: null, label: null, kind: image.kind, turn: image.turn, width: image.width, height: image.height });
   }
   try { saveRequestIndex(index, root); }
-  catch (error) {
-    if (payloads) throw error;
+  catch {
     return asIs({ skipped: "request index could not be saved" }, session);
   }
   const fetchable = (image: AnyImage) => hasStoredImage(root, platform, image.contentId);

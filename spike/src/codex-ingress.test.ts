@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 import { rewriteCodexInput } from "../../plugin/src/adapters/codex/engine.ts";
-import { codexHistoryLimit, codexRequestReader, type CheckOmissions } from "../../plugin/src/adapters/codex/request-reader.ts";
+import { codexHistoryLimit, codexRequestReader, InsufficientOmissions, type CheckOmissions } from "../../plugin/src/adapters/codex/request-reader.ts";
 import { BodyTooLarge, readManagedBody, requestLimit } from "../../plugin/src/core/engine/request-body.ts";
 import { encodeBody } from "../../plugin/src/core/engine/transport.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
@@ -53,10 +53,10 @@ test("only verified, actually omitted occurrences qualify for a larger streamed 
   const {ctx,append,input}=capacityFixture(root.path,512);
   for(let n=0;n<27;n++)append();
   const {sessionsDir,turnId,dir}=ctx;
-  const limit=25*MiB;
+  const limit=19*MiB;
   const raw=Buffer.from(JSON.stringify({input,note:'📑 "image_url": mock:123'}));
   const more=raw.length-limit;
-  assert.ok(more>0 && more<3*MiB);
+  assert.ok(more>8*MiB && more<9*MiB);
   async function parse(parts:Buffer[],allowance=more,encoding="identity"){
     const reader=codexRequestReader(sessionsDir,THREAD,null,true);
     const r=await readManagedBody(body(parts),encoding,limit,()=>{},()=>reader,allowance);
@@ -85,14 +85,25 @@ test("only verified, actually omitted occurrences qualify for a larger streamed 
   assert.ok(Buffer.byteLength(JSON.stringify(json))<limit);
   assert.deepEqual(json.input.at(-1).output.at(-1),input.at(-1)!.output[0]);
   const [index,refs,replaced]=replay;
-  // The early buffered part of the stream and the seven working frames
-  // cannot subsidize this body. Exactly five deferred frames were removed.
-  const exact=refs.slice(15,20).reduce((n,f)=>n+f.base64Chars,0);
+  // The five omissions after the lazy lookup starts cannot pay for the
+  // excess alone. Include all earlier matches, but never the seven kept.
+  const exact=refs.slice(0,20).reduce((n,f)=>n+f.base64Chars,0);
+  assert.equal(reader.historyBytes,refs.reduce((n,f)=>n+f.base64Chars,0));
   check(exact).verify(...replay);
-  assert.throws(()=>check(exact+1).verify(...replay),BodyTooLarge);
+  assert.throws(()=>check(exact+1).verify(...replay),InsufficientOmissions);
+  assert.throws(()=>check(exact+1).verify(index,refs,replaced,[],"trial"),InsufficientOmissions);
+  // A different first URL remains in memory and earns no provisional credit.
+  const field=input[2].output[0].image_url;
+  const start=raw.indexOf(field);
+  assert.ok(start>0);
+  const changedByte=Buffer.from(field[99]==="A"?"B":"A");
+  const changed=await parse([raw.subarray(0,start+99),changedByte,raw.subarray(start+100)]);
+  assert.equal(changed.reader.historyBytes,reader.historyBytes-refs[0].base64Chars);
+  assert.equal(changed.r.parsed.json.input[2].output[0].image_url,field.slice(0,99)+changedByte.toString()+field.slice(100));
   // Even a trial cannot use a protected frame as an omitted screenshot.
   const protectedIndex={...index,nativeVideoKeys:new Set([refs[15].key])};
-  assert.throws(()=>check(exact).verify(protectedIndex,refs,replaced,[],"trial"),BodyTooLarge);
+  const invalid=(e:unknown)=>e instanceof BodyTooLarge && !(e instanceof InsufficientOmissions);
+  assert.throws(()=>check(exact).verify(protectedIndex,refs,replaced,[],"trial"),invalid);
   assert.throws(()=>check(exact).verify(index,refs,replaced,[refs[15]]),BodyTooLarge);
   assert.throws(()=>check(exact).verify(index,refs,replaced,[{...refs[0],key:"new-pin"}]),BodyTooLarge);
   assert.throws(()=>check().verify({...index,requestAmbiguous:true},refs,replaced,[]),BodyTooLarge);
@@ -100,16 +111,16 @@ test("only verified, actually omitted occurrences qualify for a larger streamed 
   assert.throws(()=>check().verify(index,refs,[...replaced,replaced[0]],[]),BodyTooLarge);
   assert.throws(()=>check().verify(index,refs.map((v,i)=>i===16?{...v,mime:"image/jpeg"}:v),replaced,[]),BodyTooLarge);
   const at="2026-09-24T10:00:00Z";
-  writeSelection({threadId:THREAD,auto:true,autoSince:at,unchecked:{},
-    pinned:Object.fromEntries(refs.map((ref,i)=>[ref.key,{id:index.images[i].id,at}]))},dir);
+  const all=Object.fromEntries(refs.map((ref,i)=>[ref.key,{id:index.images[i].id,at}]));
+  writeSelection({threadId:THREAD,auto:true,autoSince:at,unchecked:{},pinned:all},dir);
   assert.throws(()=>rewrite(check().verify),BodyTooLarge);
-  writeSelection({threadId:THREAD,auto:false,autoSince:at,unchecked:{}},dir);
+  writeSelection({threadId:THREAD,auto:false,autoSince:at,unchecked:all},dir);
   assert.throws(()=>rewrite(check().verify),BodyTooLarge);
 
-  // Force a matching URL into metadata and a repeated top-level field.
-  const extra=Buffer.from(',"meta":'+JSON.stringify(input.at(-1)!.output[0])+'}');
-  const fake=await parse([raw.subarray(0,-1),extra],more+extra.length);
-  assert.throws(()=>fake.reader.check(fake.r.parsed.json.input,more).verify(...replay),BodyTooLarge);
+  // A matching early URL in metadata cannot count as an image slot.
+  const extra=Buffer.from('{"meta":'+JSON.stringify(input[2].output[0])+',');
+  const fake=await parse([extra,raw.subarray(1)],more+extra.length);
+  assert.throws(()=>fake.reader.check(fake.r.parsed.json.input,more).verify(...replay),invalid);
   const duplicate=await parse([raw.subarray(0,-1),Buffer.from(',"note":0}')],more+64);
   assert.throws(()=>duplicate.reader.check(duplicate.r.parsed.json.input,more),BodyTooLarge);
   const zipped=await parse([encodeBody(raw,"zstd")],more,"zstd");
@@ -117,11 +128,11 @@ test("only verified, actually omitted occurrences qualify for a larger streamed 
 
   // Change the underlying file without changing its length after approval.
   const file=join(sessionsDir,globSync("**/*.jsonl",{cwd:sessionsDir})[0]);
-  const field=input[34].output[0].image_url;
   const offset=readFileSync(file).indexOf(field);
   assert.ok(offset>0);
   const fd=openSync(file,"r+");
-  try{writeSync(fd,Buffer.from(field[99]==="A"?"B":"A"),0,1,offset+99);}
+  try{writeSync(fd,changedByte,0,1,offset+99);}
   finally{closeSync(fd);}
-  assert.throws(()=>check().verify(...replay),BodyTooLarge);
+  assert.equal(original[2].output[0].image_url,field);
+  assert.throws(()=>check().verify(...replay),invalid);
 });

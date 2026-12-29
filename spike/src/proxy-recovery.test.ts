@@ -8,6 +8,7 @@ import http2 from "node:http2";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
+import { setTimeout as sleep } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { engineTestPort } from "./proxy-test-ports.ts";
@@ -179,7 +180,66 @@ async function fixture(t: TestContext) {
       child.send(ms);
       await ack;
     }
-    return { post, upgrade, input, advance, holdProbe };
+    async function cutResponse(cancel = false) {
+      const before = seen.length;
+      const request = newPost();
+      const pending = once(request, "response");
+      const sent = new Promise<http2.ServerHttp2Stream>(resolve => {
+        outcome = stream => {
+          stream.respond({ ":status": 200, "content-type": "text/event-stream", "content-length": "1000" });
+          stream.write("data: partial\n\n");
+          resolve(stream);
+        };
+      });
+      request.end(body);
+      const [response] = await pending as [http.IncomingMessage];
+      const stream = await sent;
+      const read = buffer(response);
+      const interrupted = assert.rejects(read);
+      if (cancel) {
+        const closed = new Promise<void>(resolve => stream.once("close", resolve));
+        response.destroy();
+        await closed;
+      } else stream.close(NGHTTP2_INTERNAL_ERROR);
+      await interrupted;
+      assert.equal(seen.length, before + 1);
+      return seen[before];
+    }
+    async function retireDuringResponse() {
+      const before = seen.length;
+      const request = newPost();
+      const pending = once(request, "response");
+      const sent = new Promise<http2.ServerHttp2Stream>(resolve => {
+        outcome = stream => {
+          stream.respond({ ":status": 200, "content-type": "text/event-stream" });
+          stream.write("start\n");
+          resolve(stream);
+        };
+      });
+      request.end(body);
+      const [response] = await pending as [http.IncomingMessage];
+      const stream = await sent;
+      const chunks = response[Symbol.asyncIterator]();
+      assert.equal((await chunks.next()).value.toString(), "start\n");
+      const retire = http.request({ host: "127.0.0.1", port, path: "/__cam/retire", method: "POST", agent: false });
+      const retired = once(retire, "response");
+      retire.end();
+      const [ack] = await retired as [http.IncomingMessage];
+      assert.equal(JSON.parse((await buffer(ack)).toString()).pid, child.pid);
+      await advance(9 * 60_000);
+      stream.write("progress\n");
+      assert.equal((await chunks.next()).value.toString(), "progress\n");
+      await advance(2 * 60_000);
+      await sleep(600); // Allow two retirement sweeps after the old absolute deadline.
+      assert.equal(child.exitCode, null);
+      stream.end("end\n");
+      assert.equal((await chunks.next()).value.toString(), "end\n");
+      assert.ok((await chunks.next()).done);
+      assert.equal(seen.length, before + 1);
+      await exit;
+      assert.equal(child.exitCode, 0);
+    }
+    return { post, upgrade, input, advance, holdProbe, cutResponse, retireDuringResponse };
   };
 }
 
@@ -200,8 +260,27 @@ function recovery(sent: Sent, original: Item[]) {
   return notes[0];
 }
 
+test("engine replacement drains a progressing response past ten minutes", { timeout: 20000 }, async t => {
+  const thread = await fixture(t);
+  await thread().retireDuringResponse();
+});
+
 test("Codex HTTP recovery across fresh client attempts", { timeout: 30000 }, async t => {
   const thread = await fixture(t);
+  await t.test("a cut after 200 changes the next connection without replaying the request or changing selection", async () => {
+    const { post, cutResponse } = thread();
+    const cancelled = await cutResponse(true);
+    const first = await cutResponse();
+    assert.equal(first.connection, cancelled.connection);
+    automatic(first);
+    const second = await cutResponse();
+    assert.notEqual(first.connection, second.connection);
+    automatic(second);
+    const next = await post(200);
+    assert.equal(next.version, "1.1");
+    assert.deepEqual(next.input, first.input);
+    assert.equal((await thread().post(200)).connection, first.connection);
+  });
   await t.test("a protocol reset bypasses only this thread's old connection and reuses a healthy replacement", async () => {
     const { post } = thread();
     const original = await post("protocol");

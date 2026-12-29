@@ -192,6 +192,42 @@ test("unrecoverable image credit refuses the request even when the audio alone w
   assert.throws(() => small(bytes, limit), BodyTooLarge);
 });
 
+test("HTTP can fit verified omissions under the hard limit when mandatory data exceeds the replay target", () => {
+  using root = mkdtempDisposableSync(join(tmpdir(), "cam-http-limit-"));
+  const input = [user, ...picture(1, 64), ...picture(2, 64), ...picture(3, 64)];
+  const { sessions, dir } = session(root.path, input);
+  const bytes = serialize(input);
+  const hard = bytes.length - 4096;
+  let staged = 0;
+  function send(ingressLimit?: number, verify?: CheckOmissions) {
+    const reader = codexRequestReader(sessions, THREAD, null, true, true);
+    reader.write(bytes);
+    const parsed = reader.finish();
+    const proof = reader.check(parsed.json.input, bytes.length - hard);
+    const budget = { dir, limit: 8192, ingressLimit, stage() { staged++; } };
+    const { report } = rewriteCodexInput(parsed, THREAD, sessions, dir, "t", null, undefined, false,
+      null, verify ?? proof.verify, budget);
+    proof.assertApproved();
+    assert(Buffer.byteLength(JSON.stringify(parsed.json)) <= hard);
+    assert.deepEqual(parsed.json.input.at(-1).output.at(-1), still(3, 64));
+    return report;
+  }
+  assert.throws(() => send(), BodyTooLarge);
+  let checks = 0;
+  assert.throws(() => send(hard, () => { checks++; throw new BodyTooLarge(); }), BodyTooLarge);
+  assert.equal(checks, 1, "invalid evidence cannot trigger another plan");
+  assert.equal(staged, 0);
+  const report = send(hard);
+  assert.equal(report.replayOmitted, 1);
+  assert.equal(staged, 1);
+  writeSelection({ ...selection, pinned: {
+    "function_call_output:s1#0": { id: "IMG-001", at: selection.autoSince },
+    "function_call_output:s2#0": { id: "IMG-002", at: selection.autoSince },
+  } }, dir);
+  assert.throws(() => send(hard), BodyTooLarge);
+  assert.equal(staged, 1);
+});
+
 test("a compacted audio manifest does not move the image slots used for ingress proof", () => {
   using root = mkdtempDisposableSync(join(tmpdir(), "cam-audio-manifest-"));
   const input = [{ type: "compaction", id: "summary" }, ...pair("old", audio(5)),

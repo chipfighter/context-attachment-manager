@@ -5,11 +5,19 @@ import { syncBuiltinESMExports } from "node:module";
 import net from "node:net";
 import { join } from "node:path";
 import tls from "node:tls";
+import { isMainThread } from "node:worker_threads";
+import zlib from "node:zlib";
 
 const port = Number(process.env.CAM_TEST_UPSTREAM_PORT);
 const root = process.env.CAM_DATA_DIR;
 const marker = process.env.CAM_TEST_ROLLOUT_MARKER;
 if (!port || !root || !marker) throw Error("missing isolation fixture");
+if (!isMainThread && fs.existsSync(join(root, "no-worker"))) process.exit(1);
+const compress = zlib.zstdCompress;
+zlib.zstdCompress = ((data: Buffer, done: (error: Error | null, out?: Buffer) => void) => {
+  if (fs.existsSync(join(root!, "no-compression"))) return done(new Error("test encoder failure"));
+  return compress(data, done);
+}) as typeof zlib.zstdCompress;
 tls.connect = ((_options: tls.ConnectionOptions, ready: () => void) =>
   Object.assign(net.connect(port, "127.0.0.1", ready), { alpnProtocol: "h2" })) as typeof tls.connect;
 

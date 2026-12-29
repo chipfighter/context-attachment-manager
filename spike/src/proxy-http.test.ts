@@ -236,6 +236,75 @@ test("the normal engine refuses conflicting thread identities before a managed u
   assert.equal(status, 426);
 });
 
+function dialUpgrade(port: number, thread?: string) {
+  return http.get({ hostname: "127.0.0.1", port, path: "/backend-api/codex/responses", agent: false, headers: {
+    ...(thread && { "x-codex-turn-metadata": JSON.stringify({ thread_id: thread, turn_id: "t" }) }),
+    connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13",
+    "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+  } });
+}
+
+test("a failed managed WS dial asks only that thread for HTTP without submitting a request", async t => {
+  let posts = 0, upgrades = 0;
+  const { port, upstream, root } = await fixture(t, (req, res) => {
+    assert.equal(req.method, "POST");
+    posts++;
+    req.resume();
+    res.end("{}");
+  });
+  const other = THREAD.slice(0, -1) + "e";
+  for (const threadId of [THREAD, other]) {
+    startThread(join(root, "sessions"), threadId, { source: "cli" });
+    writeSelection({ threadId, auto: true, autoSince: new Date().toISOString(), unchecked: {} }, join(root, "selection"));
+  }
+  const status = (thread?: string) => bounded(new Promise<number>((resolve, reject) => {
+    const req = dialUpgrade(port, thread);
+    req.once("error", reject);
+    req.once("response", res => { res.resume(); resolve(res.statusCode!); });
+  }), "WS upgrade hung");
+  const address = upstream.address() as net.AddressInfo;
+  await new Promise<void>(resolve => upstream.close(() => resolve()));
+  assert.equal(await status(THREAD), 426);
+  assert.equal(await status(), 502, "transparent tunnels keep their original dial failure");
+
+  upstream.on("upgrade", (_, socket) => {
+    upgrades++;
+    socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+  });
+  await new Promise<void>(resolve => upstream.listen(address.port, address.address, resolve));
+  assert.equal(await status(THREAD), 426);
+  assert.equal(upgrades, 0);
+  assert.equal(await status(other), 401);
+  assert.equal(await status(other), 401, "real responses do not trigger a cooldown");
+  assert.equal(upgrades, 2);
+  assert.equal(posts, 0);
+  const result = await bounded(new Promise<number>((resolve, reject) => {
+    const req = http.request({ hostname: "127.0.0.1", port, path: "/backend-api/codex/responses", agent: false, method: "POST",
+      headers: { "x-codex-turn-metadata": JSON.stringify({ thread_id: THREAD, turn_id: "t" }), "content-type": "application/json" } },
+      res => { res.resume(); resolve(res.statusCode!); });
+    req.once("error", reject);
+    req.end(JSON.stringify({ input: [] }));
+  }), "HTTP retry hung", 5000);
+  assert.equal(result, 200);
+  assert.equal(posts, 1);
+});
+
+test("cancelling a managed WS dial closes the pending socket without a cooldown", async t => {
+  const { port, upstream, root } = await fixture(t, () => assert.fail("unexpected POST"), 10000);
+  startThread(join(root, "sessions"), THREAD, { source: "cli" });
+  writeSelection({ threadId: THREAD, auto: true, autoSince: new Date().toISOString(), unchecked: {} }, join(root, "selection"));
+  for (let i = 0; i < 2; i++) {
+    const connected = new Promise<net.Socket>(resolve => upstream.once("connection", resolve));
+    const client = dialUpgrade(port, THREAD);
+    client.on("error", () => {});
+    t.after(() => client.destroy());
+    const socket = await bounded(connected, "managed WS dial was suppressed");
+    const closed = new Promise<void>(resolve => socket.once("close", () => resolve()));
+    client.destroy();
+    await bounded(closed, "cancelled WS dial stayed open");
+  }
+});
+
 // Exercise the actual proxy routing, with two fresh TCP upgrades and the
 // selection file shared between the fixture and the engine child process.
 test("managed ChatGPT sockets reapply automatic selection on reconnect and refuse a stale delta before HTTP fallback", async t => {

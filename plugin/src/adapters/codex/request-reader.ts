@@ -34,6 +34,9 @@ export function codexHistoryLimit(limit:number) {
 
 export type CheckOmissions=(index:ThreadIndex, refs:ImageRef[], replaced:Replacement[], resend:ImageRef[], mode?:"trial")=>void;
 
+// A smaller candidate can earn more credit. Invalid evidence is never retryable.
+export class InsufficientOmissions extends BodyTooLarge {}
+
 // For ordinary uploads yield the input bytes back on demand. They are already
 // on hand, and the selection pass will read a fresh, verified history. Keep
 // base64 off the JS heap without decoding or changing its spelling.
@@ -87,6 +90,13 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
     urlChars += url.length;
     if (!stored && (knownLarge || urlChars > 16 * 1024 ** 2)) {
       stored = storedUrls(sessionsDir, sideChatOrigin(threadId, forkedFrom, sessionsDir) ?? threadId);
+      // Check the buffered prefix once, without replacing its in-memory
+      // readers. Final credit still requires a verified, omitted occurrence.
+      if (trackHistory) for (const early of images.values()) {
+        if (!stored.has(early.digest.contentId)) continue;
+        early.stored = true;
+        historyBytes += early.digest.base64Chars;
+      }
     }
     const found = stored?.get(digest.contentId);
     const key = nonce + images.size;
@@ -182,7 +192,7 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
           const part=(item.type==="message"?item.content:item.output)?.[ref.part];
           if(!restored.has(row.key) && backed.has(part))credit+=ref.base64Chars;
         }
-        if(credit<required)throw new BodyTooLarge();
+        if(credit<required)throw new InsufficientOmissions();
         if(!trial)approved=true;
       };
       return {verify,assertApproved(){if(!approved)throw new BodyTooLarge();}};

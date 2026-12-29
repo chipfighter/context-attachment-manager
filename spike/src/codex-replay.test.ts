@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
-import { rewriteBody } from "../../plugin/src/adapters/codex/engine.ts";
+import { rewriteBody, rewriteCodexInput } from "../../plugin/src/adapters/codex/engine.ts";
 import { replayTarget, WS_INPUT_LIMIT } from "../../plugin/src/adapters/codex/replay.ts";
 import { codexRequestReader, replayItemBytes } from "../../plugin/src/adapters/codex/request-reader.ts";
 import { WsTurn } from "../../plugin/src/adapters/codex/ws.ts";
@@ -20,6 +20,32 @@ const frame = (input: Item[]) => Buffer.from(JSON.stringify({ type: "response.cr
 const complete = (ws: WsTurn) => ws.observe(Buffer.from(JSON.stringify({ type: "response.completed",
   response: { id: "r", status: "completed", output: [] } })));
 const keys = (data: Buffer) => active(JSON.parse(data.toString()).input);
+
+test("a failed optional replay or handoff leaves the ordinary selection intact", () => {
+  using root = mkdtempDisposableSync(join(tmpdir(), "cam-replay-fallback-"));
+  const { ctx, input, append } = capacityFixture(root.path);
+  for (let n = 0; n < 16; n++) append();
+  const raw = frame(input);
+  const ordinary = rewriteBody(raw, undefined, THREAD, ctx.sessionsDir, ctx.dir, "t");
+  assert.equal(ordinary.report.replaced.length, 10);
+  let stages = 0;
+  const recovered = rewriteBody(raw, undefined, THREAD, ctx.sessionsDir, ctx.dir, "t", null, undefined, {
+    replayBudget: { dir: ctx.dir, limit: ordinary.body.length - 1000, stage() {
+      stages++;
+      throw Error("no receipt");
+    } },
+  });
+  assert.equal(stages, 1);
+  assert.equal(recovered.report.replayUnavailable, true);
+  assert.equal(recovered.report.replayOmitted, undefined);
+  assert.deepEqual(recovered.body, ordinary.body);
+  const json = JSON.parse(raw.toString());
+  const result = rewriteCodexInput({ json, text: raw.toString() }, THREAD, ctx.sessionsDir, ctx.dir, "t",
+    null, undefined, false, { get prompt(): string { throw Error("unavailable"); }, brief: "private", take: () => null });
+  assert.equal(result.report.handoffUnavailable, true);
+  assert.equal(result.report.handoff, undefined);
+  assert.deepEqual(json, JSON.parse(ordinary.body.toString()));
+});
 
 test("commit only completed frames, use exact final size, never move the normal screenshot wave", async () => {
   using root = mkdtempDisposableSync(join(tmpdir(), "cam-receipt-"));

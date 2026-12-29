@@ -46,8 +46,9 @@ export class CodexRecovery {
     if (probe) this.links.set(key, owner);
     const options: Pick<Target, "http1Only" | "h2Connection"> = current.mode === "normal" ? { h2Connection: current.minimum }
       : probe ? { h2Connection: "fresh" } : { http1Only: true };
-    let settled = false;
+    let settled = false, receivedHeaders = false;
     const headers = (at = Date.now()) => {
+      receivedHeaders = true;
       if (!settled && current.mode !== "probe" && this.links.get(key) === owner) this.record(thread, false, at);
     };
     const finish = (result: Result, details: Record<string, unknown>, at = Date.now()) => {
@@ -71,7 +72,8 @@ export class CodexRecovery {
         const wait = result === "cancel" ? current.wait : Math.min(MAX_COOLDOWN, current.wait * 2);
         this.links.set(key, { mode: "http1", until: current.until, wait,
           probeAt: result === "cancel" ? at : undefined });
-      } else if (reset || (current.mode === "fresh" && result === "unknown-cancel")) {
+      } else if (reset || (current.mode === "fresh" && result === "unknown-cancel") ||
+          (result === "cut" && receivedHeaders && details.proto === "h2" && details.resetSource !== "local")) {
         this.record(thread, false, at);
         this.links.set(key, current.mode === "normal"
           ? { mode: "fresh", until: at + MAX_ISOLATION }

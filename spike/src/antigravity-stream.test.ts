@@ -2,8 +2,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import fs, { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
@@ -12,7 +13,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { gzipSync, gunzipSync } from "node:zlib";
-import { CORE_FETCH_REF_MARKER, referencedImage } from "../../plugin/src/core/request-index.ts";
+import { rewriteAntigravityStream } from "../../plugin/src/adapters/protocols/any.ts";
+import { antigravityRequestReader } from "../../plugin/src/adapters/protocols/gemini/request-reader.ts";
+import { BodyTooLarge } from "../../plugin/src/core/engine/request-body.ts";
+import { CORE_FETCH_REF_MARKER, namedRequestSession, referencedImage } from "../../plugin/src/core/request-index.ts";
 import { ANTIGRAVITY_GOOGLE_ENDPOINT, registerRoute, routeBaseUrl } from "../../plugin/src/core/routes.ts";
 import { fetchedLabel } from "../../plugin/src/core/words.ts";
 import { engineHealth } from "../../plugin/src/engine.ts";
@@ -22,7 +26,7 @@ import { png } from "./testkit.ts";
 const MiB = 1024 ** 2;
 type Options = { gzip?: boolean; status?: number; endpoint?: string };
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, args = "") {
   const port = await engineTestPort("antigravity");
   const root = mkdtempSync(join(tmpdir(), "cam-ag-stream-"));
   const route = registerRoute({ platform: "antigravity", baseUrl: ANTIGRAVITY_GOOGLE_ENDPOINT }, root);
@@ -45,7 +49,7 @@ async function fixture(t: TestContext) {
   const upstreamPort = (upstream.address() as { port: number }).port;
   const child = spawn(process.execPath, [fileURLToPath(new URL("./proxy-http-fixture.ts", import.meta.url))], {
     env: { ...process.env, CAM_DATA_DIR: root, CODEX_HOME: join(root, "codex"), CAM_LANG: "en", CAM_MAX_BODY_MIB: "8",
-      CAM_TEST_PROXY_PORT: String(port), CAM_TEST_UPSTREAM_PORT: String(upstreamPort), NO_PROXY: "*", no_proxy: "*" },
+      CAM_TEST_ENGINE_ARGS: args, CAM_TEST_PROXY_PORT: String(port), CAM_TEST_UPSTREAM_PORT: String(upstreamPort), NO_PROXY: "*", no_proxy: "*" },
     stdio: ["ignore", "ignore", "pipe"], windowsHide: true,
   });
   let errors = "";
@@ -100,6 +104,62 @@ function pair(file: string, mimeType: string, data?: string) {
     { role: "user", parts: [{ functionResponse: { ...read, response: { output: data ? "Read." : "File missing." }, parts: data ? [media] : [] } }] },
   ];
 }
+
+function mixedRequest() {
+  const image = { inlineData: { mimeType: "image/png", data: Buffer.alloc(100_000, 1).toString("base64") } };
+  const audio = pair("old.mp3", "audio/mpeg", Buffer.alloc(3_200_000, 255).toString("base64"));
+  const prompt = "<USER_REQUEST>\nDetails?\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nfixture\n</ADDITIONAL_METADATA>";
+  const contents = [{ ...user, parts: [...user.parts, image] }, ...audio, reply, { role: "user", parts: [{ text: prompt }] }];
+  const declarations = [read, { name: "cam_view_image", description: CORE_FETCH_REF_MARKER }];
+  return JSON.stringify({ request: { contents, tools: [{ functionDeclarations: declarations }] } });
+}
+
+test("while a previous engine owns the index, Gemini restores only complete, validated streams", async t => {
+  const { send, root } = await fixture(t, `--wait-pid ${process.pid}`);
+  const plain = JSON.stringify({ contents: [{ role: "user", parts: [{ text: "x".repeat(5 * MiB) }] }] }, null, 2);
+  assert.ok(await send(plain, { gzip: true }) === plain);
+  const mixed = mixedRequest();
+  assert.ok(await send(mixed) === mixed);
+  assert.equal(existsSync(join(root, "platforms", "antigravity")), false);
+  await send(mixed.slice(0, -1), { status: 400 });
+  await send(plain + " ".repeat(3 * MiB), { gzip: true, status: 413 });
+});
+
+test("Gemini index failures restore every streamed field and disclose no error details", t => {
+  const root = mkdtempSync(join(tmpdir(), "cam-ag-index-"));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+  const key = namedRequestSession("antigravity", "test");
+  const file = join(root, "platforms", "antigravity", "sessions", `${key}.json`);
+  const rename = fs.renameSync;
+  const hook = t.mock.method(fs, "renameSync", (...args: Parameters<typeof rename>) => {
+    if (args[1] === file) throw Error("private write failure");
+    rename(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { hook.mock.restore(); syncBuiltinESMExports(); });
+  const original = Buffer.from(mixedRequest());
+  const reader = antigravityRequestReader();
+  reader.write(original);
+  const parsed = reader.finish();
+  const offer = { prompt: "Details?", brief: "Synthetic handoff", take: () => null };
+  const build = (limit = original.length, session = "test") => rewriteAntigravityStream(reader, parsed, session, root, "en", limit, offer);
+  const control = build(original.length, "writable");
+  assert.ok(control.raw.includes(offer.brief));
+  assert.equal(control.report.omittedMedia, 1);
+  assert.equal(control.report.replaced.length, 1);
+  const failed = build();
+  assert.deepEqual(failed.report, { skipped: "request index could not be saved" });
+  assert.ok(failed.raw.equals(original));
+  assert.equal(existsSync(file), false);
+  writeFileSync(file, "private broken index");
+  const damaged = build();
+  assert.deepEqual(damaged.report, { skipped: "request index could not be opened" });
+  assert.ok(damaged.raw.equals(original));
+  assert.equal(readFileSync(file, "utf8"), "private broken index");
+  assert.throws(() => build(original.length - 1), BodyTooLarge);
+  reader.payloads.clear();
+  assert.throws(() => build(), /unresolved inline data/);
+});
 
 test("Antigravity streams large Gemini and Code Assist requests through the HTTP engine", async t => {
   const { send, root } = await fixture(t);

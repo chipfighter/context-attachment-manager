@@ -114,7 +114,7 @@ async function prepare(port: MessagePort, work: Work, budget?: ReplayBudget): Pr
   let body: Buffer, edited: boolean, fallback: Buffer | undefined, report: Prepared["report"];
   if (incoming.streamed) {
     ({ report } = rewriteCodexInput(parsed, thread, sessions, dir, turn, fork, undefined, resumeGroups,
-      null, check?.verify, budget, native));
+      null, check?.verify, check && budget ? { ...budget, ingressLimit: limit } : budget, native));
     check?.assertApproved();
     if (report.skipped) throw new Error("unsafe rewrite");
     body = Buffer.from(JSON.stringify(parsed.json));

@@ -20,6 +20,9 @@ type Append = { file: string; line: string };
 export type ReplayReceipt = { images?: Append; history?: Append };
 export type ReplayBudget = {
   dir: string; limit: number; group?: "ws" | "replay";
+  // Only a full HTTP upload requiring verified history credit has this
+  // second, hard bound. The usual replay target can be much smaller.
+  ingressLimit?: number;
   // Fixed additions inserted after position-sensitive edits.
   reservedBytes?: number;
   // The bridge has the final serialized frame and can request an exact

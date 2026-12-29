@@ -31,7 +31,7 @@ import { compactedHistory } from "./compacted-history.ts";
 import { fitsImageLine } from "./image-batch.ts";
 import { screenshotGroups } from "./screenshot-groups.ts";
 import { loadRequestIndex } from "./request-index.ts";
-import type { CheckOmissions } from "./request-reader.ts";
+import { InsufficientOmissions, type CheckOmissions } from "./request-reader.ts";
 import { applyHandoff, type Offer } from "../protocols/handoff.ts";
 import { generatedOmissions, type Access } from "./generated.ts";
 import { earlierReplayNotes, fitReplay, replayTurn, type ReplayBudget } from "./replay.ts";
@@ -205,12 +205,41 @@ export function rewriteCodexInput({ json, text }: Pick<ParsedBody, "json" | "tex
     return { changed: false, report: { historyUnavailable: true } };
   }
   const replay = resumeGroups && saved.auto && !origin && !index.requestAmbiguous;
-  const result = rewriteIndexedInput(json, index, saved, sessionsDir, turnId, origin, { access, readerDir: dir,
-    nativeDir: native && !forkedFrom ? dir : undefined, featureAfterTools: replay || undefined, checkOmissions,
-    budget: replayBudget && { ...replayBudget, group: replay ? "replay" : undefined } });
+  // Only the winning local render may publish a receipt. Reuse the same
+  // verified timeline and selection, never an already edited candidate.
+  const render = (amount?: ReplayBudget) => {
+    let receipt: Parameters<ReplayBudget["stage"]> | undefined;
+    const candidate = { ...json };
+    const selected = rewriteIndexedInput(candidate, index, saved, sessionsDir, turnId, origin, { access, readerDir: dir,
+      nativeDir: native && !forkedFrom ? dir : undefined, featureAfterTools: replay || undefined, checkOmissions,
+      budget: amount && { ...amount, group: replay ? "replay" : undefined, stage: (...args) => { receipt = args; } } });
+    if (receipt) amount!.stage(...receipt);
+    json.input = candidate.input;
+    return selected;
+  };
+  let result: ReturnType<typeof render>;
+  try { result = render(replayBudget); }
+  catch (error) {
+    if (!replayBudget || !turnId || origin || access || forkedFrom || json.previous_response_id ||
+        !replayTurn(index, turnId, saved)) throw error;
+    if (error instanceof InsufficientOmissions && checkOmissions && replayBudget.ingressLimit &&
+        replayBudget.ingressLimit > replayBudget.limit) {
+      // Mandatory content alone may exceed the preferred replay size.
+      // Re-plan once under the actual HTTP ceiling with the same proof.
+      result = render({ ...replayBudget, limit: replayBudget.ingressLimit });
+      result.report.replayAtIngressLimit = true;
+    } else if (!checkOmissions && !(error instanceof BodyTooLarge)) {
+      // A failed optimization must not remove normal selection, pins or
+      // exclusions. Never bypass a failed ingress proof or replay raw bytes.
+      result = render();
+      result.report.replayUnavailable = true;
+    } else throw error;
+  }
   // External images live only in this outbound result, never in local numbering.
   if (handoff && !origin && saved.auto && !index.requestAmbiguous && !index.compaction && !result.report.unknown) {
-    const applied = applyHandoff("codex", json.input, handoff);
+    let applied;
+    try { applied = applyHandoff("codex", json.input, handoff); }
+    catch { result.report.handoffUnavailable = true; }
     if (applied) {
       json.input = applied.list;
       result.changed = true;

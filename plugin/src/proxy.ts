@@ -42,7 +42,7 @@ import { audioCompletion } from "./core/engine/audio-completion.ts";
 import { handleAudioRpc, handleVideoRpc } from "./audio-rpc.ts";
 import { CODEX_BASE, imageSizesOf, nativeRequest, needsRewrite, OPENAI_API_HOST, requestIdentity, rewriteBody, rewriteCodexInput, UPSTREAM_HOST, type RequestIdentity } from "./adapters/codex/engine.ts";
 import { codexHistoryLimit, codexRequestReader } from "./adapters/codex/request-reader.ts";
-import { HttpRewriters } from "./adapters/codex/http-pool.ts";
+import { HttpRewriters, WorkerUnavailable } from "./adapters/codex/http-pool.ts";
 import { withHistoryCache } from "./adapters/codex/thread-index.ts";
 import { codexSession } from "./adapters/codex/session-chain.ts";
 import { reviewReadBytes } from "./core/handoff/native.ts";
@@ -305,11 +305,13 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
   let upgrading = 0;
   const hasWork = () => inFlight > 0 || upgrading > 0 || sockets.size > 0;
   let retiredAt: number | null = null;
+  let drainProgress = 0;
   let stopWatch: (() => void) | undefined;
   const audio = new AudioRelay(root, codexHome(), () => retiredAt === null && !previousWriterAlive());
   const retire = (by: string) => {
     if (retiredAt !== null) return;
     retiredAt = Date.now();
+    drainProgress = retiredAt;
     stopWatch?.();
     log({ at: new Date().toISOString(), event: "engine-retire", pid: process.pid, build, by: by || null });
     for (const server of servers) { server.close(); server.closeIdleConnections(); }
@@ -317,14 +319,20 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       for (const connection of sockets) {
         // A managed request may be waiting for the model, decoding an
         // upload or draining the final response. Let it finish normally.
-        if (connection.busy?.() || Date.now() - connection.last < 1500) continue;
+        if (connection.busy?.()) {
+          drainProgress = Math.max(drainProgress, connection.last);
+          continue;
+        }
+        if (Date.now() - connection.last < 1500) continue;
         connection.socket.destroy();
         connection.client.destroy();
       }
       for (const server of servers) server.closeIdleConnections();
       const done = !hasWork();
-      if (!done && Date.now() - retiredAt! < 10 * 60_000) return;
-      log({ at: new Date().toISOString(), event: "engine-exit", pid: process.pid, reason: done ? "replaced by a newer engine" : "replaced by a newer engine; connections still open after 10 minutes were dropped" });
+      // Long responses can keep delivering tokens well beyond ten minutes.
+      // Bound a stalled drain, not the lifetime of a progressing transfer.
+      if (!done && Date.now() - drainProgress < 10 * 60_000) return;
+      log({ at: new Date().toISOString(), event: "engine-exit", pid: process.pid, reason: done ? "replaced by a newer engine" : "replaced by a newer engine; no transfer progress for 10 minutes" });
       process.exit(0);
     }, 250);
   };
@@ -527,7 +535,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       if (retiredAt !== null || previousWriterAlive()) return null;
       if (platform !== "codex") projectIdentities.observe(sender, json);
       if (sender?.host === "antigravity") projectAudio = projectIdentities.prepareAudio(sender,json);
-      return sender ? handoff.prepare(sender,json,false,available) : null;
+      return sender ? handoff.prepare(sender,json,false,available).catch(() => null) : null;
     };
     const rewrite = platform === "codex" && req.method === "POST" && /\/responses(\/compact)?$/.test(path) && needsRewrite(identity.threadId, selectionDir, sessionsDir, identity.forkedFrom);
     const native = rewrite && nativeRequest(req.headers, identity);
@@ -554,6 +562,10 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     const coreSession = core ? core.sessionOf?.(req.headers) ?? headerOf(req.headers, "x-cam-session") : null;
     const coreFields = core ? { platform: core.name } : {};
     let requestBytes = 0;
+    const received = (bytes: number) => {
+      requestBytes = bytes;
+      if (retiredAt !== null) drainProgress = Date.now();
+    };
     let responseBytes = 0;
     let status = 0;
     let finished = false;
@@ -657,6 +669,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       let raw: Buffer | undefined;
       let report: Json | null;
       let edited: boolean;
+      let uncompressed = false;
       let prefix: SentPrefix | undefined;
       let meta: Pick<ClaudeAttempt, "history" | "sent" | "made" | "sure"> | null = null;
       try {
@@ -689,11 +702,19 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           entry.audio=undefined;
         }
         if (raw && !report?.audio) {
-          body = await encodeBodyAsync(raw, encoding);
+          try { body = await encodeBodyAsync(raw, encoding); }
+          catch (error) {
+            // Keep the fully selected bytes, including manual exclusions.
+            // Never send a compressed original in place of a failed edit.
+            if (!edited || !encoding || encoding === "identity") throw error;
+            body = raw;
+            uncompressed = true;
+          }
           if (report) report = { ...report, encodedAfter: body.length };
         }
       } catch (error) {
         pendingFeedback=undefined;
+        if (error instanceof BodyTooLarge) throw error;
         if (fallbackBody === null && hasBody && entry.kind === "plain" && entry.raw) throw error;
         body = hasBody ? fallbackBody : null;
         raw = undefined;
@@ -707,16 +728,21 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       // Encoding a large request or retrying Claude's signed thinking may take
       // long enough for /clear, opt-out or another edit. Rebuild the ordinary
       // single-session request, including all manual exclusions, in that case.
-      if (edited && report?.handoff && validTransfer && withoutTransfer &&
-          (retiredAt !== null || previousWriterAlive() || !validTransfer() || (raw && raw.length > limit))) {
+      const transferStillAllowed = () => {
+        try { return retiredAt === null && !previousWriterAlive() && !!validTransfer?.(); }
+        catch { return false; }
+      };
+      if (edited && report?.handoff && withoutTransfer &&
+          ((raw && raw.length > limit) || !transferStillAllowed())) {
         const rebuilt = withoutTransfer();
         withoutTransfer = validTransfer = undefined;
         attempts.length = 0;
         return send(rebuilt, fallbackBody);
       }
+      if (uncompressed && body && body.length > limit) throw new BodyTooLarge(limit);
       // An outstanding notice can outlive the pause, or be delivered alongside a
       // mandatory size reduction. Never replace the selected body with the original.
-      if (!notice && main && pendingNotice && replayBudget && body && !report?.skipped &&
+      if (!uncompressed && !notice && main && pendingNotice && replayBudget && body && !report?.skipped &&
           !report?.handoff && !completeAudio && !report?.recovery && pendingNotice.notice === "pending" &&
           (raw?.length ?? decodedBytes ?? Infinity) <= replayBudget.limit && canPause(main, sessionsDir, selectionDir)) {
         try {
@@ -736,7 +762,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         } catch { /* Optional. Keep the exact prepared request. */ }
         if (res.destroyed) return;
       }
-      if (projectAudio && (raw || appDecoded) && !report?.skipped && !report?.handoff) {
+      if (!uncompressed && projectAudio && (raw || appDecoded) && !report?.skipped && !report?.handoff) {
         try {
           const delivery = await projectAudio((raw ?? appDecoded)!,limit);
           if (delivery) {
@@ -752,6 +778,10 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         } catch { /* No delivery. The original tool result says it is pending. */ }
       }
       const outgoing = forwardHeaders(req.headers, upstream, route.platform);
+      if (uncompressed) {
+        delete outgoing["content-encoding"];
+        extra.encodingFallback = true;
+      }
       if (notice) outgoing["accept-encoding"] = "identity";
       const hostname = upstream.includes(":") ? `[${upstream}]` : upstream;
       outgoing.host = route.port && route.port !== (route.protocol === "http:" ? 80 : 443) ? `${hostname}:${route.port}` : hostname;
@@ -794,8 +824,8 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         if (res.destroyed) { attempts.length = 0; answer.cancel(); return; }
         status = answer.status;
         link?.headers();
-        if (link && (link.options.http1Only || link.options.h2Connection === "fresh")) {
-          answer.body.once("error", () => link.finish("cut", transport));
+        if (link && (answer.proto === "h2" || link.options.http1Only || link.options.h2Connection === "fresh")) {
+          answer.body.once("error", () => link.finish(res.destroyed || connecting.signal.aborted ? "cancel" : "cut", transport));
           res.once("finish", () => link.finish(answer.body.readableEnded ? "complete" : "cut", transport));
         }
         if (status !== 200) settleNotice(false);
@@ -805,7 +835,9 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           else replayBudget?.pressure?.reject(outboundBytes);
         }
         workerStatus?.();
-        if (status >= 200 && status < 300 && edited && report?.handoff) deliveredTransfer?.();
+        if (status >= 200 && status < 300 && edited && report?.handoff) {
+          try { deliveredTransfer?.(); } catch { /* A receipt failure cannot interrupt the accepted response. */ }
+        }
         if (status !== 400) withoutTransfer = validTransfer = deliveredTransfer = undefined;
         // v0.12: how the request went out, for diagnosing (connectMs is 0 on a connection already open).
         extra = { ...extra, proto: answer.proto, reused: answer.reused, connectMs: answer.connectMs, ttfbMs: Date.now() - started, ...(answer.retries ? { retries: answer.retries } : {}) };
@@ -833,7 +865,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
                   try { writeThinkingRecord(claudeSession, thinking); } catch { /* kept in memory */ }
                 }
                 answer.cancel();
-                void send(attempts, fallbackBody, at + 1);
+                void send(attempts, fallbackBody, at + 1).catch(block);
                 return;
               }
               attempts.length = 0;
@@ -883,6 +915,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         const captured: Buffer[] = [];
         stream.on("data", (chunk: Buffer) => {
           responseBytes += chunk.length;
+          if (retiredAt !== null) drainProgress = Date.now();
           if (appProfile ? responseBytes <= profileLimit : dumpDir && claudeSession && responseBytes <= 8 * 1024 * 1024) captured.push(chunk);
         });
         stream.pipe(res);
@@ -944,6 +977,17 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         stage: confirm => { confirmReplay = confirm; } } : undefined;
     const block = (error: unknown) => {
       if (res.destroyed || res.headersSent) return;
+      if (error instanceof WorkerUnavailable) {
+        status = 503;
+        extra = { rewrite: { blocked: true, skipped: "worker unavailable" } };
+        const body = JSON.stringify({ error: { message: say(currentLang(), "proxy.workerUnavailable"),
+          type: "server_error", code: "cam_worker_unavailable" } });
+        res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "retry-after": "1" });
+        responseBytes = Buffer.byteLength(body);
+        res.end(body);
+        finish();
+        return;
+      }
       const large = error instanceof BodyTooLarge;
       const limitBytes = large ? error.limit ?? limit : limit;
       status = large ? 413 : 400;
@@ -994,7 +1038,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           notice: !!pendingNotice && pendingNotice.notice === "pending",
           historyLimit: identity.turnId && !identity.forkedFrom && !identity.parentThreadId && !identity.subagentKind
             ? codexHistoryLimit(limit) : 0,
-        }, connecting.signal, bytes => { requestBytes = bytes; }, withNote => {
+        }, connecting.signal, received, withNote => {
           if (!main || !incident || incident.keepSelection || recovery.active(main) !== incident ||
               !canPause(main, sessionsDir, selectionDir) || (withNote && incident.notice !== "pending")) return false;
           if (withNote) { incident.notice = "sending"; notice = true; }
@@ -1029,7 +1073,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         let codex: ReturnType<typeof codexRequestReader> | undefined;
         const historyLimit = rewrite && identity.turnId && !identity.forkedFrom &&
           !identity.parentThreadId && !identity.subagentKind ? codexHistoryLimit(limit) : 0;
-        const incoming = await readManagedBody(req, encoding, limit, bytes => { requestBytes = bytes; },
+        const incoming = await readManagedBody(req, encoding, limit, received,
           rewrite ? () => (codex = codexRequestReader(sessionsDir, identity.threadId!, identity.forkedFrom, historyLimit>0))
             : antigravity ? () => (gemini = antigravityRequestReader()) : undefined,historyLimit);
         if (res.destroyed) return;
@@ -1039,17 +1083,23 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           if (gemini) {
             const offer = await prepareHandoff(incoming.parsed.json, limit - incoming.decodedBytes);
             if (res.destroyed) return;
-            if (retiredAt !== null || previousWriterAlive()) throw new Error("core index writer unavailable");
-            coreWriteGen++;
             const reader = gemini;
-            ({ raw, report } = rewriteAntigravityStream(reader, incoming.parsed, coreSession, root, currentLang(), limit, offer));
+            const build = (transfer: typeof offer) => {
+              // The completed Gemini reader retains every original inline payload.
+              // Recheck ownership even when rebuilding a revoked handoff.
+              if (retiredAt !== null || previousWriterAlive()) return {
+                raw: reader.materialize(incoming.parsed.text, limit),
+                report: { skipped: "core index writer is retiring" },
+              };
+              coreWriteGen++;
+              return rewriteAntigravityStream(reader, incoming.parsed, coreSession, root, currentLang(), limit, transfer);
+            };
+            ({ raw, report } = build(offer));
             if (offer && report.handoff) {
               validTransfer = offer.valid;
               deliveredTransfer = offer.delivered;
               withoutTransfer = () => {
-                if (retiredAt !== null || previousWriterAlive()) throw Error("core index writer unavailable");
-                coreWriteGen++;
-                const ordinary = rewriteAntigravityStream(reader, incoming.parsed, coreSession, root, currentLang(), limit);
+                const ordinary = build(null);
                 reader.payloads.clear();
                 return [{ kind:"plain", body:ordinary.raw, raw:ordinary.raw, report:ordinary.report, edited:true }];
               };
@@ -1061,11 +1111,15 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
             const stage = !check && replayBudget ? await audio.start(peer,incoming.parsed.json) : undefined;
             const offer = check ? null : await prepareHandoff(incoming.parsed.json, limit - incoming.decodedBytes);
             ({ report } = rewriteCodexInput(incoming.parsed, identity.threadId!, sessionsDir, selectionDir,
-              identity.turnId, identity.forkedFrom, undefined, resumeGroups, offer,check?.verify,replayBudget,native));
+              identity.turnId, identity.forkedFrom, undefined, resumeGroups, offer, check?.verify,
+              check && replayBudget ? { ...replayBudget, ingressLimit: limit } : replayBudget, native));
             check?.assertApproved();
             if (report.skipped) throw new Error("unsafe rewrite");
             raw = Buffer.from(JSON.stringify(incoming.parsed.json));
-            if (stage) sound=stage(incoming.parsed.json,report,raw.length,limit,replayBudget!.limit);
+            if (stage) {
+              try { sound=stage(incoming.parsed.json,report,raw.length,limit,replayBudget!.limit); }
+              catch { report.projectMediaUnavailable = true; }
+            }
             if (check) {
               if (raw.length>limit) throw new BodyTooLarge(limit);
               // Do not walk unverified deferred getters for metrics or
@@ -1093,7 +1147,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         ({ original, decoded, parsed } = incoming);
       } else {
         const chunks: Buffer[] = [];
-        for await (const chunk of req) { chunks.push(chunk); requestBytes += chunk.length; }
+        for await (const chunk of req) { chunks.push(chunk); received(requestBytes + chunk.length); }
         original = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, requestBytes);
         ({ decoded, parsed } = needsMeasure ? await parseBodyAsync(original, encoding) : { decoded: null, parsed: null });
       }
@@ -1166,8 +1220,10 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         withoutTransfer = () => { offer = null; return buildAttempts(rewriteNow()); };
       }
       const attempts=buildAttempts(out);
-      if (stage && attempts[0].kind==="plain")
-        attempts[0].audio=stage(parsed.json,out.report,out.raw?.length ?? parsed.decoded.length,limit,replayBudget!.limit);
+      if (stage && attempts[0].kind==="plain") {
+        try { attempts[0].audio=stage(parsed.json,out.report,out.raw?.length ?? parsed.decoded.length,limit,replayBudget!.limit); }
+        catch { out.report.projectMediaUnavailable = true; }
+      }
       void send(attempts, original).catch(block);
     };
     void (rewrite && peer ? withHistoryCache(handleBody) : handleBody()).catch(block);
@@ -1213,17 +1269,29 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     }
     const managed = !!attempt;
     const projectFallback = !managed && !required && thread && projectPeer(route,req.headers,true) && projectHttp(thread);
-    if (/\/responses$/.test(path) && (forceHttp || (required && !managed) || projectFallback)) {
+    const decline = (reason: string, error?: unknown) => {
       client.end("HTTP/1.1 426 Upgrade Required\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-      log({ at: new Date(started).toISOString(), id, transport: "websocket", path, declined: 426, reason: forceHttp ? "--force-http" : "thread needs its requests rewritten", ...identity });
-      return;
+      log({ at: new Date(started).toISOString(), id, transport: "websocket", path, declined: 426, reason, ...identity,
+        ...(error ? { error: String(error) } : {}) });
+    };
+    if (/\/responses$/.test(path) && (forceHttp || (required && !managed) || projectFallback)) {
+      return decline(forceHttp ? "--force-http" : "thread needs its requests rewritten");
     }
     let up = managed ? 0 : head.length;
     let down = 0;
     let upstreamStatus: string | null = null;
-    upgrading++;
-    connectUpstream(viaOf(route.host), route.host, undefined, route.port, route.protocol !== "http:").then((socket) => {
+    const dial = managed ? new AbortController() : undefined;
+    const cancel = () => dial?.abort();
+    if (dial) client.once("close", cancel).once("end", cancel);
+    const finishDial = () => {
       upgrading--;
+      if (!dial) return;
+      client.off("close", cancel).off("end", cancel);
+      if (dial.signal.aborted) client.destroy();
+    };
+    upgrading++;
+    connectUpstream(viaOf(route.host), route.host, dial?.signal, route.port, route.protocol !== "http:").then((socket) => {
+      finishDial();
       // The client went away while the upstream connected: its close has passed, nothing would close this one.
       if (client.destroyed) { socket.destroy(); return; }
       const connection: Live = { client, socket, last: Date.now(), closedForSelection: false, activeWhileUnchecked: false, path, identity, managed };
@@ -1289,9 +1357,15 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         recordRequest(identity.threadId, entry);
       });
     }, (error) => {
-      upgrading--;
+      finishDial();
+      if (client.destroyed) return;
+      // No Upgrade or frame has been sent. Codex owns the full HTTP attempt.
+      if (attempt && thread) {
+        attempt.fallback(wsRecovery.imageTurn(thread));
+        return decline("upstream connection failed", error);
+      }
       client.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
-      log({ at: new Date(started).toISOString(), id, transport: "websocket", path, error: String(error), ...requestIdentity(req.headers) });
+      log({ at: new Date(started).toISOString(), id, transport: "websocket", path, error: String(error), ...identity });
     });
   };
 
