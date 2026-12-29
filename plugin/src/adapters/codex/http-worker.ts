@@ -6,7 +6,8 @@ import { describeBody } from "../../core/engine/describe-body.ts";
 import { BodyTooLarge, readManagedBody } from "../../core/engine/request-body.ts";
 import { pixelCacheDirOf } from "../../core/paths.ts";
 import { setPixelCache } from "../../core/pixels.ts";
-import { imageSizesOf, rewriteBody, rewriteCodexInput } from "./engine.ts";
+import { imageSizesOf, rewriteBody } from "./engine.ts";
+import { rewriteCodexStream } from "./http-stream.ts";
 import type { Input, Prepared, Reply, Start, Work } from "./http-work.ts";
 import { ReplayPressure, type ReplayBudget, type ReplayReceipt } from "./replay.ts";
 import { codexRequestReader } from "./request-reader.ts";
@@ -62,7 +63,7 @@ async function read(port: MessagePort, work: Work) {
 }
 
 async function prepare(port: MessagePort, work: Work, budget?: ReplayBudget): Promise<Prepared> {
-  const { thread, turn, fork, sessions, dir, limit, encoding, native, resumeGroups, path } = work;
+  const { thread, turn, fork, sessions, dir, encoding, native, resumeGroups, path } = work;
   const { incoming, reader, bytes } = await read(port, work);
   const started = performance.now();
   const parsed = incoming.parsed;
@@ -85,15 +86,8 @@ async function prepare(port: MessagePort, work: Work, budget?: ReplayBudget): Pr
   if (!check) measure();
   let body: Buffer, edited: boolean, fallback: Buffer | undefined, report: Prepared["report"];
   if (incoming.streamed) {
-    ({ report } = rewriteCodexInput(parsed, thread, sessions, dir, turn, fork, undefined, resumeGroups,
-      null, check?.verify, budget, native));
-    check?.assertApproved();
-    if (report.skipped) throw new Error("unsafe rewrite");
-    body = Buffer.from(JSON.stringify(parsed.json));
-    if (check) {
-      if (body.length > limit) throw new BodyTooLarge(limit);
-      measure();
-    }
+    ({ raw: body, report } = rewriteCodexStream({ ...work, parsed, check, budget }));
+    if (check) measure();
     report = { ...report, decodedBefore: decodedBytes, decodedAfter: body.length, encodedBefore: bytes };
     edited = true;
   } else {

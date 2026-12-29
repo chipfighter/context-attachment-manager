@@ -13,6 +13,7 @@ import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { WsDecoder, wsFrame } from "../../plugin/src/core/engine/ws-frames.ts";
+import { readRequestStats } from "../../plugin/src/core/request-stats.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { readUsage } from "../../plugin/src/core/usage.ts";
 import { usualRequest, usualSession } from "./claude-fixtures.ts";
@@ -27,7 +28,8 @@ async function bounded<T>(promise: Promise<T>, message: string, ms = 2000): Prom
   } finally { clearTimeout(timer!); }
 }
 
-async function fixture(t: TestContext, handler: http.RequestListener, connectDelay = 0, engineArgs: string[] = []) {
+async function fixture(t: TestContext, handler: http.RequestListener, connectDelay = 0, engineArgs: string[] = [],
+  maxBodyMiB = process.env.CAM_MAX_BODY_MIB) {
   const root = mkdtempSync(join(tmpdir(), "cam-http-lifecycle-"));
   const upstream = http.createServer(handler);
   const sockets = new Set<net.Socket>();
@@ -39,7 +41,7 @@ async function fixture(t: TestContext, handler: http.RequestListener, connectDel
   const upstreamPort = (upstream.address() as { port: number }).port;
   const port = await engineTestPort("http");
   const child = spawn(process.execPath, [fileURLToPath(new URL("./proxy-http-fixture.ts", import.meta.url))], {
-    env: { ...process.env, CAM_DATA_DIR: root, CODEX_HOME: root, CODEX_SQLITE_HOME: root, CLAUDE_CONFIG_DIR: root, CAM_TEST_PROXY_PORT: String(port), CAM_TEST_UPSTREAM_PORT: String(upstreamPort), CAM_TEST_CONNECT_DELAY: String(connectDelay), CAM_TEST_ENGINE_ARGS: engineArgs.join(" "), NO_PROXY: "*", no_proxy: "*" },
+    env: { ...process.env, CAM_MAX_BODY_MIB: maxBodyMiB, CAM_DATA_DIR: root, CODEX_HOME: root, CODEX_SQLITE_HOME: root, CLAUDE_CONFIG_DIR: root, CAM_TEST_PROXY_PORT: String(port), CAM_TEST_UPSTREAM_PORT: String(upstreamPort), CAM_TEST_CONNECT_DELAY: String(connectDelay), CAM_TEST_ENGINE_ARGS: engineArgs.join(" "), NO_PROXY: "*", no_proxy: "*" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
@@ -73,12 +75,14 @@ function request(port: number) {
   return client;
 }
 
-for (const workers of [true, false]) test(`Codex keeps exclusions through selection recovery (workers: ${workers})`, async t => {
+async function selectionRecovery(t: TestContext, workers: boolean) {
   const sent: string[] = [];
   const { port, root } = await fixture(t, async (req, res) => {
-    sent.push(gunzipSync(await buffer(req)).toString());
+    const wire = await buffer(req);
+    assert.equal(Number(req.headers["content-length"]), wire.length);
+    sent.push(gunzipSync(wire).toString());
     res.end("{}");
-  }, 0, workers ? [] : ["--test-no-workers"]);
+  }, 0, workers ? [] : ["--test-no-workers"], "6");
   const picture = upload("msg_1", "t", [["a.png", red], ["b.png", blue]]);
   startThread(join(root, "sessions"), THREAD, { source: "cli" }, 0, turn("t") + picture);
   const dir = join(root, "selection");
@@ -114,6 +118,22 @@ for (const workers of [true, false]) test(`Codex keeps exclusions through select
   assert.equal(sent.length, 2);
   assert(!sent[1].includes(red.toString("base64")));
   assert.equal(JSON.parse(sent[1]).extra.length, 5 * 1024 * 1024);
+  assert.equal(await request(large + " ".repeat(1024 ** 2)), 413);
+  assert.equal(sent.length, 2);
+  const stats = readRequestStats(THREAD, join(root, "state", "requests"))?.lastHttp;
+  assert.ok(stats);
+  assert.equal(typeof stats.workerMs === "number", workers);
+  assert.equal(!!stats.workerStartFailed, !workers);
+  assert.equal(stats.rewrite.decodedBefore, Buffer.byteLength(large));
+  assert.equal(stats.rewrite.decodedAfter, Buffer.byteLength(sent[1]));
+  return Buffer.from(sent[1]);
+}
+
+test("Codex keeps exclusions through selection recovery and sends identical streamed bytes after worker startup failure", async t => {
+  const worker = await selectionRecovery(t, true);
+  const local = await selectionRecovery(t, false);
+  assert.equal(worker.length, local.length);
+  assert.ok(worker.equals(local));
 });
 
 test("HTTP cancellation during the upstream handshake closes the pending socket", async (t) => {

@@ -40,7 +40,8 @@ import { codexHome } from "./adapters/codex/codexconfig.ts";
 import { AudioRelay, type AudioEdit } from "./adapters/codex/audio-relay.ts";
 import { audioCompletion } from "./core/engine/audio-completion.ts";
 import { handleAudioRpc, handleVideoRpc } from "./audio-rpc.ts";
-import { assertOriginalAllowed, CODEX_BASE, imageSizesOf, nativeRequest, needsRewrite, OPENAI_API_HOST, requestIdentity, rewriteBody, rewriteCodexInput, UPSTREAM_HOST, type RequestIdentity } from "./adapters/codex/engine.ts";
+import { assertOriginalAllowed, CODEX_BASE, imageSizesOf, nativeRequest, needsRewrite, OPENAI_API_HOST, requestIdentity, rewriteBody, UPSTREAM_HOST, type RequestIdentity } from "./adapters/codex/engine.ts";
+import { rewriteCodexStream } from "./adapters/codex/http-stream.ts";
 import { codexHistoryLimit, codexRequestReader } from "./adapters/codex/request-reader.ts";
 import { HttpRewriters, WorkerStartFailed, WorkerUnavailable } from "./adapters/codex/http-pool.ts";
 import { withHistoryCache } from "./adapters/codex/thread-index.ts";
@@ -1044,17 +1045,16 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
             const check = incoming.historyRequired ? codex!.check(originalInput,incoming.historyRequired) : null;
             const stage = !check && replayBudget ? await audio.start(peer,incoming.parsed.json) : undefined;
             const offer = check ? null : await prepareHandoff(incoming.parsed.json, limit - incoming.decodedBytes);
-            ({ report } = rewriteCodexInput(incoming.parsed, identity.threadId!, sessionsDir, selectionDir,
-              identity.turnId, identity.forkedFrom, undefined, resumeGroups, offer, check?.verify, replayBudget, native));
-            check?.assertApproved();
-            if (report.skipped) throw new Error("unsafe rewrite");
-            raw = Buffer.from(JSON.stringify(incoming.parsed.json));
+            const stream = {
+              parsed: incoming.parsed, thread: identity.threadId!, turn: identity.turnId, fork: identity.forkedFrom,
+              sessions: sessionsDir, dir: selectionDir, resumeGroups, native, limit, check, budget: replayBudget,
+            };
+            ({ raw, report } = rewriteCodexStream({ ...stream, handoff: offer }));
             if (stage) {
               try { sound=stage(incoming.parsed.json,report,raw.length,limit,replayBudget!.limit); }
               catch { report.projectMediaUnavailable = true; }
             }
             if (check) {
-              if (raw.length>limit) throw new BodyTooLarge(limit);
               // Do not walk unverified deferred getters for metrics or
               // diagnostic dumps. Count the original, not the reduced input.
               measure(incoming.decodedBytes,{...incoming.parsed.json,input:originalInput});
@@ -1065,11 +1065,8 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
               withoutTransfer = () => {
                 incoming.parsed.json.input = originalInput;
                 confirmReplay = undefined;
-                const fallback = rewriteCodexInput(incoming.parsed, identity.threadId!, sessionsDir, selectionDir,
-                  identity.turnId, identity.forkedFrom, undefined, resumeGroups, undefined, undefined, replayBudget, native);
-                if (fallback.report.skipped) throw Error("unsafe rewrite");
-                const ordinary = Buffer.from(JSON.stringify(incoming.parsed.json));
-                return [{ kind: "plain", body: ordinary, raw: ordinary, report: fallback.report, edited: true }];
+                const ordinary = rewriteCodexStream(stream);
+                return [{ kind: "plain", body: ordinary.raw, raw: ordinary.raw, report: ordinary.report, edited: true }];
               };
             }
           }
