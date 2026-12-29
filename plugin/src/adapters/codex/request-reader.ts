@@ -169,7 +169,7 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
         for(const row of replaced){
           const ref=unique.get(row.key), im=index.byKey.get(row.key);
           unique.delete(row.key);
-          if(!ref || ref.part===null || !im || im.id!==row.id || !im.replaceable ||
+          if(!ref || ref.part===null || index.nativeVideoKeys?.has(row.key) || !im || im.id!==row.id || !im.replaceable ||
             im.mime!==ref.mime || im.contentId!==ref.contentId || im.base64Chars!==ref.base64Chars ||
             im.part!==ref.part || !ref.base64Chars)throw new BodyTooLarge();
           const item=input[ref.item];

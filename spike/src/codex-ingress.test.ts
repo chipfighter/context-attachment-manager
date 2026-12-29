@@ -90,6 +90,9 @@ test("only verified, actually omitted occurrences qualify for a larger streamed 
   const exact=refs.slice(15,20).reduce((n,f)=>n+f.base64Chars,0);
   check(exact).verify(...replay);
   assert.throws(()=>check(exact+1).verify(...replay),BodyTooLarge);
+  // Even a trial cannot use a protected frame as an omitted screenshot.
+  const protectedIndex={...index,nativeVideoKeys:new Set([refs[15].key])};
+  assert.throws(()=>check(exact).verify(protectedIndex,refs,replaced,[],"trial"),BodyTooLarge);
   assert.throws(()=>check(exact).verify(index,refs,replaced,[refs[15]]),BodyTooLarge);
   assert.throws(()=>check(exact).verify(index,refs,replaced,[{...refs[0],key:"new-pin"}]),BodyTooLarge);
   assert.throws(()=>check().verify({...index,requestAmbiguous:true},refs,replaced,[]),BodyTooLarge);

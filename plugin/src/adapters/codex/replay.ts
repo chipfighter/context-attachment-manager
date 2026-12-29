@@ -149,12 +149,14 @@ function actions(index: ThreadIndex, input: Json[], refs: ImageRef[], pinned: Se
       const ref = originals[n];
       if (ref.key !== image.key || ref.mime !== image.mime || ref.contentId !== image.contentId ||
           ref.part !== image.part || ref.base64Chars !== image.base64Chars || ref.kind !== image.kind) return;
-      if (image.kind !== "tool" || image.source !== "tool" || image.turn !== turn ||
+      if (index.nativeVideoKeys?.has(image.key) || image.kind !== "tool" || image.source !== "tool" || image.turn !== turn ||
           !image.replaceable || !image.base64Chars || image.fetchedId || ref.fetchedId || pinned?.[image.key]) eligible = false;
       current.push(image);
     }
     if (open.size) continue;
-    if (current.some(im => im.kind === "tool" && im.turn === turn)) {
+    // A protected frame locks its entire action. It cannot by itself
+    // advance the screenshot window and displace the latest still.
+    if (current.some(im => im.kind === "tool" && im.turn === turn && !index.nativeVideoKeys?.has(im.key))) {
       chain = digest([chain, current.map(im => [im.item, im.key, im.id, im.mime, im.contentId])]);
       groups.push({ images: current, token: chain, eligible });
     }

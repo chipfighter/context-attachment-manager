@@ -144,6 +144,8 @@ Codex 超出普通入口预算时，可在核验过的音频位置替换已使�
 
 Codex HTTP 主任务只在没有显式上限时多给一份 256 MiB 的历史预算。压缩输入另允许 1 MiB 封装开销。超过 16 MiB 内联图片后，[流式读取器](../plugin/src/adapters/codex/request-reader.ts)对已经读完、可从本地记录按内容回读的字段临时记账，每次先消耗已有空间。整个请求解析后，按本次已核实的历史前缀复查字段位置、出现键、编号、内容摘要、MIME 和原件。只有正常自动省略确实移除的 Base64 可抵扣，包含同轮已整批退出的工具截图。压缩后重新补回的同图不能抵扣，额外补发量也须预留。超额路径不追加交接素材，核验成功后才采集原请求统计。实际出站序列化后再次检查 256 MiB 上限。见[入口、增量和重连实验](../eval/benchmarks/v20-continuity_CN.md)。
 
+[图片改写](../plugin/src/adapters/codex/engine.ts)在筛选独立图片前保留完整的图片列表和历史索引。入口试算和最终核验都用完整列表核对已记账的字段。原生视频及音画混合结果中的画面参与核对，但不提供抵扣。[重放规划](../plugin/src/adapters/codex/replay.ts)用完整记录逐项匹配工具调用和结果，锁定含受保护画面的并行动作组。仅含受保护画面的动作不推进截图窗口。见[混合结果与独立截图回归](../spike/src/codex-large-audio.test.ts)和[抵扣边界测试](../spike/src/codex-ingress.test.ts)。
+
 <a id="pdf"></a>
 ### Claude Code 与 PDF
 

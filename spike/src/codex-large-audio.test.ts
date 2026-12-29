@@ -22,9 +22,10 @@ const tools = [{ type: "function", name: tool.name, parameters: tool.inputSchema
 const selection = { threadId: THREAD, auto: true, unchecked: {}, autoSince: "2026-09-24T10:00:00Z" };
 const call = (call_id: string) => ({ type: "function_call", name: "sample", call_id, arguments: "{}" });
 const pair = (call_id: string, ...output: Row[]) => [call(call_id), { type: "function_call_output", call_id, output }];
-const picture = (n: number, side: number) => pair("s" + n, {
+const still = (n: number, side: number) => ({
   type: "input_image", image_url: "data:image/png;base64," + capacityPng(n, side).toString("base64"),
 });
+const picture = (n: number, side: number) => pair("s" + n, still(n, side));
 function audio(seed: number) {
   const header = Buffer.from("524946462420000057415645666d74201000000001000100803e0000007d0000020010006461746100200000", "hex");
   const wav = Buffer.concat([header, Buffer.alloc(8192)]);
@@ -99,6 +100,63 @@ test("streamed zstd keeps image proof and native replay across the decoded limit
   assert.equal(readNativeAudio(sessions, dir, selection, "t", { id }, undefined, "fetch")?.data,
     audio(0).audio_url.split(",")[1]);
   assert(before.equals(readFileSync(file)));
+});
+
+test("a protected frame counts toward ingress without cancelling omissions of independent screenshots", () => {
+  using root = mkdtempDisposableSync(join(tmpdir(), "cam-mixed-ingress-"));
+  const shots = Array.from({ length: 27 }, (_, i) => picture(i, 64)).flat();
+  // The same pixels occur in an ordinary screenshot and a protected result.
+  const mixed = pair("mixed", still(0, 64), audio(88));
+  const input = [user, ...pair("old", audio(1)), ...shots, ...mixed];
+  const { small } = session(root.path, input);
+  const bytes = serialize(input);
+  const ordinary = small(bytes, bytes.length, false);
+  assert.equal(ordinary.report.replaced.length, 20);
+  assert.equal(ordinary.report.nativeAudio.omitted, 1);
+  const credit = ordinary.report.replaced.reduce((n: number, r: Row) => n + r.base64Chars, 0);
+  const limit = bytes.length - credit;
+  const large = small(bytes, limit);
+  assert(large.raw.length <= limit);
+  assert(large.raw.equals(ordinary.raw));
+  assert.deepEqual(large.input.slice(-2), mixed);
+  assert(large.raw.equals(small(bytes, limit).raw));
+});
+
+test("replay can retire a separate screenshot across a mixed result, but never the frame or latest screenshot", () => {
+  using root = mkdtempDisposableSync(join(tmpdir(), "cam-mixed-replay-"));
+  const first = picture(1, 64), last = picture(2, 64);
+  const mixed = pair("mixed", still(1, 64), audio(88));
+  const input = [user, ...first, ...mixed, ...last];
+  const { small } = session(root.path, input);
+  const bytes = serialize(input);
+  const limit = bytes.length - 4096;
+  const large = small(bytes, limit);
+  assert.equal(large.report.replayOmitted, 1);
+  assert.deepEqual(large.report.replaced.map((r: Row) => r.id), ["IMG-001"]);
+  assert.deepEqual(large.input.filter(r => r.call_id === "mixed"), mixed);
+  assert.deepEqual(large.input.at(-1)?.output.at(-1), still(2, 64));
+  assert(large.raw.length <= limit);
+  const only = serialize([user, ...first, ...mixed]);
+  assert.throws(() => small(only, only.length - 1), BodyTooLarge);
+});
+
+test("a silent video frame locks its parallel action under replay pressure", () => {
+  using root = mkdtempDisposableSync(join(tmpdir(), "cam-video-parallel-"));
+  const [callA, shot] = picture(1, 64);
+  const [callB, video] = pair("video", { ...still(1, 64), timestamp_seconds: 1 });
+  const group = [callA, callB, shot, video];
+  const input = [user, ...picture(0, 64), ...group, ...picture(2, 64)];
+  const { small } = session(root.path, input);
+  const bytes = serialize(input);
+  const large = small(bytes, bytes.length - 4096);
+  assert.deepEqual(large.report.replaced.map((r: Row) => r.id), ["IMG-001"]);
+  const sent = large.input.filter(r => r.call_id === "video" || r.call_id === "s1");
+  assert.deepEqual(sent.map(r => r.call_id), group.map(r => r.call_id));
+  assert.deepEqual(sent.at(-1), video);
+  assert.deepEqual(sent[2].output.at(-1), still(1, 64));
+  // Only the first screenshot can earn credit, even in a trial.
+  const chars = still(0, 64).image_url.split(",")[1].length;
+  assert.throws(() => small(bytes, bytes.length - chars - 1), BodyTooLarge);
 });
 
 test("audio savings cannot replace image credit or retire the latest comparison on retry", () => {

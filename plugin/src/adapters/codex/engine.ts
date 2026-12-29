@@ -238,6 +238,8 @@ type RewriteOptions = {
 };
 type RenderContext={
   index:ThreadIndex; selection:Selection; sessionsDir:string; turnId:string|null; origin:string|null;
+  replayIndex:ThreadIndex;
+  ingressImages:ImageRef[];
   requestImages:ImageRef[];
   history?: (omitted: ReadonlySet<string>) => ReturnType<typeof compactedHistory>;
 };
@@ -298,7 +300,10 @@ function rewriteVisualInput(json: Json, index: ThreadIndex, saved: Selection, se
   // All trial renders start with the same occurrences. A log candidate
   // only substitutes text in place, never changing an image or its slot.
   const selection = canonicalSelection(index, saved);
-  let refs = findImages(json.input);
+  // Ingress must reconcile every deferred image, including frames that
+  // stay in a protected result and never participate in image selection.
+  const ingressImages = findImages(json.input);
+  let refs = ingressImages;
   // A whole screenshot that cannot fit even a single MCP result must
   // survive both ordinary rollover and pressure cuts this turn. This
   // temporary view must not create user pins or revive previous turns.
@@ -310,14 +315,13 @@ function rewriteVisualInput(json: Json, index: ThreadIndex, saved: Selection, se
       index = { ...index, images: index.images.map(im => keep(im) ? { ...im, replaceable: false } : im) };
   }
   const nativeVideoKeys = nativeVideoImageKeys(json.input, refs, index.nativeVideoKeys);
-  if (nativeVideoKeys) {
-    // Keep native frames out of automatic planning without mutating the
-    // panel's index, historical numbering or manual selection.
-    index = { ...index, nativeVideoKeys };
-    if (selection.auto) {
-      index.images = index.images.filter(im => !nativeVideoKeys.has(im.key));
-      refs = refs.filter(ref => !nativeVideoKeys.has(ref.key));
-    }
+  if (nativeVideoKeys) index = { ...index, nativeVideoKeys };
+  // Replay checks entire actions against the rollout, even when only
+  // independent stills can be selected or replaced.
+  const replayIndex = index;
+  if (nativeVideoKeys && selection.auto) {
+    index = { ...index, images: index.images.filter(im => !nativeVideoKeys.has(im.key)) };
+    refs = refs.filter(ref => !nativeVideoKeys.has(ref.key));
   }
   // Price exactly the same manifest in every trial, including HTTP requests
   // to registered providers which have no official replay budget.
@@ -328,7 +332,7 @@ function rewriteVisualInput(json: Json, index: ThreadIndex, saved: Selection, se
         if (plan === undefined) plan = compactedHistory(json, index, selection, turnId, dir, refs, omitted) ?? null;
         return plan ?? undefined;
       } : undefined;
-  const context={index,selection,sessionsDir,turnId,origin,requestImages:refs,history};
+  const context={index,selection,sessionsDir,turnId,origin,replayIndex,ingressImages,requestImages:refs,history};
   const budget=options.budget;
   if (budget && turnId && !origin && !options.access && !options.replayUploads &&
       replayTurn(index,turnId,selection) && isUserThread(sessionMetaOf(sessionsDir,saved.threadId))) {
@@ -434,8 +438,8 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
       isUserThread(sessionMetaOf(sessionsDir,threadId))) {
     let last: { input: Json[]; proposed: ReadonlyMap<string,number>; changed: boolean; report: Json } | undefined;
     const budget = options.budget;
-    earlier = earlierReplayNotes(index,selection,leaveOut,budget.dir);
-    cuts = fitReplay(index, turnId, selection, json.input, requestImages, leaveOut, budget, proposed => {
+    earlier = earlierReplayNotes(context.replayIndex,selection,leaveOut,budget.dir);
+    cuts = fitReplay(context.replayIndex, turnId, selection, json.input, context.ingressImages, leaveOut, budget, proposed => {
       const candidate = { ...json };
       const result = renderIndexed(candidate, context,
         { featureAfterTools: options.featureAfterTools, folded:options.folded }, { cuts:proposed,limit:budget.limit,verify:options.checkOmissions,earlier });
@@ -532,7 +536,7 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
       if (minimum >= trial.limit) return { changed:false,report:{trialOversize:true} };
       // Audio savings can meet the replay target without earning enough
       // image credit. Keep looking even when no pins need to be restored.
-      try { trial.verify?.(index, requestImages, report.replaced, resend, "trial"); }
+      try { trial.verify?.(index, context.ingressImages, report.replaced, resend, "trial"); }
       catch (e) {
         if (e instanceof BodyTooLarge) return { changed:false,report:{trialOversize:true} };
         throw e;
@@ -540,7 +544,7 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
     } else if (options.budget?.group === "ws" && minimum >= options.budget.limit)
       return { changed:false,report:{skipped:"full replay exceeds limit"} };
   }
-  if (options.checkOmissions) options.checkOmissions(index,requestImages,
+  if (options.checkOmissions) options.checkOmissions(index,context.ingressImages,
     primary && !origin && !access ? report.replaced : [],needed?.resend ?? []);
   let items = rewritten.items;
   // v0.10: after Codex compacted the task, the images its compaction did not keep (thread-index.ts), right after its
