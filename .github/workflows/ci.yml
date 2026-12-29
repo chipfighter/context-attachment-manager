@@ -3,18 +3,23 @@
 name: CI
 
 on:
-  # Branches only: a release tag runs this workflow through release.yml.
+  # Release can reuse matching main checks or call this matrix at the tag commit.
   push:
     branches: ["**"]
   pull_request:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      commit:
+        description: Exact release commit to test
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ inputs.commit || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -28,6 +33,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           # The version Codex ships; the plugin runs TypeScript directly (type stripping).
