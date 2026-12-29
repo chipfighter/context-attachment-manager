@@ -1,71 +1,82 @@
-# A tag v<version> makes a draft release: CI runs on the three platforms, the tag must match the plugin's version, and
-# the one-line install scripts are attached with the tag written in, so each installs exactly this release. One plugin
-# serves Windows, macOS and Linux (Codex runs it with its own Node); the scripts are what differs per platform.
-# The draft is published by hand after a last look; "releases/latest/download/<script>" then points at it.
+# Tag pushes can create drafts. A manual run verifies a published release
+# using the workflow on main and the exact source commit behind the input tag.
 name: Release
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('Verify {0}', inputs.tag) || format('Prepare {0}', github.ref_name) }}
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published version to verify, e.g. v0.22.4
+        required: true
+        type: string
 
 permissions:
   contents: read
 
-jobs:
-  ci:
-    uses: ./.github/workflows/ci.yml
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
-  release:
-    needs: ci
+jobs:
+  check:
+    name: Check tag, release files and CI evidence
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
+      actions: read
+    outputs:
+      commit: ${{ steps.plan.outputs.commit }}
+      tested: ${{ steps.plan.outputs.tested }}
+      exists: ${{ steps.plan.outputs.exists }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - name: The tag must match the plugin's version
-        run: |
-          version=$(node -p "require('./plugin/.codex-plugin/plugin.json').version")
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then echo "tag $GITHUB_REF_NAME does not match plugin version $version"; exit 1; fi
-          claude=$(node -p "require('./.claude-plugin/plugin.json').version")
-          if [ "$claude" != "$version" ]; then echo "the Claude manifest says $claude, the Codex one $version"; exit 1; fi
-      # v0.13: Claude Code installs (and updates to) the release the marketplace names; the release must name itself. By
-      # its HTTPS address: a "github" source is cloned over SSH wherever the user's GitHub key works, and SSH straight to
-      # GitHub can stall (docs/design.md#updates).
-      - name: Claude's marketplace must name this release
-        run: |
-          node -e "
-            const plugin = require('./.claude-plugin/marketplace.json').plugins.find((entry) => entry.name === 'codex-attachment-manager');
-            const tag = process.env.GITHUB_REF_NAME;
-            if (plugin?.source?.ref !== tag || 'v' + plugin?.version !== tag) { console.error('.claude-plugin/marketplace.json names ' + plugin?.source?.ref + ' (' + plugin?.version + '), not ' + tag); process.exit(1); }
-            if (plugin.source.source !== 'url' || plugin.source.url !== 'https://github.com/chipfighter/context-attachment-manager.git') { console.error('.claude-plugin/marketplace.json must name the plugin by its HTTPS address'); process.exit(1); }
-          "
-      - name: Install scripts for this release
-        run: |
-          mkdir dist
-          commit=$(git rev-parse HEAD)
-          case "$commit" in
-            *[!0-9a-f]*) echo "unexpected commit hash: $commit"; exit 1 ;;
-          esac
-          if [ "${#commit}" -ne 40 ]; then echo "unexpected commit hash length: $commit"; exit 1; fi
-          for file in install.sh uninstall.sh install.ps1 uninstall.ps1; do
-            sed "s/__CAM_REF__/$commit/g" "scripts/$file" > "dist/$file"
-          done
-      - name: Release notes from CHANGELOG.md
-        run: |
-          node --input-type=module - > dist/notes.md <<'EOF'
-          import { readFileSync } from "node:fs";
-          const version = process.env.GITHUB_REF_NAME.replace(/^v/, "");
-          const text = readFileSync("CHANGELOG.md", "utf8");
-          const start = text.search(new RegExp(`^## \\[?${version.replaceAll(".", "\\.")}\\]?`, "m"));
-          if (start < 0) throw new Error(`CHANGELOG.md has no section for ${version}`);
-          const rest = text.slice(start);
-          const next = rest.slice(1).search(/^## /m);
-          process.stdout.write(next < 0 ? rest : rest.slice(0, next + 1));
-          EOF
-      - name: Draft release
+      - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/install.sh dist/uninstall.sh dist/install.ps1 dist/uninstall.ps1 --draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file dist/notes.md
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git fetch --no-tags --depth=1 origin "refs/tags/$TAG"
+          commit=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$commit" = "$(git rev-parse HEAD)"
+          fi
+          node .github/release.mjs check "$TAG" "$commit"
+
+  ci:
+    needs: check
+    if: needs.check.outputs.tested == 'false'
+    uses: ./.github/workflows/ci.yml
+    with:
+      commit: ${{ needs.check.outputs.commit }}
+
+  release:
+    name: Create missing draft
+    needs: [check, ci]
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' &&
+      needs.check.result == 'success' && needs.check.outputs.exists == 'false' &&
+      (needs.ci.result == 'success' ||
+       (needs.ci.result == 'skipped' && needs.check.outputs.tested == 'true'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Recheck the tag and release before creating a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.check.outputs.commit }}
+        run: node .github/release.mjs draft "$GITHUB_REF_NAME" "$COMMIT"

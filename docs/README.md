@@ -50,6 +50,8 @@ git diff v0.20.1 -- plugin/src sdk/src
 - **预览面板**可用 `node spike/scripts/panel-dev.ts` 查看合成数据。相关界面截图可以帮助复核。文字和模型行为验证见[测试指南](../spike/README.md)。
 - 面向用户的 README、INSTALL、CONTRIBUTING、仓库简介、CHANGELOG、评测英文版以英文为主。中文版见 [README_CN](../README_CN.md) 和[评测中文入口](../eval/README_CN.md)。维护指引、规格、方案和开发记录使用中文。README 底部只用几句话介绍评测并给链接，详细数据写给工程师。
 - [CHANGELOG](../CHANGELOG.md) 每版也是 Release 说明。先用一句话说这一版带来的变化，再分新功能、修复、更新后要做的、怎么测的。机制、token 数、版本细节放入末尾折叠的 `<details>`。仓库简介草稿见 [github-about.md](github-about.md)。
+- 发布前先等 `main` 的三平台 CI 通过，再给同一提交打版本标签。[Release 工作流](../.github/workflows/release.yml)逐项核对该提交的测试记录，缺项时会对标签提交重跑三平台测试。推送标签只会为缺失的版本创建草稿，确认说明和附件后再手动发布。
+- 已发布版本可以在 `main` 上只读复验，例如 `gh workflow run release.yml --ref main -f tag=v0.22.4`。它从标签提交读取版本配置和更新日志，并逐字节核对四个安装、卸载脚本。版本缺失、仍是草稿或文件不符时复验失败，不改动已有发布。
 
 ## 提交贡献
 
