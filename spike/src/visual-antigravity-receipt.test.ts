@@ -1,12 +1,12 @@
 // Synthetic Antigravity App MCP calls. No client, real session or engine is needed.
 import assert from "node:assert/strict";
-import { createHmac, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { createHash, createHmac, randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { makeReceipt, newRef, receiptKey, verifyReceipt } from "../../plugin/src/core/handoff/receipt.ts";
-import { namedRequestSession, openRequestIndex, remember, saveRequestIndex } from "../../plugin/src/core/request-index.ts";
+import { namedRequestSession, openRequestIndex, platformDirOf, remember, saveRequestIndex } from "../../plugin/src/core/request-index.ts";
 import { callPlatformTool, createCoreHost } from "../../plugin/src/mcp-core.ts";
 
 const home = mkdtempSync(join(tmpdir(), "cam-ag-receipt-"));
@@ -66,7 +66,8 @@ test("missing, conflicting or non-UUID main identities, other platforms and extr
 test("mixed references cannot return even an accessible image or echo an extra argument", () => {
   const root = join(home, "mixed"), env = { CAM_SESSION_ID: session }, id = newRef();
   const index = openRequestIndex(platform, namedRequestSession(platform, session), root);
-  const seen = remember(index, { contentId: "a".repeat(64), mime: "image/png", kind: "upload", width: 1, height: 1 }, "YWJj", 1, root);
+  const contentId = createHash("sha256").update("YWJj").digest("hex");
+  const seen = remember(index, { contentId, mime: "image/png", kind: "upload", width: 1, height: 1 }, "YWJj", 1, root);
   saveRequestIndex(index, root);
   for (const args of [{ ids: [seen.id, id] }, { ids: [id, seen.id] }, { ids: [seen.id], extra: { id } }]) {
     assert.deepEqual(callPlatformTool(platform, tool, args, root, main, env), denied);
@@ -76,4 +77,8 @@ test("mixed references cannot return even an accessible image or echo an extra a
   assert.deepEqual(readdirSync(root), ["platforms"]);
   assert.equal(existsSync(join(process.env.CAM_DATA_DIR!, "plugin-server.jsonl")), false);
   assert.equal(callPlatformTool(platform, tool, { ids: [seen.id] }, root, main, env).content[1].data, "YWJj");
+  writeFileSync(join(platformDirOf(root, platform), "images", contentId), "YWJk");
+  const corrupt = callPlatformTool(platform, tool, { ids: [seen.id] }, root, main, env);
+  assert(corrupt.isError);
+  assert(corrupt.content.every((row: { type: string }) => row.type === "text"));
 });
