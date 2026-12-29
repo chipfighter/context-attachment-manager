@@ -342,6 +342,16 @@ Stats are local and best effort. Only dates and counters are kept under `state/u
 
 `doctor` checks the local engine and Codex connection settings and suggests recovery steps. It does not change settings or contact your model provider. With a custom engine port, use `./cam doctor --port 17891` with your own port number.
 
+### If the Codex engine stops
+
+The plugin service checks the local engine every three seconds. A registered Codex engine with an active CAM route also starts one independent local guard. The guard watches the engine process and can restore the same listener after a crash, even if the plugin service has exited. It checks that the installation, build and route still match. Repeated failures slow further attempts. Normal shutdown and upgrades retire the guard.
+
+Run `./cam status` to check the running engine. When `engine.crashGuard` is `true`, the independent guard is ready. It can show `false` during startup or while the route is disabled. Older engines may not report this field.
+
+An open connection ends with the process. Codex decides whether to retry that step. CAM accepts those retries and new requests on the same address without restarting Codex. It does not resubmit conversation data, change your provider or switch Codex to a direct connection after a crash. If the client has exhausted its retries, check what completed before continuing in the same chat.
+
+When Codex switches from a managed WebSocket to a full HTTP request, CAM tries to preserve the earlier screenshot groups and instructions. Compaction, new permissions, selection changes and size limits can still change the prefix. Cache reuse depends on the provider. For supported responses, local diagnostic logs include `codex-usage` counters. Missing counters give no information about a cache hit or miss.
+
 ### If a Codex chat repeatedly gets a local 502
 
 When Codex uses ChatGPT, an HTTP/2 protocol reset before response headers prompts CAM to try a fresh connection on the next request in that chat. If the new connection also resets, CAM temporarily uses separate HTTP/1.1 connections and tests HTTP/2 again after a cooldown. Automatic attachment processing stays on during this switch. CAM does not resubmit requests that may already have reached the service.

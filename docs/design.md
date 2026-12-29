@@ -40,7 +40,7 @@
 
 **多会话并发。** 常规 Codex HTTP 改写由[工作线程池](../plugin/src/adapters/codex/http-pool.ts)分配，最多两个线程，空闲两分钟后释放。每个请求有独立的消息通道，未确认的正文分块达到 1 MiB 时暂停读取，降到一半以下再继续。只传正文切片和处理所需的本地标识，不传网络凭据。主线程继续管理连接、上传、响应和健康检查。相同会话优先复用已有索引，等待响应头或持有 413 提示时保持分配。两个线程同时忙于计算时，后来的改写仍可能排队。
 
-[请求处理](../plugin/src/adapters/codex/http-worker.ts)在同一线程完成解压、流式入口核验、索引、附件选择和序列化。流式处理失败时禁止回退原件。主线程复查恢复条件，并只在成功响应转发完成时提交本次选中的[回执](../plugin/src/adapters/codex/replay.ts)。工作线程不持有交接和项目媒体授权。需要这些授权回调的请求、诊断转储和 WebSocket 沿用原处理路径。见[并发与 413 隔离测试](../spike/src/codex-http-isolation.test.ts)和[取消及正文边界测试](../spike/src/codex-http-pool.test.ts)。
+[工作线程](../plugin/src/adapters/codex/http-worker.ts)负责解压和读取，和主线程共用[流式正文改写](../plugin/src/adapters/codex/http-stream.ts)。历史抵扣核验、选图、序列化和最终硬限检查在同一执行路径完成。流式处理失败时禁止回退原件。主线程复查恢复条件，并只在成功响应转发完成时提交本次选中的[回执](../plugin/src/adapters/codex/replay.ts)。工作线程不持有交接和项目媒体授权。需要这些授权回调的请求、诊断转储和 WebSocket 沿用原处理路径。见[主线程和工作线程对照](../spike/src/codex-http-stream.test.ts)、[并发与 413 隔离测试](../spike/src/codex-http-isolation.test.ts)和[取消及正文边界测试](../spike/src/codex-http-pool.test.ts)。
 
 工作线程首次处理时，网络线程按 64 KiB 分块暂存已读的传输字节，每个请求最多 8 MiB，合计 16 MiB。超过任一预算立即放弃该请求的副本。线程退出或端口意外断开时，若已读前缀完整，优先用另一个现有线程重放前缀再继续读入，最多一次。明确的解析错误、超限、取消和关闭不重做。处理完成后立即释放副本。
 
@@ -102,6 +102,8 @@ HTTP/2 响应已开始且检测到上游截断时，沿用协议重置后的连�
 
 符合条件的 ChatGPT 官方主任务开启自动选图后可由 CAM 管理一轮 WebSocket。首个完整请求建立前缀，[后续增量](../plugin/src/adapters/codex/ws-input.ts)要与已完成响应、轮次、选择和历史一致。[图片保护](../plugin/src/adapters/codex/ws-images.ts)可以在完整工具组之间插入空消息，不拆并行结果，不缩放原图。同组同尺寸异图或无法核验时改走完整请求。
 
+官方自动主任务的完整 HTTP 请求在身份、轮次、启用状态及历史可核实时，按同一规则重建工具截图组之间的空消息，避免冷启动后丢掉已提交的分组。遇到原生音画等必须走 HTTP 的结果、未知尺寸或同组冲突时停止追加，保留此前的完整组。预算试算计入这些消息，接近硬限时优先保留位置较早的分隔。估算故障时仍可在普通选图的结果上恢复分组。不会把旧连接的响应编号带到新连接上。见[冷启动及大小边界对照](../spike/src/codex-replay.test.ts)和[跨进程回放](../spike/src/engine-guard.test.ts)。
+
 需要改写而无法管理的握手可用 426 促使客户端走 HTTP，未托管连接也可透传。中途失配走[恢复与冷却](../plugin/src/adapters/codex/ws-recovery.ts)，特定换批允许一次核验过的完整重连。排查时区分完整请求、增量、重连和 HTTP 回退。离线复现见[传输验证](../eval/validation/transport/README_CN.md)。
 
 `WsPrefix.replayBytes` 从首次完整请求累计可见的增量，`fixedBytes` 从实际出站请求扣除可换批截图的 Base64，随后计入新工具文字、固定图和当轮取回的副本。二者仅用于预判是否主动换连接。最后五组、必带内容或未改写历史已经很大时继续发增量。核对整批是否已省略时，按 `inTurnOut` 给出的压缩前后完整顺序逐一核对出现位置。已经补发原图的位置不计入省略。每个增量仍须验证已完成的响应、选择、来源和工具组。连接状态不保留正文、图片或能在新连接复用的上游响应编号。
@@ -127,6 +129,8 @@ Code Mode 的日志声明须包含 `id`、`start`、`count` 及可选的 `offset
 [纯文字跨轮](../plugin/src/adapters/codex/ws-input.ts)只对从首轮开始、已确认单条最终文字、无图无工具调用的前缀生效。保留请求设置与回答摘要，核对相邻结束和启动事件、新一轮上下文、用户原文与选择。不同轮次的响应编号不能跨连接使用。附件、交接和不明顺序回退完整请求。见[客户端回环](../eval/benchmarks/v20-declarations-host_CN.md)及[增量回归](../spike/src/codex-ws-text.test.ts)。
 
 ### 响应计量与 Claude Code 的缓存标记
+
+普通受管 Codex 主请求可在现有轮转日志留下 `codex-usage` 行。用 `engineId` 和 `id` 对应一次 HTTP 请求或一条连接，WebSocket 另用 `inputSeq` 对应连接内的输入。引擎重启后不能单凭 `id` 关联。只记录可核验的 `inputTokens`、`cachedTokens` 和 `outputTokens` 数值，不记录响应正文或响应编号。HTTP 要求未重试的 200 响应完整转发，WS 核对已发输入及完成事件。计量不改压缩协商，不单独解压响应。预热、缺项、不支持的编码、超限事件及异常请求可能没有样本。只有明确返回零才算零命中。见[计量与选图隔离](../spike/src/proxy-cache-feedback.test.ts)及[响应校验](../spike/src/response-usage.test.ts)。
 
 [计量读取器](../plugin/src/core/engine/response-usage.ts)分别核对 Responses 和 Messages 的计数口径。Responses 的输入已含缓存读取。Messages 的总输入由普通输入、缓存读取、新建缓存三项相加。Claude Code 使用可核实的直接会话响应调整缓存标记。Codex 音频回执可单独记录用量，不用于选图。HTTP 在首个无重试成功响应完整转发后才提交，检查 JSON 或 SSE 的成功终态。编码不受支持、缺项、重复终态、截断或畸形计量均不能作为一次未命中。单个未压缩 JSON 或 SSE 事件至多 512 KiB，SSE 总计最多 8 MiB。超出即停止旁路读取，原响应继续转发。WS 使用与当前请求绑定的完成事件。没有额外服务请求。
 
@@ -330,6 +334,10 @@ HTTP、完整 WebSocket 请求和 MCP 回听共用[主任务身份检查](../plu
 - **失败保护。** CLI 查询也可能刷新缓存。[缓存保护](../plugin/src/adapters/codex/plugin-cache.ts)在可能改动副本的 CLI 操作前备份已有版本，成功后恢复旧版本文件，失败时也恢复原目标版本文件。开发安装若已切换原有来源，重装或内容核对失败时先确认来源未被他人更改，再尝试切回。后续自检和引擎激活在此保护范围之外。见[缓存回归](../spike/src/plugin-cache.test.ts)和[真实 CLI 隔离安装脚本](../spike/src/plugin-smoke.ts)。
 
 ### 引擎与旧 MCP
+
+- [Codex 监督](../plugin/src/engine-codex.ts)将配置维护与请求收发分开。只有数据目录、Codex 主目录、进程号和启动时间一致的本机登记能启动配置维护。守护拉起的引擎可以继续接收请求，配置维护仍需新登记。
+- [进程守护](../plugin/src/engine-guard.ts)随登记且启用了受管线路的引擎运行。它监听独立的本机进程通信通道，不监听网络端口，不接收对话。通道断开后先确认原进程退出，再核对原线路、安装状态、构建、守护记录和监听端口。启动锁内再次核验。守护不会替换已在服务的引擎，不会切换到直连。正常退役或空闲退出先撤销守护，手动 `--stay`、强制 HTTP 及诊断转储不启用这一机制。
+- 各 MCP 与守护共用[自动启动记录](../plugin/src/engine-restarts.ts)和启动锁。一次异常退出可以立即恢复，短期反复失败逐步延迟。自动启动按端口和构建记录最近一分钟的有限次数。已发请求的正文、认证和响应编号不进入守护记录。新引擎继续等待尚未排空的旧写入者，后者退出后清除等待标记。见[连续崩溃、并发争用和停用测试](../spike/src/engine-guard.test.ts)与[配置登记隔离](../spike/src/engine-scope.test.ts)。
 
 - [引擎启动](../plugin/src/engine.ts)的就绪等待默认 8 秒。WSL 从 `/mnt/<盘符>/` 加载 Windows 上的插件时为 20 秒。收到可用状态立即继续。此项不延长模型请求或媒体读取的时限。引擎健康后才重新检查并应用路由配置。
 - 已知构建相同时沿用运行引擎。常规监督允许不同构建的更高版本接替，也兼容缺少构建标识的旧引擎。`cam install` 自检成功后内部传 `force: true`，允许同版本不同构建接替。普通监督和 `cam setup` 不强制切换。见[引擎回归](../spike/src/engine.test.ts)。

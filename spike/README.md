@@ -29,6 +29,8 @@ node sdk/node_modules/typescript/bin/tsc --project spike/tsconfig.json --typeRoo
 
 排查并发卡顿时，用[代理隔离测试](src/codex-http-isolation.test.ts)暂停一条会话的历史读取。另一条会话和健康检查必须在解除暂停前完成。再检查流式失败、手动排除、上传取消、413 拒绝和成功回执。测试只启动本机模拟上游。
 
+排查引擎退出或缓存变化时，用[崩溃恢复测试](src/engine-guard.test.ts)在临时目录和隔离端口上启动引擎。测试核实身份后只终止自己启动的测试进程。用同一会话的 WebSocket 输入对照新进程收到的完整 HTTP 请求，再核对[计量](src/proxy-cache-feedback.test.ts)、[流式改写](src/codex-http-stream.test.ts)和[截图分组](src/codex-replay.test.ts)。模拟上游只能验证发送内容和计量解析，实际命中以真实服务的用量为准。
+
 ```sh
 node --test --test-concurrency=1 spike/src/codex-http-isolation.test.ts spike/src/codex-http-pool.test.ts spike/src/codex-history-cache.test.ts spike/src/codex-replay-receipt.test.ts spike/src/upstream-flow.test.ts spike/src/proxy-recovery.test.ts
 ```

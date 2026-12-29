@@ -22,7 +22,7 @@
 
 import http, { type IncomingHttpHeaders } from "node:http";
 import type net from "node:net";
-import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Duplex } from "node:stream";
@@ -55,7 +55,6 @@ import { commitReplay, ReplayPressure, replayTarget, type ReplayBudget } from ".
 import { effectiveSelection, SelectionUnavailable } from "./adapters/codex/selection.ts";
 import { describeBody } from "./core/engine/describe-body.ts";
 export { describeBody };
-import { connectDirectlyIfGone, keepRouted, pluginGone, usesEngine } from "./adapters/codex/setup.ts";
 import { setPixelCache } from "./core/pixels.ts";
 import { pruneDiskCaches, prunePlatformOrphans } from "./core/disk-cache.ts";
 import { REMEMBERED, type SentPrefix } from "./adapters/protocols/anthropic-messages/cache.ts";
@@ -73,7 +72,8 @@ import { responseUsage } from "./core/engine/response-usage.ts";
 import type { Feedback, FeedbackStage } from "./core/cache-feedback.ts";
 import { recordUsage } from "./core/usage.ts";
 import { readRoute, registerRoute, routeBaseUrl, routingPort, validateBaseUrl, type ForwardRoute, type Platform } from "./core/routes.ts";
-import { buildOf, codexRegistration, dataDirId, DEFAULT_PORT, ENGINE_SERVICE, probeEngine, startFailureFile, versionOf, watchForClients, type EngineBindFailure } from "./engine.ts";
+import { buildOf, dataDirId, DEFAULT_PORT, ENGINE_SERVICE, probeEngine, startFailureFile, versionOf, watchForClients, type EngineBindFailure } from "./engine.ts";
+import { codexSupervision } from "./engine-codex.ts";
 import { currentLang } from "./adapters/codex/language.ts";
 import { say } from "./core/messages.ts";
 import { headerOf } from "./core/platform.ts";
@@ -253,10 +253,13 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
   // Code keeps the engine this way.
   let lastClient = 0;
   const supervised = !process.argv.includes("--stay");
-  let checkCodexAtExit: (() => void) | undefined;
   // v0.1-3: which code this engine runs, so the plugin can tell when an update needs a new engine.
   const build = buildOf();
   const version = versionOf();
+  const codexClient = supervised ? codexSupervision({
+    port, root, rootId, startedAt, previousWriter: () => previousWriterAlive() ? previousWriter ?? undefined : undefined,
+    guardedBuild: !trial && !dumpDir && !forceHttp && process.env.CAM_NO_ENGINE !== "1" ? build ?? undefined : undefined,
+  }) : undefined;
   let sequence = 0;
   let coreWriteGen = 0;
   // v0.7: a subagent's or side chat's request, noted under its task for the task's panel (children.ts).
@@ -316,6 +319,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     if (retiredAt !== null) return;
     retiredAt = Date.now();
     drainProgress = retiredAt;
+    codexClient?.stop("retire");
     stopWatch?.();
     log({ at: new Date().toISOString(), event: "engine-retire", pid: process.pid, build, by: by || null });
     for (const server of servers) { server.close(); server.closeIdleConnections(); }
@@ -367,15 +371,10 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       const clientRoot = req.headers["x-cam-data-dir-id"];
       const client = req.headers["x-cam-client"];
       if (client && (clientRoot === undefined || clientRoot === rootId)) lastClient = Date.now();
-      if (supervised && !checkCodexAtExit && retiredAt === null && client === "codex" && clientRoot === rootId && ownRequest(req.headers) && req.headers.origin === undefined) {
-        const { file, record } = codexRegistration(root, codexHome(), port, process.pid, startedAt);
-        let registered = false;
-        try { registered = readFileSync(file, "utf8") === record; } catch { /* Codex has not registered yet */ }
-        if (registered) checkCodexAtExit = superviseCodex();
-      }
+      codexClient?.register(req.headers);
       res.writeHead(200, { "content-type": "application/json" });
       const now = viaSnapshot(UPSTREAM_HOST);
-      res.end(JSON.stringify({ ok: true, service: ENGINE_SERVICE, pid: process.pid, startedAt, port, build, version, dataDirId: rootId, codexMaintenance: supervised ? !!checkCodexAtExit : undefined, routingVersion: 1, routingPort: providerPort, upstream: UPSTREAM_HOST, upstreams: [UPSTREAM_HOST, CLAUDE_HOST, OPENAI_API_HOST], via: now ? `${now.host}:${now.port}` : "direct" }));
+      res.end(JSON.stringify({ ok: true, service: ENGINE_SERVICE, pid: process.pid, startedAt, port, build, version, dataDirId: rootId, codexMaintenance: codexClient?.registered, crashGuard: codexClient?.guarded, routingVersion: 1, routingPort: providerPort, upstream: UPSTREAM_HOST, upstreams: [UPSTREAM_HOST, CLAUDE_HOST, OPENAI_API_HOST], via: now ? `${now.host}:${now.port}` : "direct" }));
       return;
     }
     if (req.url === "/__cam/listen" || req.url === "/__cam/view-clip") {
@@ -1399,57 +1398,16 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
   };
   void sweepDisk();
   setInterval(sweepDisk, 60_000).unref();
-  if (supervised) {
+  if (codexClient) {
+    // A recovered listener can keep watching for this Codex route. Only a
+    // new, verified MCP registration may resume configuration maintenance.
+    if (process.argv.includes("--resume-codex")) codexClient.resume();
     watchForClients(() => {
       if (retiredAt !== null) return;
-      checkCodexAtExit?.();
+      codexClient.stop("idle");
       log({ at: new Date().toISOString(), event: "engine-exit", pid: process.pid, reason: "no Codex or Claude Code process left, and no plugin service checked in" });
       process.exit(0);
     }, { lastClient: () => lastClient, isActive: hasWork });
-  }
-
-  // A different platform may have started the engine first. Only Codex can register its own configuration.
-  function superviseCodex() {
-    // v0.1-5: a plugin removed or turned off without 停用 leaves Codex pointed at an engine nothing will start again.
-    // Seen in two checks in a row (or once more as the engine exits, when Codex is gone and cannot be mid-write), Codex
-    // goes back to connecting directly from its next start; until then this engine keeps serving. On Windows the engine
-    // usually ends together with the plugin's MCP server, so there the panel's 停用 or the uninstall command does it.
-    let gone = 0;
-    const checkPlugin = (final: boolean) => {
-      if (retiredAt !== null) return;
-      try {
-        const state = pluginGone();
-        gone = state ? gone + 1 : 0;
-        if (!state || (!final && gone < 2) || !usesEngine()) return;
-        if (!connectDirectlyIfGone()) return;
-        log({ at: new Date().toISOString(), event: "connect-directly", pid: process.pid, reason: `plugin ${state}` });
-      } catch (error) {
-        log({ at: new Date().toISOString(), event: "plugin-check-failed", pid: process.pid, error: String(error) });
-      }
-    };
-    // v0.11: a provider switcher (cc-switch) wrote its provider over the engine's address: Codex is pointed at the engine
-    // again, with a route to the provider the user picked (adapters/codex/setup.ts, keepRouted). Checked as soon as
-    // config.toml changes, at start, and with the plugin check.
-    const rerouted: number[] = [];
-    let lastRerouteError = "";
-    const reroute = (why: string) => {
-      if (retiredAt !== null) return;
-      const result = keepRouted(port, rerouted);
-      if (result.rerouted) log({ at: new Date().toISOString(), event: "codex-reroute", pid: process.pid, why });
-      if (result.error && result.error !== lastRerouteError) log({ at: new Date().toISOString(), event: "codex-reroute-failed", pid: process.pid, why, error: result.error });
-      lastRerouteError = result.error ?? "";
-    };
-    reroute("start");
-    let settling: NodeJS.Timeout | null = null;
-    try {
-      watch(codexHome(), (_event, name) => {
-        if (name !== "config.toml") return;
-        if (settling) clearTimeout(settling);
-        settling = setTimeout(() => { settling = null; reroute("config changed"); }, 1000);
-      }).unref();
-    } catch { /* no folder to watch yet: the periodic check still runs */ }
-    setInterval(() => { checkPlugin(false); reroute("check"); }, 15_000).unref();
-    return () => checkPlugin(true);
   }
 }
 
