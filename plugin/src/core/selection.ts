@@ -13,8 +13,8 @@
 // Input/Output: <data dir>/selection/<thread id>.json, e.g. { "threadId": "…", "unchecked": { "<key>": { "id": "IMG-003", "at": "…" } } },
 // plus "auto", "autoAt", "autoSince" and "pinned" (same shape as "unchecked") once automatic selection has been used.
 
-import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { selectionDirOf } from "./paths.ts";
 
@@ -28,7 +28,6 @@ export const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 // characters of its hash, which can be neither a path nor one of the files kept next to the selections.
 export const SESSION_KEY = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})$/;
 export const sessionKeyOf = (id: string): string => (THREAD_ID.test(id) ? id : createHash("sha256").update(id).digest("hex").slice(0, 32));
-const cache = new Map<string, { mtimeMs: number; size: number; selection: Selection }>();
 
 export function fileFor(threadId: string, dir: string): string {
   if (!SESSION_KEY.test(threadId)) throw new Error(`not a thread id: ${threadId}`);
@@ -39,18 +38,19 @@ export function readSelection(threadId: string, dir = selectionDir): Selection {
   return storedSelection(threadId, dir) ?? { threadId, unchecked: {} };
 }
 
-// Only an absent file permits a new or inherited selection. A failed stat
-// must not look like a thread without settings.
+// The panel can atomically replace this small file in another process.
+// Two different selections can have the same size and modification time.
+// Only absence permits a new or inherited selection.
 export function storedSelection(threadId: string, dir: string): Selection | undefined {
   const file = fileFor(threadId, dir);
-  const stat = statSync(file, { throwIfNoEntry: false });
-  if (!stat) return;
-  const { mtimeMs, size } = stat;
-  const known = cache.get(file);
-  if (known && known.mtimeMs === mtimeMs && known.size === size) return known.selection;
-  const selection = JSON.parse(readFileSync(file, "utf8")) as Selection;
+  let body: string;
+  try { body = readFileSync(file, "utf8"); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  const selection = JSON.parse(body) as Selection;
   if (!selection || typeof selection !== "object") throw Error("Invalid attachment selection");
-  cache.set(file, { mtimeMs, size, selection });
   return selection;
 }
 
@@ -58,8 +58,13 @@ export function storedSelection(threadId: string, dir: string): Selection | unde
 export function writeSelection(selection: Selection, dir = selectionDir): void {
   const file = fileFor(selection.threadId, dir);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(`${file}.tmp`, JSON.stringify(selection, null, 2));
-  renameSync(`${file}.tmp`, file);
+  const tmp = join(dir, `.${randomUUID()}.tmp`);
+  writeFileSync(tmp, JSON.stringify(selection, null, 2), { flag: "wx" });
+  try { renameSync(tmp, file); }
+  catch (error) {
+    try { unlinkSync(tmp); } catch { /* Preserve the original error. */ }
+    throw error;
+  }
 }
 
 // v0.6: written by the engine and the plugin service when they start; the first one wins.
