@@ -1,4 +1,5 @@
-// Only a single current, unsegmented native session may establish a host identity.
+// Discover candidates in the live archive-free namespace. A filename alone
+// cannot authorize a continuation. The Codex adapter checks every page.
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { LruCache } from "../memory.ts";
@@ -39,17 +40,18 @@ function listing(dir: string) {
   return result;
 }
 
-export function locateNativeSession(host: "codex" | "claude", session: string, home: string) {
+function candidates(host: "codex" | "claude", session: string, home: string) {
   check(UUID.test(session) && isAbsolute(home) && relative(resolve(home), realpathSync.native(home)) === "");
-  let file = "";
+  const files: string[] = [];
+  const indexes: Listing["byId"][] = [];
   let visited = 0;
   function scan(dir: string, depth: number, archived = false) {
     check(++visited <= 8192);
     const { folders, byId } = listing(dir);
+    if (host === "codex") indexes.push(byId);
     if (host === "codex") for (const name of byId.get(session) ?? []) {
-      check(!archived && !file && name.endsWith("-" + session + ".jsonl") &&
-        /^rollout-[\dT:-]+-[a-f\d-]{36}\.jsonl$/.test(name));
-      file = join(dir, name);
+      check(!archived && files.length < 32 && name.endsWith(".jsonl"));
+      files.push(join(dir, name));
     }
     if (!depth) return;
     for (const name of folders) {
@@ -57,8 +59,8 @@ export function locateNativeSession(host: "codex" | "claude", session: string, h
       if (host === "claude") {
         const candidate = join(path, session + ".jsonl");
         if (lstatSync(candidate, { throwIfNoEntry: false })) {
-          check(!file);
-          file = candidate;
+          check(!files.length);
+          files.push(candidate);
         }
       } else scan(path, depth - 1, archived);
     }
@@ -71,6 +73,25 @@ export function locateNativeSession(host: "codex" | "claude", session: string, h
     check(host === "claude");
     scan(join(home, "projects"), 1);
   }
-  check(file && relative(file, realpathSync.native(file)) === "");
-  return file;
+  check(files.length && files.every(file => relative(file, realpathSync.native(file)) === ""));
+  return { files, indexes };
+}
+
+export function locateCodexSegments(session: string, home: string) {
+  const { files, indexes } = candidates("codex", session, home);
+  // A page ID must not also name a different thread, page or archived copy.
+  for (const file of files) {
+    const id = /_([a-f\d-]{36})\.jsonl$/.exec(file)?.[1];
+    if (id) check(UUID.test(id) && id !== session &&
+      indexes.reduce((total, index) => total + (index.get(id)?.length ?? 0), 0) === 1);
+  }
+  return files;
+}
+
+export function locateNativeSession(host: "codex" | "claude", session: string, home: string) {
+  const { files } = candidates(host, session, home);
+  check(files.length === 1);
+  if (host === "codex") check(files[0].endsWith("-" + session + ".jsonl") &&
+    /[\\/]rollout-[\dT:-]+-[a-f\d-]{36}\.jsonl$/.test(files[0]));
+  return files[0];
 }

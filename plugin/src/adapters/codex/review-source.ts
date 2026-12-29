@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
 import { isAbsolute, relative } from "node:path";
 import { safeField } from "../../core/handoff/match.ts";
-import { nativeReadBudget, validPng } from "../../core/handoff/native.ts";
+import { nativeReadBudget, reviewReadBytes, validPng } from "../../core/handoff/native.ts";
 import { addNotes, withoutRecords, type Notes } from "../../core/notes.ts";
 import { selectionDirOf } from "../../core/paths.ts";
 import { decodePng } from "../../core/png.ts";
@@ -287,7 +287,7 @@ function readTurns(rows: Parsed[], session: string, cwd: string, get: ReturnType
 }
 
 export function codexReview(home: string, session: string, root: string,
-    budget = nativeReadBudget(512 * 1024 ** 2)): ReviewSession | null {
+    budget = nativeReadBudget(reviewReadBytes)): ReviewSession | null {
   try {
     const source = reviewRollout(home, session, budget);
     const { rows } = source;
@@ -305,7 +305,7 @@ export function codexReview(home: string, session: string, root: string,
     const startedAt = typeof started === "string" && Number.isFinite(Date.parse(started)) ? started : undefined;
     const read = () => reviewSelection(selectionDirOf(root), session, startedAt ?? null);
     const { marks, proof } = read();
-    const stamp = createHash("sha256").update(JSON.stringify([source.file, source.key, source.digest, proof])).digest("hex");
+    const stamp = createHash("sha256").update(JSON.stringify([source.evidence, proof])).digest("hex");
     const current = () => read().proof === proof && realpathSync.native(cwd) === project && source.current();
     const turns = readTurns(rows, session, cwd, pictures(rows, session, marks, current));
     return { owner: { user, account }, stamp, project, startedAt, turns };

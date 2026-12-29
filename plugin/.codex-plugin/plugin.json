@@ -1,6 +1,6 @@
 {
   "name": "codex-attachment-manager",
-  "version": "0.22.4",
+  "version": "0.22.5",
   "description": "Manage multimodal context in Codex. Reopen images and audio, search tool logs, and continue a design review in a new chat. Share selected project media and feedback with approved agents.",
   "author": {
     "name": "chipfighter"

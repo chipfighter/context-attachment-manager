@@ -9,7 +9,7 @@ import { isDeepStrictEqual } from "node:util";
 import { agTurn, type GoogleSession } from "./adapters/antigravity/handoff-profile.ts";
 import { nativeProject } from "./adapters/antigravity/native-project.ts";
 import { ClaudeFetchBindings } from "./adapters/claude/fetch-binding.ts";
-import { codexProjectCall } from "./adapters/codex/media-scope.ts";
+import { CodexProjectCalls } from "./adapters/codex/project-worker.ts";
 import { unambiguousJson } from "./adapters/protocols/json-fields.ts";
 import { readLines } from "./core/jsonl.ts";
 import { LruCache } from "./core/memory.ts";
@@ -118,6 +118,7 @@ export class ProjectIdentities {
   private readonly prompts = new LruCache<{ id: string; account?: string; tools: boolean }>(256);
   private readonly completed = new LruCache<{ id: string; account: string; until: number }>(256);
   private readonly accounts = new LruCache<string>(512);
+  private readonly codex = new CodexProjectCalls();
   // A conflict must survive eviction of the positive observation. Retain
   // only opaque turn hashes for these exceptional cases, for this engine.
   private readonly disputed = new Set<string>();
@@ -213,7 +214,7 @@ export class ProjectIdentities {
     });
   }
 
-  private resolve({ host, name, args, meta, owner }: Json): ProjectIdentity | Promise<ProjectIdentity> {
+  private async resolve({ host, name, args, meta, owner }: Json): Promise<ProjectIdentity> {
     check(record(meta));
     // A changed input (even an extra identity field) also burns its binding.
     const call = meta["claudecode/toolUseId"];
@@ -224,9 +225,14 @@ export class ProjectIdentities {
     if (host === "codex") {
       const session = meta.threadId, turn = meta["x-codex-turn-metadata"]?.turn_id;
       check(uuid(session) && typeof turn === "string");
-      const account = this.accounts.get(hash(host, session, turn));
+      const key = hash(host, session, turn);
+      const account = this.accounts.get(key);
       check(account);
-      return codexProjectCall(this.homes.codex, name, args, meta, account);
+      const identity = await this.codex.verify(this.homes.codex, name, args, meta, account);
+      // A conflicting first-party observation may have revoked this turn
+      // while its native history was being read.
+      check(identity && this.accounts.get(key) === account && existsSync(this.projects));
+      return identity;
     }
     if (host === "claude") {
       check(bound && !meta["claudecode/agentId"]);

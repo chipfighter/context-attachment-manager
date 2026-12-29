@@ -5,7 +5,7 @@ import { appendFileSync, copyFileSync, mkdirSync, mkdtempDisposableSync, realpat
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { audioEvidence, audioHistory, codexMediaScope, codexProject, type CodexMediaEvidence } from "../../plugin/src/adapters/codex/media-scope.ts";
+import { audioEvidence, audioHistory, codexMediaScope, codexProject, codexProjectCall, videoPanelScope, type CodexMediaEvidence } from "../../plugin/src/adapters/codex/media-scope.ts";
 import { PLUGIN_ID, SERVER_NAME } from "../../plugin/src/adapters/codex/install.ts";
 
 type Json = Record<string, any>;
@@ -57,6 +57,97 @@ function fixture(t: TestContext) {
   const evidence = (m: Json = meta) => audioEvidence(home, thread, turn, account, m);
   return { home, cwd, file, header, write, read, history, evidence, project: () => codexProject(home, thread) };
 }
+
+test("one main conversation spans page boundaries without inheriting the abandoned tail", t => {
+  const { home, header, file, project, history, read, evidence } = fixture(t);
+  const before = project(), window = read().window;
+  const id = randomUUID(), next = file.replace(".jsonl", "_" + id + ".jsonl");
+  const last = file.replace(".jsonl", "_" + randomUUID() + ".jsonl");
+  const page = (parent: string, text: string, ordinal: number) =>
+    ({ ...header({ session_id: thread, history_base: { thread_id: parent,
+      end_byte_offset: Buffer.byteLength(text), end_ordinal_exclusive: ordinal } }), ordinal });
+  const root = lines(header(), event("task_started", { turn_attribution: { turn_id: turn,
+    turn_trigger: "composer", initiating_agent_path: "/root" } }), item(listing()), context());
+  const continuation = page(thread, root, 4);
+  const middlePage = (change: Json) => lines({ ...continuation, payload: { ...continuation.payload, ...change } },
+    { type: "inter_agent_communication_metadata", ordinal: 5, payload: { trigger_turn: true } }, prompt);
+  const second = middlePage({});
+  const third = lines(page(id, second, 7), item(call));
+  writeFileSync(file, root + lines(event("turn_aborted")));
+  writeFileSync(next, second + lines(item(call)));
+  writeFileSync(last, third);
+  assert.deepEqual(project(), before);
+  const active = evidence({ ...meta, agent_path: "/root", [key]: { ...meta[key], turn_trigger: "composer" } });
+  assert.equal(active.cutoff, 2);
+  const now = read(active);
+  assert.notEqual(now.window, window);
+  assert.equal(history().namespace, true);
+  assert.equal(videoPanelScope(home, thread).cutoff, 2);
+  assert.equal(videoPanelScope(home, thread).window, now.window);
+  const signed = audioHistory(home, thread, turn, account, -1);
+  appendFileSync(last, lines(item(output)));
+  const later = audioHistory(home, thread, turn, account, signed.scope.cutoff);
+  assert.equal(later.prior, signed.digest);
+  assert.equal(later.scope.window, now.window);
+  assert.equal(later.calls.get(callId)?.output?.id, output.id);
+  assert.throws(() => read(active), denied);
+  for (const change of [
+    { creator_account_id: "other" }, { creator_user_id: "other" }, { cwd: home },
+    { parent_thread_id: thread }, { agent_path: "/root/child" }, { source: "exec" },
+    { session_id: id }, { history_base: { thread_id: thread, end_byte_offset: Buffer.byteLength(root) - 1 } },
+  ]) {
+    // Keep the next byte boundary valid even when the changed identity is shorter.
+    const changed = middlePage(change);
+    writeFileSync(next, changed);
+    writeFileSync(last, lines(page(id, changed, 7), item(call)));
+    assert.throws(project, denied);
+    assert.throws(() => read(active), denied);
+  }
+});
+
+test("only a validated agent bookkeeping row is inert on a main session", t => {
+  const { home, file, write, history, read } = fixture(t);
+  const type = "inter_agent_communication_metadata";
+  const valid = { type, payload: { trigger_turn: false } };
+  write([valid, ...body], { agent_path: "/root" });
+  assert.equal(history().scope.cutoff, 1);
+  assert.equal(read().cutoff, 1);
+  for (const row of [{ type, payload: {} }, { type, payload: { trigger_turn: 1 } },
+    { ...valid, parent_thread_id: thread }, { type, payload: { trigger_turn: true, call_id: callId } },
+    { type: "unknown_event", payload: {} }, { ...valid, ordinal: 123 }]) {
+    write([row, ...body]);
+    assert.throws(read, denied);
+  }
+  write();
+  appendFileSync(file, lines(valid).replace('"trigger_turn":false', '"trigger_turn":true,"trigger_turn":false'));
+  assert.throws(read, denied);
+  assert.throws(() => videoPanelScope(home, thread), denied);
+  write([...body, { type: "", payload: {} }]);
+  assert.throws(() => videoPanelScope(home, thread), denied);
+});
+
+test("cached large results still count for ID collisions and changes of equal length", t => {
+  const { write, evidence, history } = fixture(t);
+  const old = (id: string) => item({ type: "function_call_output", id, call_id: "earlier", output: "a".repeat(300_000) });
+  write([old("x".repeat(itemId.length)), ...body]);
+  for (let n = 0; n < 2; n++) assert.equal(evidence().cutoff, 2);
+  write([old(itemId), ...body]);
+  for (let n = 0; n < 2; n++) assert.throws(() => evidence(), denied);
+  assert.throws(history, denied);
+});
+
+test("a project call can verify more than 256 MiB in a single active file",
+  { skip: process.env.CAM_TEST_LARGE_ROLLOUT !== "1" }, t => {
+    const { home, file, write } = fixture(t);
+    write([]);
+    const chunk = lines(item({ type: "message", role: "user", content: "a".repeat(4 * 1024 ** 2) }));
+    for (let i = 0; i < 64; i++) appendFileSync(file, chunk);
+    appendFileSync(file, lines(...body));
+    const verify = () => codexProjectCall(home, "cam_project_list", {}, meta, account);
+    assert.equal(verify().turn, turn);
+    appendFileSync(file, lines(event("turn_aborted")));
+    assert.throws(verify, denied);
+  });
 
 test("one physical project grant spans main threads, never owners, accounts or profile homes", t => {
   const { home, file, cwd, header, write, project } = fixture(t);

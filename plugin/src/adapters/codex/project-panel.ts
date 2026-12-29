@@ -1,10 +1,7 @@
 // The panel never chooses its thread. An ordinary cam_panel result can also
 // reach a model, so project summaries have their own app-only request.
 import { basename } from "node:path";
-import { bindingsDirOf } from "../../core/paths.ts";
-import { THREAD_ID } from "../../core/selection.ts";
-import { boundThread } from "./binding.ts";
-import { PLUGIN_ID } from "./install.ts";
+import { panelOwner } from "./binding.ts";
 import { codexProject } from "./media-scope.ts";
 
 type Json = Record<string, any>;
@@ -20,13 +17,10 @@ export const projectPanelDeclaration = (zh: boolean) => ({
 });
 
 export function panelProjectScope(root: string, home: string, args: Json, meta?: Json) {
-  const thread = meta?.threadId ?? meta?.thread_id;
-  if (!meta || typeof thread !== "string" || !THREAD_ID.test(thread) ||
-      Object.keys(meta).some(key => !["threadId","thread_id","sessionId","session_id","plugin_id","progressToken"].includes(key)) ||
-      ["threadId","thread_id","sessionId","session_id"].some(key => key in meta && meta[key] !== thread) ||
-      ("plugin_id" in meta && meta.plugin_id !== PLUGIN_ID) ||
-      !args || !["status","open"].includes(args.action) || Object.keys(args).some(key => !["action","lang"].includes(key)) ||
-      ("lang" in args && typeof args.lang !== "string") || boundThread(thread, bindingsDirOf(root))) return;
+  const thread = panelOwner(root, meta);
+  if (!thread || !args || !["status","open"].includes(args.action) ||
+      Object.keys(args).some(key => !["action","lang"].includes(key)) ||
+      ("lang" in args && typeof args.lang !== "string")) return;
   return { ...codexProject(home, thread), session: thread, turn: "panel" };
 }
 

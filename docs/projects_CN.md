@@ -85,6 +85,8 @@ node "/path/to/CAM/plugin/src/cam.ts" project open
 
 桌面端需要经过 CAM 连接官方服务，且主会话身份可核实。API 密钥、第三方网关和子代理不适用。
 
+Codex 可以把同一主会话分成多份记录。CAM 会沿用同一账号和项目目录下的有效授权。若缺少某段、出现多个可能的当前段或身份冲突，素材可能仍能浏览，项目访问会暂停。可在同一目录新建独立主会话继续使用项目库。请保留原会话文件。
+
 | 客户端 | 接入方法与限制 |
 | --- | --- |
 | Codex | 退出 Codex，确认已装 Codex CLI。在 CAM 源码根目录运行 `node ./plugin/src/cam.ts install` 更新缓存副本，重启后使用 ChatGPT 登录。用 Code Mode 时，让它按顺序输出返回的文字、图片和音频。 |

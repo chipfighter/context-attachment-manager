@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { join } from "node:path";
 import { Readable, type Duplex } from "node:stream";
@@ -15,15 +15,31 @@ import { setHandoff } from "../../plugin/src/core/handoff/store.ts";
 import { selectionDirOf } from "../../plugin/src/core/paths.ts";
 import { ProjectStore } from "../../plugin/src/core/project/store.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
-import { projectProxyReady } from "./project-proxy-ready.ts";
+import { codexProjectPanel } from "../../plugin/src/project-host-panel.ts";
 import { callProjectTool } from "../../plugin/src/project-tools.ts";
 import { systemEnv } from "../transport/v20-replay-host.ts";
+import { projectProxyReady } from "./project-proxy-ready.ts";
 import { engineTestPort } from "./proxy-test-ports.ts";
-import { workspace, type Client } from "./visual-fixtures.ts";
+import { images, workspace, type Client } from "./visual-fixtures.ts";
 
 type Json = Record<string, any>;
 const host = "127.0.0.1", path = "/backend-api/codex/responses";
 const encode = (obj: Json, masked: boolean) => wsFrame(1, Buffer.from(JSON.stringify(obj)), { masked });
+const row = (type: string, payload: Json) => JSON.stringify({ timestamp: new Date().toISOString(), type, payload }) + "\n";
+
+// Codex keeps the logical thread in session_meta. Only the filename and
+// the next history_base refer to the individual segment.
+function segment(c: Client, previous = { id: c.session, file: c.file, ordinal: 0 }) {
+  const prefix = readFileSync(previous.file, "utf8");
+  const header = JSON.parse(prefix.split("\n", 1)[0]).payload;
+  const ordinal = previous.ordinal + prefix.split("\n").length - 1;
+  const id = randomUUID(), file = c.file.replace(/\.jsonl$/, "_" + id + ".jsonl");
+  writeFileSync(file, row("session_meta", { ...header, session_id: c.session, history_base: {
+    thread_id: previous.id, end_byte_offset: Buffer.byteLength(prefix), end_ordinal_exclusive: ordinal,
+  } }));
+  return { id, file, ordinal };
+}
+
 function headers(c: Client, trigger: string, account: string) {
   return { authorization: "Bearer synthetic", "chatgpt-account-id": account, "thread-id": c.session,
     "x-codex-turn-metadata": JSON.stringify({ thread_id: c.session, session_id: c.session, turn_id: c.turn,
@@ -76,9 +92,10 @@ test("project identity follows production Codex HTTP and WebSocket turns", { tim
   const w = workspace(t);
   const outside = join(w.project, "independent");
   mkdirSync(outside);
-  // The shared fixture places every rollout in one dated directory. Create
-  // all headers before the proxy first indexes older session directories.
-  const [http, live, wrong, local] = Array.from({ length: 4 }, () => w.client("codex"));
+  // Create the root headers before the proxy first indexes older session directories.
+  const [http, live, wrong, local, paged] = Array.from({ length: 5 }, () => w.client("codex"));
+  const endings = ["output", "turn_aborted", "missing base", "branch"].map(end => ({ end, c: w.client("codex") }));
+  const collisions = ["none", "item", "outer", "nested"].map(field => ({ field, c: w.client("codex") }));
   const unrelated = w.client("codex", outside);
   const port = await engineTestPort("handoff");
   using store = new ProjectStore(w.root, w.project, true);
@@ -133,19 +150,17 @@ test("project identity follows production Codex HTTP and WebSocket turns", { tim
     assert.equal(response.status, 200);
     assert.equal((await response.json()).status, "completed");
   }
-  async function call(c: Client, state: "enroll" | "allow" | "deny") {
-    const itemId = randomUUID(), callId = randomUUID();
+  type Access = "enroll" | "allow" | "deny";
+  const readArgs = { id: log.id, firstLine: 1, lastLine: 1 };
+  async function verify(c: Client, state: Access, itemId = "item", callId = "nested") {
     const name = state === "enroll" ? "cam_project_list" : "cam_project_read";
-    const args = state === "enroll" ? {} : { id: log.id, firstLine: 1, lastLine: 1 };
-    c.add({ type: "custom_tool_call", namespace: "functions", name: "exec", id: itemId,
-      input: "await tools.mcp__codex_attachment_manager__" + name + "(" + JSON.stringify(args) + ")",
-      call_id: callId, status: "completed", internal_chat_message_metadata_passthrough: { turn_id: c.turn } });
+    const args = state === "enroll" ? {} : readArgs;
     const result = await callProjectTool(port, w.root, "codex", name, args, { itemId, callId, plugin_id: PLUGIN_ID,
       threadId: c.session, sessionId: c.session, "x-codex-turn-metadata": { thread_id: c.session,
         session_id: c.session, turn_id: c.turn } });
     const [info, ...parts] = result.content as Json[];
     const message = JSON.parse(info.text);
-    assert.equal("isError" in result && !!result.isError, state !== "allow");
+    assert.equal("isError" in result && !!result.isError, state !== "allow", info.text);
     if (state === "allow") {
       assert.equal(message.id, log.id, info.text);
       assert.deepEqual(parts, [{ type: "text", text: line }]);
@@ -160,7 +175,18 @@ test("project identity follows production Codex HTTP and WebSocket turns", { tim
         list: ["log"], read: ["log"], decide: false, publish: [], expires: Date.now() + 60_000,
       } });
     }
-    c.add({ type: "custom_tool_call_output", call_id: callId, output: info.text });
+    return info.text;
+  }
+  function exec(c: Client, id: string, call_id: string, enroll = false) {
+    const name = enroll ? "cam_project_list" : "cam_project_read";
+    return { type: "custom_tool_call", namespace: "functions", name: "exec", id, call_id,
+      input: "await tools.mcp__codex_attachment_manager__" + name + "(" + JSON.stringify(enroll ? {} : readArgs) + ")",
+      status: "completed", internal_chat_message_metadata_passthrough: { turn_id: c.turn } };
+  }
+  async function call(c: Client, state: Access) {
+    const itemId = randomUUID(), callId = randomUUID();
+    c.add(exec(c, itemId, callId, state === "enroll"));
+    c.add({ type: "custom_tool_call_output", call_id: callId, output: await verify(c, state, itemId, callId) });
   }
 
   const other = randomUUID();
@@ -247,6 +273,64 @@ test("project identity follows production Codex HTTP and WebSocket turns", { tim
       await post(local, "composer");
       await call(local, "allow");
     });
+    await t.test("Manual image selection on a continued thread retries via HTTP and reads the shared log", async () => {
+      manual(paged);
+      paged.ask("核对图片和日志。", [images[0]]);
+      const next = segment(paged);
+      const socket = await open(paged);
+      if (typeof socket !== "number") socket.close();
+      assert.equal(socket, 426);
+      await post(paged, "composer");
+      appendFileSync(next.file, row("response_item", exec(paged, "item", "outer")));
+      await verify(paged, "allow");
+    });
+    for (const { c, end } of endings) {
+      await t.test("A continued Code Mode call loses project access on " + end, async () => {
+        c.ask("检查项目日志。");
+        await post(c, "composer");
+        const next = segment(c);
+        // Stale data beyond the inherited byte offset cannot cancel the new call.
+        const abort = row("event_msg", { type: "turn_aborted", turn_id: c.turn });
+        if (end !== "branch") appendFileSync(c.file, abort);
+        await verify(c, "deny");
+        appendFileSync(next.file, row("inter_agent_communication_metadata", { trigger_turn: false }));
+        appendFileSync(next.file, row("response_item", exec(c, "item", "outer")));
+        if (end === "branch" || end === "missing base") {
+          const launches: string[] = [];
+          const panel = async (action: string) => (await codexProjectPanel(w.root, w.homes.codex, { action },
+            { threadId: c.session }, async (_root, project) => { launches.push(project); return true; }))._meta.project;
+          assert.deepEqual(await panel("status"), { status: "active", name: "project", versions: 1, decisions: 0 });
+          assert.deepEqual(await panel("open"), { status: "opened" });
+          await verify(c, "allow");
+          if (end === "branch") segment(c);
+          else segment(c, { ...next, id: randomUUID() });
+          for (const action of ["status", "open"]) assert.deepEqual(await panel(action), { status: "unavailable" });
+          assert.deepEqual(launches, [w.project]);
+        } else {
+          await verify(c, "allow");
+          const last = segment(c, next);
+          const output = await verify(c, "allow");
+          appendFileSync(last.file, end === "turn_aborted" ? abort :
+            row("response_item", { type: "custom_tool_call_output", call_id: "outer", output }));
+        }
+        await verify(c, "deny");
+      });
+    }
+    for (const { c, field } of collisions) {
+      const title = field === "none" ? "Code Mode accepts fresh IDs after a previous turn" :
+        "Code Mode rejects reuse of a previous segment's " + field + " ID";
+      await t.test(title, async () => {
+        c.ask("Earlier request.");
+        const prior = field === "outer" || field === "nested" ? field : "prior";
+        c.add(exec(c, field === "item" ? "item" : "earlier", prior));
+        c.add({ type: "custom_tool_call_output", call_id: prior, output: "done" });
+        c.finish();
+        c.ask("Follow up.");
+        await post(c, "composer");
+        appendFileSync(segment(c).file, row("response_item", exec(c, "item", "outer")));
+        await verify(c, field === "none" ? "allow" : "deny");
+      });
+    }
   } finally {
     if (child.exitCode === null && child.signalCode === null) {
       const exit = once(child, "exit");

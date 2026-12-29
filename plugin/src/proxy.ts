@@ -44,6 +44,8 @@ import { CODEX_BASE, imageSizesOf, nativeRequest, needsRewrite, OPENAI_API_HOST,
 import { codexHistoryLimit, codexRequestReader } from "./adapters/codex/request-reader.ts";
 import { HttpRewriters } from "./adapters/codex/http-pool.ts";
 import { withHistoryCache } from "./adapters/codex/thread-index.ts";
+import { codexSession } from "./adapters/codex/session-chain.ts";
+import { reviewReadBytes } from "./core/handoff/native.ts";
 import { manageSocket, type WsPreview } from "./adapters/codex/ws.ts";
 import { managedThread } from "./adapters/codex/ws-input.ts";
 import { WsRecovery, type WsAttempt } from "./adapters/codex/ws-recovery.ts";
@@ -500,7 +502,18 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     const upstream = route.host;
     const platform = route.platform ?? (upstream === CLAUDE_HOST ? "claude" : "codex");
     const identity = requestIdentity(req.headers);
-    const peer = req.method === "POST" ? handoffPeer(route, req.headers) : null;
+    let peer = req.method === "POST" ? handoffPeer(route, req.headers) : null;
+    // A composer header alone does not require synchronous grant callbacks.
+    // Keep incomplete, unrelated or oversized sessions on the ordinary HTTP
+    // worker path. Project tools authenticate separately below.
+    if (peer?.host === "codex" && identity.turnTrigger === "composer") {
+      try {
+        const { pages } = codexSession(homes.codex, peer.session);
+        const owner = pages[0].header.payload;
+        if (!owner.creator_user_id || owner.creator_account_id !== peer.account ||
+            pages.reduce((n, page) => n + page.end, 0) > reviewReadBytes) peer = null;
+      } catch { peer = null; }
+    }
     if (platform === "codex" && req.method === "POST" && path === CODEX_BASE + "responses" &&
         identity.threadId && identity.turnId && retiredAt === null && !previousWriterAlive()) {
       projectIdentities.observe(projectPeer(route,req.headers) ??

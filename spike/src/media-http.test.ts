@@ -68,7 +68,8 @@ async function post(port: number, peer: Json, q: Json, chunked = false) {
   const raw = Buffer.from(JSON.stringify(chunked ? { ...q, instructions: "x".repeat(4 * 1024 ** 2) } : q));
   assert.equal(raw.length > 4 * 1024 ** 2, chunked);
   const body = chunked ? raw : zstdCompressSync(raw);
-  const meta = { thread_id: peer.session, session_id: peer.session, turn_id: peer.turn };
+  const meta = { thread_id: peer.session, session_id: peer.session, turn_id: peer.turn,
+    ...(chunked ? { turn_trigger: "composer", agent_path: "/root" } : {}) };
   const req = request({ host: "127.0.0.1", port, path: endpoint, method: "POST", agent: false,
     signal: AbortSignal.timeout(20_000), headers: {
       authorization: "Bearer synthetic", "chatgpt-account-id": peer.account,

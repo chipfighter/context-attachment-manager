@@ -8,10 +8,11 @@ import { locateNativeSession as locate } from "./core/handoff/location.ts";
 import { nativeReadBudget, validPng, type NativeSession, type NativeTurn } from "./core/handoff/native.ts";
 import type { Upload } from "./core/handoff/registry.ts";
 import { buildClaudeIndex, compactRecord, isPrompt, type ClaudeImage, type ClaudeRecord } from "./adapters/claude/claude-index.ts";
-import { isUserThread } from "./adapters/codex/binding.ts";
+import { directOwner } from "./adapters/codex/native-boundary.ts";
+import { codexSession, isAgentMetadata, type SessionPage } from "./adapters/codex/session-chain.ts";
 import { buildIndex, compactRolloutRecord, type Parsed } from "./adapters/codex/thread-index.ts";
 import { hostMarkup, imageTag } from "./adapters/protocols/handoff.ts";
-import { unambiguousJson } from "./adapters/protocols/json-fields.ts";
+import { record, unambiguousJson } from "./adapters/protocols/json-fields.ts";
 import { fetchedIdIn } from "./core/images.ts";
 import { readLines } from "./core/jsonl.ts";
 import { LruCache } from "./core/memory.ts";
@@ -48,10 +49,12 @@ function prefix(file: string, end: number) {
     return hash;
   } finally { closeSync(fd); }
 }
-type Position = { offset: number; length: number; png?: Set<number>; results?: Set<string>; hash?: string };
+type Position = { file: string; offset: number; length: number; png?: Set<number>; results?: Set<string>; hash?: string };
 type Snapshot = {
   key: string; size: number; digest: string; weight: number;
   rows: (Parsed | ClaudeRecord)[];
+  header?: string;
+  firstOrdinal?: number;
   ambiguous?: boolean;
 };
 const positions = new WeakMap<object, Position>();
@@ -67,16 +70,22 @@ function pngData(host: Host, block: Json) {
 
 // Decode only appended records. Check the old byte prefix before reusing its
 // offsets. A rewrite plus append must never splice two different histories.
-function snapshot(host: Host, file: string, budget: Budget) {
-  const { key, size } = status(file);
-  if (budget.exceeded || budget.files >= 33 || size > budget.remaining) {
+function checkBudget(budget: Budget, files: number, bytes: number) {
+  if (budget.exceeded || budget.files + files > 33 || bytes > budget.remaining) {
     budget.exceeded = true;
     throw new Error("handoff read budget exceeded");
   }
+}
+function snapshot(file: string, budget: Budget, page?: SessionPage) {
+  const host = page ? "codex" : "claude";
+  const physical = status(file);
+  const key = physical.key, size = page?.end ?? physical.size;
+  check(!page || page.key === key && size > 0 && size <= physical.size);
+  checkBudget(budget, 1, size);
   budget.remaining -= size;
   budget.files++;
   const old = snapshots.get(file);
-  if (old?.key === key) {
+  if (old?.key === key && old.size === size) {
     // In particular, replacing the owner or the decision by equal-length
     // text can leave every stat field unchanged on Windows.
     check(prefix(file, size).digest("hex") === old.digest);
@@ -98,7 +107,7 @@ function snapshot(host: Host, file: string, budget: Budget) {
     const raw = JSON.parse(text);
     check(token(raw?.type));
     const message = host === "codex" ? raw.payload : raw.message;
-    const position: Position = { offset, length: line.length };
+    const position: Position = { file, offset, length: line.length };
     if (message?.role === "user" && Array.isArray(message.content)) {
       message.content.forEach((block: Json, part: number) => {
         const data = pngData(host, block);
@@ -113,7 +122,16 @@ function snapshot(host: Host, file: string, budget: Budget) {
       if (position.png) position.hash = createHash("sha256").update(line).update("\n").digest("hex");
     }
     let record: Parsed | ClaudeRecord;
-    if (host === "codex") {
+    if (page) {
+      check(unambiguousJson(text, raw));
+      if ("ordinal" in raw) {
+        check(Number.isSafeInteger(raw.ordinal));
+        next.firstOrdinal ??= raw.ordinal - next.rows.length;
+        check(raw.ordinal === next.firstOrdinal + next.rows.length);
+      }
+      // compactRolloutRecord drops envelope fields, including the owner.
+      if (raw.type === "inter_agent_communication_metadata") check(isAgentMetadata(raw, page.header.payload.id));
+      if (offset === 0) next.header = sha(JSON.stringify(raw));
       const { row, weight } = compactRolloutRecord(line, offset, file, raw);
       record = row;
       // Events may duplicate uploads and tool results. Keep just user text.
@@ -143,7 +161,10 @@ function snapshot(host: Host, file: string, budget: Budget) {
   return next;
 }
 
-type Origin = { host: Host; session: string; home: string; file: string; key: string; size: number; digest: string; fresh: boolean };
+type Origin = {
+  host: Host; session: string; fresh: boolean;
+  current: () => boolean; verify: () => boolean; unchanged: () => boolean;
+};
 type Location = { origin: Origin; position: Position; part: number; ordinal: number };
 const locations = new WeakMap<Upload, Location>();
 
@@ -156,18 +177,18 @@ function originals(uploads: Upload[], standalone: boolean): string[] | null {
     const first = locations.get(uploads[0]);
     check(first);
     const { origin, position } = first;
-    const { host, session, home, file, key, size } = origin;
+    const { host } = origin;
     const picks = uploads.map(upload => {
       const where = locations.get(upload);
       check(upload.note && upload.supported && where?.origin === origin && where.position === position);
       return where;
     });
-    check((standalone || origin.fresh) && locate(host, session, home) === file && status(file).key === key);
+    check((standalone || origin.fresh) && origin.current());
     // The standalone accessor can outlive the synchronous request. Recheck
     // the rest of its history too, including any intervening decision.
-    if (standalone) check(prefix(file, size).digest("hex") === origin.digest);
+    if (standalone) check(origin.verify());
     const bytes = Buffer.allocUnsafe(position.length + 1);
-    const fd = openSync(file, "r");
+    const fd = openSync(position.file, "r");
     try {
       for (let at = 0; at < bytes.length;) {
         const n = readSync(fd, bytes, at, bytes.length - at, position.offset + at);
@@ -193,7 +214,7 @@ function originals(uploads: Upload[], standalone: boolean): string[] | null {
       decodePng(png);
       return data;
     });
-    return status(file).key === key ? result : null;
+    return origin.unchanged() ? result : null;
   } catch { return null; }
 }
 
@@ -267,12 +288,13 @@ function codexNamespace(previous: boolean, message: string) {
   return previous;
 }
 
+function mainTask(thread: string, payload: unknown, turn?: string) {
+  return record(payload) && directOwner(thread, payload, turn);
+}
+
 function codex(origin: Origin, rows: Parsed[], stamp: string): NativeSession {
   const meta = rows[0].payload;
-  check(rows[0].type === "session_meta" && meta.id === origin.session &&
-    (meta.session_id == null || meta.session_id === origin.session) && isUserThread(meta) &&
-    meta.history_base == null && meta.forked_from_thread_id == null && meta.agent_path == null && meta.agent_id == null &&
-    (["cli", "vscode", "appServer", "app_server", "desktop"].includes(meta.source) || meta.source?.custom === "desktop"));
+  check(rows[0].type === "session_meta" && meta.id === origin.session && mainTask(origin.session, meta));
   const session: NativeSession = { project: projectOf(meta.cwd), stamp, turns: [],
     owner: owner(meta.creator_user_id, meta.creator_account_id) };
   const started = meta.timestamp ?? rows[0].timestamp;
@@ -298,12 +320,16 @@ function codex(origin: Origin, rows: Parsed[], stamp: string): NativeSession {
   }
   for (const row of rows.slice(1)) {
     const { type, payload: p } = row;
+    if (type === "inter_agent_communication_metadata") continue; // Checked before compaction.
+    const active = type === "event_msg" && p.type === "task_started" ? p.turn_id : turn?.id;
+    check(mainTask(origin.session, p, active) &&
+      (p.turn_attribution == null || mainTask(origin.session, p.turn_attribution, active)));
     if (type === "token_usage_record") {
       check(turn && p.thread_id === origin.session && p.turn_id === turn.id &&
         (p.session_id == null || p.session_id === origin.session));
       continue;
     }
-    check(!Array.isArray(p) && ["response_item", "event_msg", "turn_context", "world_state"].includes(type));
+    check(["response_item", "event_msg", "turn_context", "world_state"].includes(type));
     if (type === "turn_context") {
       check(turn && (p.turn_id == null || p.turn_id === turn.id) && (p.cwd == null || p.cwd === session.project));
       check(p.disabled_plugin_ids == null || Array.isArray(p.disabled_plugin_ids));
@@ -313,13 +339,10 @@ function codex(origin: Origin, rows: Parsed[], stamp: string): NativeSession {
     }
     if (type === "event_msg") {
       check(token(p.type) && !/aborted|rollback|rolled_back|compact|^error$|interrupted|cancelled/.test(p.type));
-      check(p.thread_id == null || p.thread_id === origin.session);
       if (p.type === "task_started") {
         commit();
         const id = p.turn_id;
-        const a = p.turn_attribution;
-        check(token(id) && !seen.has(id) && !a?.parent_turn_id && !a?.initiating_agent_path && !a?.turn_trigger &&
-          (a?.turn_id == null || a.turn_id === id) && (a?.root_turn_id == null || a.root_turn_id === id));
+        check(token(id) && !seen.has(id));
         seen.add(id);
         turn = { id, prompt: "", uploads: [], complete: false, calls: [] };
         allowed = disabled = false;
@@ -351,7 +374,8 @@ function codex(origin: Origin, rows: Parsed[], stamp: string): NativeSession {
     if (type !== "response_item") continue;
     item++;
     const info = p.internal_chat_message_metadata_passthrough;
-    check(token(p.type) && p.type !== "compaction" && (info?.turn_id == null || info.turn_id === turn?.id));
+    check(token(p.type) && p.type !== "compaction" && (info == null ||
+      mainTask(origin.session, info, turn?.id) && (info.turn_id == null || info.turn_id === turn?.id)));
     if (p.type === "custom_tool_call" || p.type === "function_call") {
       check(turn && !turn.complete && token(p.call_id) && token(p.name) && !calls.has(p.call_id) &&
         (p.id == null || token(p.id)));
@@ -485,25 +509,56 @@ function claude(origin: Origin, rows: ClaudeRecord[], stamp: string) {
   return { view: finish(session, replies), index };
 }
 
-function source(host: Host, session: string, home: string, budget: Budget) {
-  const file = locate(host, session, home);
-  const { key, size, digest, rows, ambiguous } = snapshot(host, file, budget);
-  const origin = { host, session, home, file, key, size, digest, fresh: true };
+function grant(host: Host, session: string, current: () => boolean, verify: () => boolean, unchanged = current): Origin {
+  const origin = { host, session, current, verify, unchanged, fresh: true };
   queueMicrotask(() => { origin.fresh = false; });
-  const stamp = sha(JSON.stringify([host, session, file, key, digest]));
+  return origin;
+}
+
+function codexSource(session: string, home: string, budget: Budget) {
+  checkBudget(budget, 1, 1);
+  const { pages, current } = codexSession(home, session);
+  checkBudget(budget, pages.length, pages.reduce((sum, page) => sum + page.end, 0));
+  const rows: Parsed[] = [];
+  let ordinal = 0, weight = 0;
+  const ranges = pages.map((page, index) => {
+    const trigger = page.header.payload.turn_trigger;
+    check(trigger == null || trigger === "composer");
+    const part = snapshot(page.file, budget, page);
+    check(part.header === sha(JSON.stringify(page.header)) && part.rows[0]?.type === "session_meta");
+    check(part.firstOrdinal === undefined || part.firstOrdinal === ordinal);
+    // The native ordinal counts every header. Only the first establishes
+    // the session here. Later headers must not restart an in-progress turn.
+    ordinal += part.rows.length;
+    weight += part.weight;
+    check(ordinal <= 100_000 && weight <= 128 * 1024 ** 2 &&
+      (page.ordinal === undefined || page.ordinal === ordinal));
+    for (let i = index ? 1 : 0; i < part.rows.length; i++) rows.push(part.rows[i] as Parsed);
+    return { file: page.file, key: page.key, end: page.end, digest: part.digest };
+  });
+  const origin = grant("codex", session, current,
+    () => ranges.every(r => prefix(r.file, r.end).digest("hex") === r.digest));
+  return { origin, rows, stamp: sha(JSON.stringify(["codex", session, ranges])) };
+}
+
+function claudeSource(session: string, home: string, budget: Budget) {
+  const file = locate("claude", session, home);
+  const { key, size, digest, rows, ambiguous } = snapshot(file, budget);
+  const unchanged = () => status(file).key === key;
+  const origin = grant("claude", session, () => locate("claude", session, home) === file && unchanged(),
+    () => prefix(file, size).digest("hex") === digest, unchanged);
+  const stamp = sha(JSON.stringify(["claude", session, file, key, digest]));
   return { origin, rows, stamp, ambiguous };
 }
 
 // Review can re-open a specific indexed PNG even without a feature note.
 // Keep its access separate from the original handoff's labelled batch grant.
 export function claudeEvidence(home: string, session: string, budget: Budget) {
-  const { origin, rows, stamp, ambiguous } = source("claude", session, home, budget);
+  const { origin, rows, stamp, ambiguous } = claudeSource(session, home, budget);
   check(!ambiguous);
   const evidence = claude(origin, rows as ClaudeRecord[], stamp);
-  const { file, key, size, digest } = origin;
-  check(status(file).key === key);
-  const current = () => locate("claude", session, home) === file && status(file).key === key &&
-    prefix(file, size).digest("hex") === digest && status(file).key === key;
+  check(origin.unchanged());
+  const current = () => origin.current() && origin.verify() && origin.unchanged();
   const resultPng = (image: ClaudeImage) =>
     !!positions.get(evidence.index.chain[image.item])?.results?.has(image.part + ":" + image.sub);
   return { ...evidence, current, resultPng };
@@ -511,8 +566,9 @@ export function claudeEvidence(home: string, session: string, budget: Budget) {
 
 export function nativeSession(host: Host, session: string, home: string, budget = nativeReadBudget()): NativeSession | null {
   try {
-    const { origin, rows, stamp } = source(host, session, home, budget);
+    check(host === "codex" || host === "claude");
+    const { origin, rows, stamp } = host === "codex" ? codexSource(session, home, budget) : claudeSource(session, home, budget);
     const result = host === "codex" ? codex(origin, rows as Parsed[], stamp) : claude(origin, rows as ClaudeRecord[], stamp).view;
-    return status(origin.file).key === origin.key ? result : null;
+    return origin.unchanged() ? result : null;
   } catch { return null; }
 }

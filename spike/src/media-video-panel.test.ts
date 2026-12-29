@@ -16,17 +16,23 @@ import { MediaStore } from "../../plugin/src/core/media/store.ts";
 import { previewVideo } from "../../plugin/src/core/media/video-decode.ts";
 import { codexProject } from "../../plugin/src/adapters/codex/media-scope.ts";
 import { panelVideoAsync } from "../../plugin/src/adapters/codex/video-panel.ts";
+import { bindThread } from "../../plugin/src/adapters/codex/binding.ts";
+import { bindingsDirOf } from "../../plugin/src/core/paths.ts";
 
 const skip=process.env.CAM_TEST_VIDEO!=="1"||!["win32","linux"].includes(process.platform);
 type Json=Record<string,any>;
 test("a model, a switched panel or an unbound caller cannot supply a video owner",async()=>{
   const threadId=randomUUID();
   for(const meta of [undefined,{}, {threadId,sessionId:randomUUID()},{threadId,"x-codex-turn-metadata":{}},
-    {threadId,itemId:"call"},{threadId,parent_thread_id:threadId}]) {
+    {threadId,itemId:"call"},{threadId,parent_thread_id:threadId},{threadId,agent_path:"/root/child"},
+    {threadId,history_base:{thread_id:threadId}},{threadId,turn_trigger:"composer_predictions"}]) {
     const reply=await panelVideoAsync("unused","unused",{action:"list"},meta);
     assert(reply.isError && reply._meta.video.reason==="denied");
   }
   assert((await panelVideoAsync("unused","unused",{action:"list",threadId},{threadId})).isError);
+  using dir=mkdtempDisposableSync(join(tmpdir(),"cam-video-bind-"));
+  bindThread(threadId,randomUUID(),bindingsDirOf(dir.path));
+  assert.equal((await panelVideoAsync(dir.path,dir.path,{action:"list"},{threadId}))._meta.video.reason,"denied");
 });
 
 test("an authorized local panel saves, compares and replays old MP4s without exposing them to model content",

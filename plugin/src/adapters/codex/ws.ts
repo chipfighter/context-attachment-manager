@@ -15,7 +15,7 @@ import { findImages } from "../protocols/openai-responses/images.ts";
 import { applyHandoff, type Offer } from "../protocols/handoff.ts";
 import { groupOriginals, needsFullMedia, SAME_SIZE } from "./ws-images.ts";
 import { imageSizesOf } from "./engine.ts";
-import { nativeOwner } from "./native-audio.ts";
+import { directOwner, nativeOwner } from "./native-boundary.ts";
 import { batchFingerprint, mayDisplayImage, rewriteWsPayload, stillSelected, textAnswer, type WsContext, type WsPrefix } from "./ws-input.ts";
 import type { WsAttempt } from "./ws-recovery.ts";
 import { replayTarget, WS_INPUT_LIMIT as INPUT_LIMIT } from "./replay.ts";
@@ -130,11 +130,13 @@ export class WsTurn {
     const warm = !!j.previous_response_id && !delta;
     const source = warm ? { ...j, previous_response_id: undefined } : j;
     const production = !this.ctx.transportTrial;
+    const direct = directOwner(this.ctx.threadId, meta, turnId) && directOwner(this.ctx.threadId, turn, turnId);
+    if (!direct && delta && prev?.audio) throw new Refusal("audio requires HTTP");
     if (production && needsFullMedia(j.input)) throw new Refusal("media requires HTTP");
     // A tool receipt can look like ordinary text. Decide on the original
     // frame once, before any rewrite, handoff or upstream write. Codex owns
     // the full HTTP retry and that request must prove access independently.
-    if (production && !price && !this.ctx.audioWs && this.ctx.audioHttp && await this.ctx.audioHttp(turnId, j))
+    if (direct && production && !price && !this.ctx.audioWs && this.ctx.audioHttp && await this.ctx.audioHttp(turnId, j))
       throw new Refusal("audio requires HTTP");
     const generated = !production && this.ctx.preview ? new WeakSet<object>() : undefined;
     const fullLimit = production ? Math.min(this.ctx.fullLimit ?? replayTarget(), base) : undefined;
@@ -179,7 +181,7 @@ export class WsTurn {
     flight.prefix = out.prefix;
     // A new user prompt must still go through the ordinary handoff check.
     // If it needs a transfer, leave the server prefix alone and retry full.
-    const offer = large || price ? null : await this.ctx.handoff?.(turnId, j, delta && !nextTurn, base - data.length);
+    const offer = !direct || large || price ? null : await this.ctx.handoff?.(turnId, j, delta && !nextTurn, base - data.length);
     if (offer && nextTurn) throw new Refusal("handoff needs full input");
     const transfer = offer && applyHandoff("codex", out.json.input, offer, delta ? prev!.calls : undefined);
     const sent = transfer ? { ...out.json, input: transfer.list } : out.json;
@@ -222,7 +224,7 @@ export class WsTurn {
       if (confirmedOnly && !transfer) return this.prepareInput(data,true);
       throw new Refusal("full replay exceeds limit");
     }
-    if (production && this.ctx.audioWs) {
+    if (direct && production && this.ctx.audioWs) {
       // Refuse before writing a changed frame. Existing native media and
       // verified-history loans never pass through the experimental path.
       if (large && await this.ctx.audioHttp?.(turnId,j)) throw new Refusal("audio requires HTTP");

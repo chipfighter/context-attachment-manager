@@ -2,18 +2,17 @@
 // read separately requires an active main turn and an unambiguous host call.
 import { isCompactionItem } from "../protocols/openai-responses/compaction.ts";
 import { unambiguousJson } from "../protocols/json-fields.ts";
-import { isUtf8 } from "node:buffer";
 import { createHash, type Hash } from "node:crypto";
-import { closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync, type BigIntStats } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { isAbsolute, relative } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { locateNativeSession } from "../../core/handoff/location.ts";
+import { codexSession } from "./session-chain.ts";
+import { scopeHistory } from "./scope-history.ts";
 import { READ_HISTORY } from "../../core/read-loop.ts";
 import type { MediaProject, MediaScope } from "../../core/media/types.ts";
 import { THREAD_ID } from "../../core/selection.ts";
-import { isUserThread } from "./binding.ts";
 import { PLUGIN, PLUGIN_ID, SERVER_NAME } from "./install.ts";
-import { nativeOwner } from "./native-boundary.ts";
+import { directOwner, nativeOwner } from "./native-boundary.ts";
 
 type Json = Record<string, any>;
 
@@ -46,60 +45,16 @@ function main(source: Json, thread: string, projectCall = false) {
     check(nativeOwner(thread, source) && source.history_base == null);
     return;
   }
-  check(["threadId", "thread_id", "sessionId", "session_id"].every(k => !(k in source) || source[k] === thread) &&
-    ["forked_from_id", "forked_from_thread_id", "parent_thread_id", "parent_turn_id", "subagent_kind",
-      "x-codex-parent-thread-id", "x-openai-subagent", "initiating_agent_path", "turn_trigger",
-      "agent_id", "agent_path", "history_base"].every(k => source[k] == null));
+  check(directOwner(thread, source));
 }
 
 function projectOf(home: string, thread: string, p: Json, projectCall = false): MediaProject {
   main(p, thread, projectCall);
-  check(p.id === thread && isUserThread(p) && (["cli", "vscode", "appServer", "app_server", "desktop"].includes(p.source) ||
-    (p.source?.custom === "desktop" && Object.keys(p.source).length === 1)));
   check(token(p.creator_user_id) && token(p.creator_account_id));
   const profile = lstatSync(home, { bigint: true });
   const actor = hash("cam/media/v1/codex/actor", home, String(profile.dev), String(profile.ino),
     String(profile.birthtimeNs), p.creator_user_id, p.creator_account_id);
   return { host: "codex", actor, project: physical(p.cwd) };
-}
-
-const identity = (s: BigIntStats) => [s.dev, s.ino, s.birthtimeNs].join(":");
-function stamp(s: BigIntStats) {
-  check(s.isFile() && s.nlink === 1n && s.ino && s.size > 0n);
-  return [identity(s), s.size, s.ctimeNs, s.mtimeNs].join(":");
-}
-
-// Read just the bounded session header for project setup. At call time the
-// entire stream must be checked for conflicting IDs and later cancellations.
-// Older turns are streamed, including on a cold, image-heavy rollout.
-function* rows(fd: number, size: number, headerOnly: boolean, chain?: Hash) {
-  const limit = headerOnly ? 4 * 1024 ** 2 : 256 * 1024 ** 2;
-  check(headerOnly || size <= limit);
-  const end = Math.min(size, limit);
-  const block = Buffer.allocUnsafe(Math.min(end, headerOnly ? 16 * 1024 : 256 * 1024));
-  let pieces: Buffer[] = [], start = 0, count = 0;
-  for (let pos = 0; pos < end;) {
-    const n = readSync(fd, block, 0, Math.min(block.length, end - pos), pos);
-    check(n > 0);
-    const chunk = block.subarray(0, n);
-    let from = 0;
-    for (let i = chunk.indexOf(10); i >= 0; i = chunk.indexOf(10, from)) {
-      const tail = chunk.subarray(from, i);
-      const line = pieces.length ? Buffer.concat([...pieces, tail]) : tail;
-      check(++count <= 100_000 && line.length <= (count === 1 ? 4 : 32) * 1024 ** 2 && isUtf8(line));
-      const row = JSON.parse(line.toString("utf8"));
-      check(record(row) && token(row.type) && record(row.payload));
-      if (chain && row.type === "response_item") chain.update(line).update("\n");
-      yield row;
-      pieces = [];
-      from = i + 1;
-      start = pos + from;
-    }
-    pos += n;
-    check(pos - start <= 32 * 1024 ** 2);
-    if (from < n) pieces.push(Buffer.from(chunk.subarray(from)));
-  }
-  check(start === size);
 }
 
 type Turn = Pick<CodexMediaEvidence, "thread" | "turn" | "account"> & { through?: number; projectTool?: string };
@@ -171,7 +126,7 @@ function verifyItem(p: Json, e: Turn, cwd: string) {
 function scan(history: Iterable<Json>, e: Turn, cwd: string, meta?: Json, chain?: Hash) {
   check(token(e.turn));
   // A linked WS response is only meaningful on the same host prefix.
-  // rows hashes the original bytes without re-encoding large image fields.
+  // scopeHistory hashes the original bytes without re-encoding large image fields.
   let prior: string | undefined;
   if (meta) verifyMeta(meta, e, cwd);
   const calls = new Map<string, HostCall>();
@@ -261,29 +216,25 @@ function read(home: string, thread: string, e?: Turn, meta?: Json, panel = false
   try {
     check(typeof thread === "string" && THREAD_ID.test(thread));
     const profile = physical(home);
-    const file = locateNativeSession("codex", thread, profile);
-    const before = stamp(lstatSync(file, { bigint: true }));
-    const fd = openSync(file, "r");
-    try {
-      const s = fstatSync(fd, { bigint: true });
-      check(stamp(s) === before);
-      const chain = e?.through === undefined ? undefined : createHash("sha256");
-      const history = rows(fd, Number(s.size), !e && !panel, chain);
-      const first = history.next();
-      check(!first.done && first.value.type === "session_meta");
-      const header = first.value;
-      const project = projectOf(profile, thread, header.payload, !!e?.projectTool);
-      if (e) check(e.account === header.payload.creator_account_id);
-      const state = e && scan(history, e, header.payload.cwd, meta, chain);
-      let panelCutoff = -1;
-      if (panel) for (const row of history) {
-        check(row.type !== "session_meta" && !(row.type === "event_msg" && /rollback|rolled_back/.test(row.payload.type)));
-        if (row.type === "response_item") panelCutoff++;
-      }
-      check(stamp(fstatSync(fd, { bigint: true })) === before && stamp(lstatSync(file, { bigint: true })) === before);
-      const window = hash("cam/media/v1/codex/window", project.actor, thread, file, identity(s), JSON.stringify(header));
-      return { project, window, state, panelCutoff };
-    } finally { closeSync(fd); }
+    const session = codexSession(profile, thread);
+    const [first] = session.pages, header = first.header;
+    const project = projectOf(profile, thread, header.payload, !!e?.projectTool);
+    if (e) check(e.account === header.payload.creator_account_id);
+    const chain = e?.through === undefined ? undefined : createHash("sha256");
+    const mode = e?.projectTool ? "project" : panel ? "video" : meta ? "media" : "send";
+    const history = scopeHistory(session.pages, thread, mode, chain);
+    const state = e && scan(history, e, header.payload.cwd, meta, chain);
+    let panelCutoff = -1;
+    if (panel) for (const row of history) {
+      check(!(row.type === "event_msg" && /rollback|rolled_back/.test(row.payload.type)));
+      if (row.type === "response_item") panelCutoff++;
+    }
+    if (e || panel) check(session.current());
+    // Preserve existing window IDs for single files. A new page, changed
+    // cut or file replacement must not replay a window from an older branch.
+    const window = hash("cam/media/v1/codex/window", project.actor, thread, first.file, first.identity,
+      JSON.stringify(header), ...session.pages.slice(1).map(p => JSON.stringify([p.file, p.identity, p.header])));
+    return { project, window, state, panelCutoff };
   } catch {
     // Never forward filesystem paths, raw identifiers or malformed JSON.
     throw new Error("unverified Codex media scope");
