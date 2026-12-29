@@ -314,6 +314,8 @@ When a new turn starts, Auto-select replaces eligible earlier screenshots with p
 
 The shared HTTP adapters and the Node.js SDK also recognize complete groups of screenshot calls in a single long turn. With 15 eligible screenshots, CAM can replace the oldest 10 with references and keep the most recent 5. Parallel results stay together. An ambiguous action, an incompatible image reader or an unavailable original can prevent the change. Hermes uses its own in-process implementation. DeepSeek Harness uses its native offload events.
 
+In Claude Code, a screenshot placeholder includes the turn number from the start. Each completed batch keeps its explanatory note in place when later batches arrive or a new turn begins.
+
 Claude Code can use cache counts from completed responses to prioritize competing cache markers. This also works on the registered official endpoint for verified signed-in primary sessions. Other providers, account changes, incomplete responses and signature recovery cannot train that session's policy. This adjustment does not affect image selection.
 
 For supported HTTP responses the local proxy log can contain `platform-usage` token counters. A missing cache counter means the amount is unknown. Replacing an image for the first time changes the prefix at that position. No cache hit or cost reduction is guaranteed.

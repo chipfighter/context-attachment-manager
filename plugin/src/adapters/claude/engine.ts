@@ -265,7 +265,12 @@ export function rewriteClaudeBody(original: Buffer, encoding: string | undefined
   });
   const compactedOut = summaryIn !== null && resend.length < compactedImages.length;
   // v0.8: feature lines in every main conversation (a subagent's requests do not come here).
-  const rewrote = rewriteMessages(json.messages, index, leaveOut, pixels, { lang, copies, noted: compactedOut, features: true, awaiting, history: scope, triggers, ...(selection.auto ? { auto: { currentTurn: current } } : {}) });
+  // A tool result can be retired before its turn ends. Keep the same turn
+  // number and note position as later batches and user prompts arrive.
+  const rewrote = rewriteMessages(json.messages, index, leaveOut, pixels, {
+    lang, copies, noted: compactedOut, features: true, awaiting, history: scope, triggers,
+    ...(selection.auto ? { auto: { currentTurn: current, numberedScreens: true } } : {}),
+  });
   const report = rewrote.report;
   let messages = rewrote.messages;
   let compacted: Json | null = null;
