@@ -2,7 +2,7 @@
 
 **Before you install** · With Auto-select on, CAM can [continue a design review in a new chat](docs/projects.md#review) in the same client. [Visual handoff](#visual-handoff) between Codex and Claude Code or Gemini in Antigravity App can also send feedback and requested PNGs to another model provider. Both are on by default for eligible chats in the same physical project folder. This can affect confidentiality and model usage.
 
-**Optional since CAM 0.22.0** · The [project library](#project-library) saves versions and shares files or review progress with approved identities on this machine. Sharing through the library requires separate approval. Custom Node.js agents can use the [SDK 0.2.0](sdk/README.md).
+**Optional since CAM 0.22.0** · The [project library](#project-library) saves versions and shares files or review progress with approved identities on this machine. Sharing through the library requires separate approval. Custom Node.js agents can use the [SDK 0.3.0](sdk/README.md).
 
 The easy way: paste this to your agent (Codex, Claude Desktop's Code tab, WorkBuddy, OpenCode, Gemini CLI, pi, DeepSeek Harness, Hermes Agent, Qwen Code, Cline, Kilo Code or goose; for Cherry Studio, see [Other agents](#other-agents)) and let it do the steps below for you.
 
@@ -111,7 +111,7 @@ curl -fsSL https://github.com/chipfighter/context-attachment-manager/releases/la
 
 The command installs the plugin with Codex's own command line and points Codex at the plugin's local engine. Restart Codex afterwards. Run it again later to upgrade.
 
-The GitHub release installers target the release commit. For this version, [v0.22.5](https://github.com/chipfighter/context-attachment-manager/releases/tag/v0.22.5) also provides **Source code (zip)** for the terminal commands below. Extracting the source alone leaves your installation unchanged.
+The GitHub release installers target the release commit. For this version, [v0.23.0](https://github.com/chipfighter/context-attachment-manager/releases/tag/v0.23.0) also provides **Source code (zip)** for the terminal commands below. Extracting the source alone leaves your installation unchanged.
 
 What it changes in Codex:
 
@@ -314,6 +314,8 @@ When a new turn starts, Auto-select replaces eligible earlier screenshots with p
 
 The shared HTTP adapters and the Node.js SDK also recognize complete groups of screenshot calls in a single long turn. With 15 eligible screenshots, CAM can replace the oldest 10 with references and keep the most recent 5. Parallel results stay together. An ambiguous action, an incompatible image reader or an unavailable original can prevent the change. Hermes uses its own in-process implementation. DeepSeek Harness uses its native offload events.
 
+For your own agent, [download SDK 0.3.0](https://github.com/chipfighter/context-attachment-manager/releases/download/sdk-v0.3.0/context-attachment-manager-sdk-0.3.0.tgz) separately. Keep the original history and send only `prepared.body` to the model. Image IDs live in memory for the current SDK session. [Chat Completions](sdk/README.md#protocols) requires a compatible gateway that can return images in tool results.
+
 In Claude Code, a screenshot placeholder includes the turn number from the start. Each completed batch keeps its explanatory note in place when later batches arrive or a new turn begins.
 
 Claude Code can use cache counts from completed responses to prioritize competing cache markers. This also works on the registered official endpoint for verified signed-in primary sessions. Other providers, account changes, incomplete responses and signature recovery cannot train that session's policy. This adjustment does not affect image selection.
@@ -349,6 +351,14 @@ Tracking starts with v0.19.0. Each CAM data directory has its own totals across 
 Stats are local and best effort. Only dates and counters are kept under `state/usage` in the [data directory](#your-data). Old days are removed on subsequent writes. CAM does not reconstruct usage from earlier chats. To clear the counters, quit clients using CAM, let the engine stop and remove only that subdirectory.
 
 `doctor` checks the local engine and Codex connection settings and suggests recovery steps. It does not change settings or contact your model provider. With a custom engine port, use `./cam doctor --port 17891` with your own port number.
+
+### Replaying generated images in Codex
+
+If you generate many drafts in one turn, you can set `CAM_GENERATED_BUDGET_MB=6` in the environment that starts CAM. Fully quit all clients sharing the engine and reopen them. The option is off by default. Use a positive decimal number in MB of inline Base64 data, or set it to `0` to turn it off.
+
+On the official Codex service, a main task with Auto-select can replace older saved drafts with image IDs when it replays the full, uncompacted history. CAM verifies the generation, the reader and the originals. Pin an earlier design to keep sending it. The two most recent eligible groups stay inline. Parallel results stay together.
+
+When the budget is exceeded, CAM aims to reduce eligible drafts to two thirds of the budget in one batch. It waits for at least two more eligible groups before another batch. The result can exceed the target. This setting does not cap uploads, force a reconnect, change saved files or guarantee cache hits.
 
 ### If the Codex engine stops
 

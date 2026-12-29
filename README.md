@@ -174,9 +174,11 @@ From a source checkout, run `./cam stats` on macOS or Linux, or `.\cam.cmd stats
 
 ## Connect your own agent
 
-[CAM SDK 0.2.0](sdk/README.md) requires Node.js 24+ and ESM. Use `createCAM()` for image history in your process, [`connectProject()`](sdk/README.md#same-machine-projects) for a local CAM 0.22.0 installation, and `turn.review()` to continue approved design reviews across sessions.
+[CAM SDK 0.3.0](sdk/README.md) requires Node.js 24+ and ESM. Use `createCAM()` to replace batches of older tool screenshots with IDs during a long turn. Keep the original history in your app. IDs last only for the current in-memory session. [Chat Completions](sdk/README.md#protocols) requires a compatible gateway that supports images in tool results.
 
-[Download the SDK](https://github.com/chipfighter/context-attachment-manager/releases/download/v0.22.0/context-attachment-manager-sdk-0.2.0.tgz) · [Wire CAM into a model loop](sdk/README.md#wire-it-into-a-model-loop) · [Adapt an existing client](ADAPTERS.md)
+Use [`connectProject()`](sdk/README.md#same-machine-projects) with a local CAM 0.23.0 installation and `turn.review()` to continue approved design reviews across sessions.
+
+[Download the SDK](https://github.com/chipfighter/context-attachment-manager/releases/download/sdk-v0.3.0/context-attachment-manager-sdk-0.3.0.tgz) · [Wire CAM into a model loop](sdk/README.md#wire-it-into-a-model-loop) · [Adapt an existing client](ADAPTERS.md)
 
 <details>
 <summary>Run the two-provider example without an API key</summary>
@@ -190,7 +192,7 @@ npm pack
 node examples/orders.mjs
 ```
 
-Install the generated `.tgz` in your project and register `cam_view_image`. Pass requests through `prepare` and return originals with `result`. [See the example](sdk/examples/orders.mjs)
+Install the generated `.tgz` in your project and register `cam_view_image`. Pass requests through `prepare` and send only `prepared.body` to the model. [See the example](sdk/examples/orders.mjs)
 
 </details>
 

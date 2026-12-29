@@ -2,6 +2,35 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.23.0] - 2026-12-29
+
+CAM can now reduce repeated uploads of generated images in long Codex tasks and restart the local engine after a crash.
+
+### New features
+
+- **Generated images in Codex.** On the official service, a main task with Auto-select can replace older generated images with references when it resends the full history during the same turn. CAM checks that it can retrieve the originals before replacing a batch. Pinned images, at least the two newest generated images and results of uncertain origin stay inline. Thanks to PeachSu-34 for suggesting the budget and how to test it.
+- **Long screenshot sessions.** The shared HTTP adapters and Hermes can replace older screenshot groups within a turn when the agent can retrieve them. Parallel results stay together. Claude Code keeps turn numbers and batch notes stable on follow-up requests.
+- **[Node.js SDK 0.3.0](https://github.com/chipfighter/context-attachment-manager/releases/download/sdk-v0.3.0/context-attachment-manager-sdk-0.3.0.tgz)** lets custom agents use the same screenshot grouping. Keep the original history in your app. Image IDs last only for the current in-memory session. Chat Completions requires a compatible gateway that supports images in tool results.
+
+### Fixes
+
+- **Codex recovery.** CAM can reopen the same local port after an unexpected exit. Attachment selection stays active during connection recovery. A crash still ends open connections. Codex decides whether to retry the interrupted step.
+- **Large requests.** After a size rejection, CAM can reduce older image history on a Codex retry even when required content alone exceeds the replay target. DeepSeek Harness retries only when it can move enough distinct images out of the request to meet an explicit image limit.
+- **Panel changes.** CAM now picks up a new selection even if the settings file keeps the same size and timestamp.
+
+### After updating
+
+[Update CAM](https://github.com/chipfighter/context-attachment-manager/blob/v0.23.0/INSTALL.md#update) and fully restart your clients. The generated image budget is off by default. To try it, set `CAM_GENERATED_BUDGET_MB=6` in the environment that starts the engine before relaunching. This sets a target of 6,000,000 bytes. Protected images can exceed it.
+
+同轮生成图预算默认关闭。要在 Codex 官方服务上试用，请在启动引擎的环境中设置 `CAM_GENERATED_BUDGET_MB=6`，重启客户端，并在主任务中开启自动选图。完整重放时，CAM 只成批替换能核实并取回原图的旧结果，保留固定图、最近至少两张生成图和来源不明的图片。
+
+<details>
+<summary>Limits and verification</summary>
+
+Offline tests cover [engine recovery](https://github.com/chipfighter/context-attachment-manager/blob/v0.23.0/spike/src/engine-guard.test.ts), [request size limits](https://github.com/chipfighter/context-attachment-manager/blob/v0.23.0/spike/src/codex-replay-pressure.test.ts), [screenshot batches](https://github.com/chipfighter/context-attachment-manager/blob/v0.23.0/spike/src/platform-screenshots.test.ts) and [panel changes](https://github.com/chipfighter/context-attachment-manager/blob/v0.23.0/spike/src/selection.test.ts). Local replay tests can check which bytes CAM sends. Cache reuse depends on the provider.
+
+</details>
+
 ## [0.22.5] - 2026-12-29
 
 You can open the project manager and use shared project files in a long Codex chat after Codex splits its history across files.

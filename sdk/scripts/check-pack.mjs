@@ -21,6 +21,8 @@ try {
   run(project, process.env.npm_execpath, "install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", "./" + archive);
   const installed = join(project, "node_modules/@context-attachment-manager/sdk");
   const manifest = JSON.parse(readFileSync(join(installed, "package.json"), "utf8"));
+  assert.equal(manifest.version, JSON.parse(readFileSync(join(sdk, "package.json"), "utf8")).version);
+  assert.equal(archive, "context-attachment-manager-sdk-" + manifest.version + ".tgz");
   assert.deepEqual(manifest.dependencies ?? {}, {});
   assert.deepEqual(readdirSync(installed).sort(), ["LICENSE", "README.md", "dist", "package.json"]);
   for (const file of readdirSync(join(installed, "dist"), { recursive: true, withFileTypes: true })) {
@@ -48,6 +50,29 @@ function review(turn: ProjectTurn, input: ProjectReviewInput): Promise<SharedRev
 }
 `);
   run(project, "--no-experimental-strip-types", "example.mjs");
+  writeFileSync(join(project, "screenshots.mjs"), `
+import assert from "node:assert/strict";
+import { createCAM } from "@context-attachment-manager/sdk";
+const session = createCAM().session({ tenant: "demo", project: "store", session: "screens" });
+const format = "openai-responses";
+const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+const input = [{ role: "user", content: "Inspect the page." }];
+const request = { tools: [session.tool(format)], input };
+for (let i = 1; i <= 15; i++) {
+  const call_id = "screen-" + i;
+  input.push({ type: "function_call", call_id, name: "screenshot", arguments: "{}" },
+    { type: "function_call_output", call_id, output: [{ type: "input_image", image_url: "data:image/png;base64," + data }] });
+  const prepared = session.prepare(format, request);
+  assert.equal(prepared.stats.omitted, i === 15 ? 10 : 0);
+  if (i === 15) {
+    const id = prepared.images[0].id;
+    assert.equal(session.fetch([id])[0].data, data);
+    assert.equal(session.prepare(format, request, { keep: [id] }).stats.omitted, 0);
+    assert.deepEqual(session.prepare(format, request), prepared);
+  }
+}
+`);
+  run(project, "--no-experimental-strip-types", "screenshots.mjs");
   writeFileSync(join(project, "orders.mjs"), readFileSync(join(sdk, "examples", "orders.mjs")));
   run(project, "--no-experimental-strip-types", "orders.mjs");
   writeFileSync(join(project, "project.mjs"), readFileSync(join(sdk, "examples", "project.mjs")));

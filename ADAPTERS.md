@@ -1,12 +1,14 @@
 # Connecting an agent
 
-If you control the model loop, start with the [Node.js SDK](sdk/README.md). Install the [SDK 0.2.0 archive](https://github.com/chipfighter/context-attachment-manager/releases/download/v0.22.0/context-attachment-manager-sdk-0.2.0.tgz) from GitHub Releases or [build from source](sdk/README.md#install-from-this-checkout). Its in-memory manager accepts native request bodies and handles ordered image retrieval within a host-authorized task. The [example](sdk/examples/orders.mjs) switches providers without a proxy.
+If you control the model loop, start with the [Node.js SDK](sdk/README.md). Install the [SDK 0.3.0 archive](https://github.com/chipfighter/context-attachment-manager/releases/download/sdk-v0.3.0/context-attachment-manager-sdk-0.3.0.tgz) from GitHub Releases or [build from source](sdk/README.md#install-from-this-checkout). The [example](sdk/examples/orders.mjs) switches providers without a proxy.
+
+Pass the complete original history to `task.prepare()` at each step and send only `prepared.body` to the provider. Image IDs belong to one in-memory session. After a restart or expiry, rebuild the catalog from the originals. For [Chat Completions](sdk/README.md#protocols), use `chatImageResults: true` only with a compatible gateway. Call `task.fetch(ids)` and wrap the images in the gateway's tool result format. Without that option CAM passes Chat requests through unchanged.
 
 For a persistent library or review progress across approved clients, use the [project bridge](#project-bridge). For an existing client whose requests go through CAM, use a [platform adapter](#platform-adapters).
 
 ## Project bridge
 
-The SDK archive requires a separate trusted CAM 0.22.0 source tree or plugin installation for [`connectProject()`](sdk/README.md#same-machine-projects). The bridge runs in a local Node.js process. The host binds the code and project paths, authenticated tenant, session, turn and private secret. Keep these out of model arguments. A generic proxy adapter cannot claim a desktop identity or read the library by itself.
+For [`connectProject()`](sdk/README.md#same-machine-projects), pair SDK 0.3.0 with a trusted CAM 0.23.0 checkout or plugin installation on the same machine. The bridge runs in a local Node.js process. The host binds the code and project paths, authenticated tenant, session, turn and private secret. Keep these out of model arguments. A generic proxy adapter cannot claim a desktop identity or read the library by itself.
 
 1. Have the owner [open the project](docs/projects.md#access). Call `turn.list()` and show the pending fingerprint in your host UI. The owner verifies each identity and grants permissions by file type. Sessions of the same identity share grants.
 2. Use `turn.read(id, view)` for the authorized page, lines, image or media excerpt. Forward only supported parts to the model. The host can export [unrestricted originals](sdk/README.md#same-machine-projects) privately. Receiving a file, frames or an audio reference in the host does not establish that the model received sound.
