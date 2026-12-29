@@ -68,8 +68,10 @@ test("one main conversation spans page boundaries without inheriting the abandon
       end_byte_offset: Buffer.byteLength(text), end_ordinal_exclusive: ordinal } }), ordinal });
   const root = lines(header(), event("task_started", { turn_attribution: { turn_id: turn,
     turn_trigger: "composer", initiating_agent_path: "/root" } }), item(listing()), context());
-  const second = lines(page(thread, root, 4), { type: "inter_agent_communication_metadata",
-    ordinal: 5, payload: { trigger_turn: true } }, prompt);
+  const continuation = page(thread, root, 4);
+  const middlePage = (change: Json) => lines({ ...continuation, payload: { ...continuation.payload, ...change } },
+    { type: "inter_agent_communication_metadata", ordinal: 5, payload: { trigger_turn: true } }, prompt);
+  const second = middlePage({});
   const third = lines(page(id, second, 7), item(call));
   writeFileSync(file, root + lines(event("turn_aborted")));
   writeFileSync(next, second + lines(item(call)));
@@ -94,9 +96,12 @@ test("one main conversation spans page boundaries without inheriting the abandon
     { parent_thread_id: thread }, { agent_path: "/root/child" }, { source: "exec" },
     { session_id: id }, { history_base: { thread_id: thread, end_byte_offset: Buffer.byteLength(root) - 1 } },
   ]) {
-    const continuation = page(thread, root, 4);
-    writeFileSync(next, lines({ ...continuation, payload: { ...continuation.payload, ...change } }, prompt));
+    // Keep the next byte boundary valid even when the changed identity is shorter.
+    const changed = middlePage(change);
+    writeFileSync(next, changed);
+    writeFileSync(last, lines(page(id, changed, 7), item(call)));
     assert.throws(project, denied);
+    assert.throws(() => read(active), denied);
   }
 });
 
