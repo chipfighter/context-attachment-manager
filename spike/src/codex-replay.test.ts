@@ -47,6 +47,99 @@ test("a failed optional replay or handoff leaves the ordinary selection intact",
   assert.deepEqual(json, JSON.parse(ordinary.body.toString()));
 });
 
+test("a cold official HTTP replay preserves the submitted WS groups without a transport hint", async () => {
+  using root = mkdtempDisposableSync(join(tmpdir(), "cam-group-replay-"));
+  const { ctx, input, append } = capacityFixture(root.path, 32);
+  const ws = new WsTurn(ctx);
+  const sent = [input[0]];
+  await ws.prepare(frame(input));
+  for (let i = 1; i <= 3; i++) {
+    append();
+    const call = input.at(-2)!;
+    const id = "r" + i;
+    ws.observe(Buffer.from(JSON.stringify({ type: "response.completed", response: { id, status: "completed", output: [call] } })));
+    const next = { ...JSON.parse(frame(input.slice(-1)).toString()), previous_response_id: id };
+    const delta = await ws.prepare(Buffer.from(JSON.stringify(next)));
+    sent.push(call, ...JSON.parse(delta.data.toString()).input);
+  }
+  assert.equal(sent.length, 10);
+  assert.deepEqual(JSON.parse((await new WsTurn(ctx).prepare(frame(input))).data.toString()).input, sent);
+  const settings = { model: "synthetic", prompt_cache_key: "stable", instructions: "Inspect.", tools: [{ type: "function", name: "screenshot" }] };
+  const raw = Buffer.from(JSON.stringify({ ...settings, input }));
+  let staged = 0;
+  const budget = { dir: ctx.dir, limit: WS_INPUT_LIMIT, ingressLimit: WS_INPUT_LIMIT, stage: () => { staged++; } };
+  const send = (options: Parameters<typeof rewriteBody>[8]) =>
+    rewriteBody(raw, undefined, THREAD, ctx.sessionsDir, ctx.dir, "t", null, undefined, options).body;
+  const cold = send({ replayBudget: budget });
+  assert.deepEqual(JSON.parse(cold.toString()), { ...settings, input: sent });
+  assert.deepEqual(send({ replayBudget: budget, resumeGroups: true }), cold);
+  const unavailable = { bind(): never { throw Error("history pricing unavailable"); }, reject() {} };
+  const recovered = rewriteBody(raw, undefined, THREAD, ctx.sessionsDir, ctx.dir, "t", null, undefined,
+    { replayBudget: { ...budget, pressure: unavailable } });
+  assert.equal(recovered.report.replayUnavailable, true);
+  assert.deepEqual(recovered.body, cold, "falling back to ordinary selection must preserve group positions");
+  const ordinary = send({});
+  assert.equal(JSON.parse(ordinary.toString()).input.length, 8);
+  assert.deepEqual(send({ replayBudget: budget, native: false }), ordinary);
+  // Optional separators cannot push an otherwise admissible request over the hard limit.
+  const tight = { ...budget, limit: ordinary.length, ingressLimit: ordinary.length };
+  assert.deepEqual(send({ replayBudget: tight }), ordinary);
+  const streamed = { text: raw.toString(), json: JSON.parse(raw.toString()) };
+  rewriteCodexInput(streamed, THREAD, ctx.sessionsDir, ctx.dir, "t", null, undefined, false, null, undefined, tight);
+  assert.equal(staged, 0);
+  assert.deepEqual(streamed.json, JSON.parse(ordinary.toString()));
+  const partial = { ...budget, limit: cold.length - 1, ingressLimit: cold.length - 1 };
+  assert.deepEqual(JSON.parse(send({ replayBudget: partial }).toString()).input, sent.slice(0, -1));
+  assert.deepEqual(send({ replayBudget: { ...budget, limit: cold.length, ingressLimit: cold.length } }), cold);
+  assert.equal(staged, 0);
+});
+
+test("HTTP preserves only complete groups before an unknown image or a same-size collision", () => {
+  using root = mkdtempDisposableSync(join(tmpdir(), "cam-group-stop-"));
+  const { ctx, input, append } = capacityFixture(root.path, 8);
+  append(); append(); append(2); append();
+  const budget = { dir: ctx.dir, limit: WS_INPUT_LIMIT, ingressLimit: WS_INPUT_LIMIT, stage: () => assert.fail() };
+  const http = (source: Item[], resumeGroups = false) => JSON.parse(rewriteBody(Buffer.from(JSON.stringify({ input: source })),
+    undefined, THREAD, ctx.sessionsDir, ctx.dir, "t", null, undefined, { replayBudget: budget, resumeGroups }).body.toString()).input as Item[];
+  for (const unknown of [false, true]) {
+    const source = structuredClone(input);
+    if (unknown) source[6].output[1] = { type: "input_image", file_id: "synthetic" };
+    for (const resume of [false, true]) {
+      const wire = http(source, resume);
+      assert.deepEqual(wire.flatMap((item, i) => item.role === "developer" && item.content[0].text === "" ? [wire[i-1].call_id] : []), ["s2"]);
+      assert.deepEqual(active(wire), active(source));
+    }
+  }
+});
+
+test("manual selection and disabled readers do not opt in to HTTP grouping", () => {
+  for (const mode of ["manual", "disabled"] as const) {
+    using root = mkdtempDisposableSync(join(tmpdir(), "cam-group-scope-"));
+    const { ctx, input, append } = capacityFixture(root.path, 8, mode);
+    append(); append();
+    const raw = Buffer.from(JSON.stringify({ input }));
+    const send = (budget: boolean) => rewriteBody(raw, undefined, THREAD, ctx.sessionsDir, ctx.dir, "t", null, undefined,
+      { replayBudget: budget ? { dir: ctx.dir, limit: WS_INPUT_LIMIT, ingressLimit: WS_INPUT_LIMIT, stage: () => assert.fail() } : undefined }).body;
+    assert.deepEqual(send(true), send(false));
+  }
+});
+
+test("HTTP requires a verified turn and known access unless explicitly resuming a collision", () => {
+  using root = mkdtempDisposableSync(join(tmpdir(), "cam-group-legacy-"));
+  const { ctx, input, append } = capacityFixture(root.path, 8);
+  const file = join(ctx.sessionsDir, globSync("**/*.jsonl", { cwd: ctx.sessionsDir })[0]);
+  appendFileSync(file, line("turn_context", { turn_id: "t" }));
+  append(); append();
+  const raw = Buffer.from(JSON.stringify({ input }));
+  const replayBudget = { dir: ctx.dir, limit: WS_INPUT_LIMIT, ingressLimit: WS_INPUT_LIMIT, stage: () => assert.fail() };
+  const send = (turnId: string, resumeGroups = false) => JSON.parse(rewriteBody(raw, undefined, THREAD, ctx.sessionsDir, ctx.dir,
+    turnId, null, undefined, { replayBudget, resumeGroups }).body.toString()).input as Item[];
+  const empty = (item: Item) => item.role === "developer" && item.content[0]?.text === "";
+  assert.equal(send("t").filter(empty).length, 0);
+  assert.equal(send("t", true).filter(empty).length, 1);
+  assert.equal(send("unverified", true).filter(empty).length, 0);
+});
+
 test("commit only completed frames, use exact final size, never move the normal screenshot wave", async () => {
   using root = mkdtempDisposableSync(join(tmpdir(), "cam-receipt-"));
   const { ctx, input, append } = capacityFixture(root.path);

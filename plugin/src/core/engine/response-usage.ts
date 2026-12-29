@@ -109,11 +109,12 @@ export function parseResponseObject(text: string): Json {
   return value;
 }
 
-// Keep only validated numbers between events. A later error, duplicate or
-// unfinished frame cancels the entire observation, even after a completion.
+// A bounded response ID is used only while validating this stream. Only
+// numbers leave the observer. Errors or contradictory events cancel it.
 class Events {
   result?: ResponseUsage;
   start?: ResponseUsage;
+  private responseId?: string;
   created = false;
   chatStopped = false;
   done = false;
@@ -129,8 +130,13 @@ class Events {
     if (!clean(v) || (event && event !== v.type) || (v.status != null && v.status !== "completed")) throw Error();
     if (format === "responses") {
       if (this.result || typeof v.type !== "string" || !v.type.startsWith("response.") ||
-          ["response.failed", "response.incomplete", "response.cancelled", "response.error"].includes(v.type) ||
-          (v.response && (!clean(v.response) || ["failed", "incomplete", "cancelled"].includes(v.response.status)))) throw Error();
+          ["response.failed", "response.incomplete", "response.cancelled", "response.canceled", "response.error"].includes(v.type) ||
+          (v.response && (!clean(v.response) || ["failed", "incomplete", "cancelled", "canceled"].includes(v.response.status)))) throw Error();
+      for (const id of [v.response_id, v.response?.id]) {
+        if (id == null) continue;
+        if (typeof id !== "string" || !id.length || id.length >= 512 || (this.responseId && id !== this.responseId)) throw Error();
+        this.responseId = id;
+      }
       if (v.type === "response.created") {
         if (this.created) throw Error();
         this.created = true;

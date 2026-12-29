@@ -34,7 +34,7 @@ import { loadRequestIndex } from "./request-index.ts";
 import { exactInteger, InsufficientOmissions, type CheckOmissions } from "./request-reader.ts";
 import { applyHandoff, type Offer } from "../protocols/handoff.ts";
 import { generatedOmissions, type Access } from "./generated.ts";
-import { earlierReplayNotes, fitReplay, replayTurn, type ReplayBudget } from "./replay.ts";
+import { earlierReplayNotes, fitReplay, replayBytes, replayTurn, type ReplayBudget } from "./replay.ts";
 import { fitHistory, historyBytes } from "./history-budget.ts";
 import { hasLogReader } from "./tool-logs.ts";
 import { isUserThread } from "./binding.ts";
@@ -226,7 +226,14 @@ export function rewriteCodexInput({ json, text, exactIntegers }: Pick<ParsedBody
     }
     return { changed: false, report: { historyUnavailable: true } };
   }
+  // Only official full HTTP requests have a replay budget. Reconstruct the
+  // same verified tool boundaries even when the WS process is already gone.
+  // Keep the earlier explicit collision hint for legacy rollout formats.
   const replay = resumeGroups && saved.auto && !origin && !index.requestAmbiguous;
+  const httpGroups = !handoff && !!replayBudget && (replay ||
+    (native && !!turnId && !origin && !forkedFrom && !access && json.previous_response_id == null &&
+      (index.images.length > 0 || index.copies.size > 0) && replayTurn(index, turnId, saved) &&
+      isUserThread(sessionMetaOf(sessionsDir, threadId))));
   // Only the winning local render may publish a receipt. Reuse the same
   // verified timeline and selection, never an already edited candidate.
   let proofFailed = false;
@@ -243,7 +250,8 @@ export function rewriteCodexInput({ json, text, exactIntegers }: Pick<ParsedBody
     const candidate = { ...json };
     const selected = rewriteIndexedInput(candidate, index, saved, sessionsDir, turnId, origin, { access, readerDir: dir,
       nativeDir: native && !forkedFrom ? dir : undefined, featureAfterTools: replay || undefined, checkOmissions: verify,
-      budget: amount && { ...amount, group: replay ? "replay" : undefined, stage: (...args) => { receipt = args; } } });
+      httpGroups, budget: amount && { ...amount, group: replay && !httpGroups ? "replay" : undefined,
+        stage: (...args) => { receipt = args; } } });
     if (receipt) amount!.stage(...receipt);
     json.input = candidate.input;
     return selected;
@@ -277,11 +285,21 @@ export function rewriteCodexInput({ json, text, exactIntegers }: Pick<ParsedBody
       result.report.handoff = { images: applied.images };
     }
   }
-  if (replay && result.changed) {
-    const plan = groupOriginals(json.input, findImages(json.input), "replay");
-    if ("input" in plan) json.input = plan.input;
+  // A planner failure drops its budget and receipts, not the already
+  // verified group boundaries. Price those against the final HTTP input.
+  const regroup = httpGroups && result.report.replayUnavailable && replayBudget?.ingressLimit;
+  if (result.changed && (regroup || (replay && !httpGroups))) {
+    try { json.input = groupedHttpInput(json, json.input, replayBudget); }
+    catch { result.report.groupingUnavailable = true; }
   }
   return result;
+}
+
+function groupedHttpInput(json: Json, input: Json[], budget?: ReplayBudget) {
+  const hard = budget?.ingressLimit;
+  const plan = groupOriginals(input, findImages(input), "replay", budget && hard
+    ? () => hard - replayBytes(json, input, budget, hard) : undefined);
+  return "input" in plan ? plan.input : input;
 }
 
 // A managed full frame has already verified the request prefix. Use that
@@ -291,6 +309,7 @@ type RewriteOptions = {
   nativeDir?: string;
   access?: Access; featureAfterTools?: boolean; checkOmissions?: CheckOmissions;
   budget?: ReplayBudget;
+  httpGroups?: boolean;
   folded?: ReadonlySet<string>;
   // Isolated replays only. Never set from a request, preference or proxy.
   // Previously included upload occurrences, bound to their original bytes.
@@ -301,6 +320,7 @@ type RenderContext={
   replayIndex:ThreadIndex;
   ingressImages:ImageRef[];
   requestImages:ImageRef[];
+  httpGroups?: ReplayBudget;
   history?: (omitted: ReadonlySet<string>) => ReturnType<typeof compactedHistory>;
 };
 const audioNote = (text: string) => ({ type: "message", role: "developer", content: [{ type: "input_text", text }] });
@@ -392,7 +412,8 @@ function rewriteVisualInput(json: Json, index: ThreadIndex, saved: Selection, se
         if (plan === undefined) plan = compactedHistory(json, index, selection, turnId, dir, refs, omitted) ?? null;
         return plan ?? undefined;
       } : undefined;
-  const context={index,selection,sessionsDir,turnId,origin,replayIndex,ingressImages,requestImages:refs,history};
+  const context={index,selection,sessionsDir,turnId,origin,replayIndex,ingressImages,requestImages:refs,history,
+    httpGroups: options.httpGroups ? options.budget : undefined};
   const budget=options.budget;
   if (budget && turnId && !origin && !options.access && !options.replayUploads &&
       replayTurn(index,turnId,selection) && isUserThread(sessionMetaOf(sessionsDir,saved.threadId))) {
@@ -690,6 +711,8 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
     ...(compacted ? { compacted } : {}),
   };
   const changed = !!(report.replaced.length || report.copies.length || report.featureAt !== undefined || compacted);
-  if (changed) json.input = items;
+  // Include optional HTTP separators in each candidate before pricing it.
+  // They must never force another omission solely to fit the hard ceiling.
+  if (changed) json.input = context.httpGroups ? groupedHttpInput(json, items, context.httpGroups) : items;
   return { changed, report: summary };
 }

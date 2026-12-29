@@ -228,6 +228,9 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
   };
   const via = viaSnapshot(UPSTREAM_HOST);
   const startedAt = new Date().toISOString();
+  // The request sequence restarts at one. Two engines can write diagnostics
+  // concurrently while an old generation drains its remaining responses.
+  const engineId = process.pid + "-" + Date.parse(startedAt);
   // v0.12: an error nothing else caught is logged and the engine carries on: each request is on its own, and exiting
   // ended every request in flight, of every task and session, without a trace (2026-11-22: 238 engines in a month
   // ended with no log line). Many in a minute means something is badly wrong: then it exits, and a plugin service
@@ -293,7 +296,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     const kept = [prefix, ...(sentPrefixes.get(sessionId) ?? [])].slice(0, REMEMBERED);
     sentPrefixes.set(sessionId, kept);
   };
-  log({ at: startedAt, event: "engine-start", pid: process.pid, port, build, version });
+  log({ at: startedAt, event: "engine-start", pid: process.pid, engineId, port, build, version });
   // Open WebSocket connections per thread. A transparent connection cannot revise server-held history,
   // so a thread with unchecked images must move to HTTP: its idle connections are closed, and its next upgrade gets 426.
   type Live = { client: Duplex; socket: net.Socket; last: number; closedForSelection: boolean; activeWhileUnchecked: boolean; path: string; identity: Json; managed?: boolean; busy?: () => boolean };
@@ -619,7 +622,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           catch { /* A missing transcript only loses the per-image breakdown. */ }
         }
         const entry = { at: new Date(started).toISOString(), id, transport: "http", method: req.method, path, ...(upstream === OPENAI_API_HOST ? { upstream } : {}), status, requestBytes, decodedBytes, contentEncoding: req.headers["content-encoding"] ?? null, responseBytes, ms: Date.now() - started, ...identity, ...claudeFields, ...coreFields, ...details, ...extra, error: error ?? null };
-        log(entry);
+        log(main ? { ...entry, engineId } : entry);
         // Image keys go to the per-thread statistics only, not to the log.
         if (/\/responses$/.test(path)) {
           recordRequest(identity.threadId, imageSizes ? { ...entry, imageSizes } : entry);
@@ -861,7 +864,21 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         if (usage && status >= 200 && status < 300) res.once("finish", () => recordUsage(usage, root));
         if (edited && (report?.replayOmitted || report?.omittedLogs || report?.foldedCopies) && confirmReplay && status >= 200 && status < 300)
           res.once("finish", confirmReplay);
-        const meter=feedback&&status===200&&!answer.retries?responseUsage(path,headers):undefined;
+        // The ordinary request log can precede client finish. Correlate a
+        // separate observation without updating selection, receipts or stats.
+        const measureCodex = main && at === 0 && details.inputItems > 0 && report &&
+          !report.skipped && !report.historyUnavailable && !report.sideChatOf && !report.handoff &&
+          !report.audio && !report.nativeAudio && !completeAudio;
+        const meter = (feedback || measureCodex) && status === 200 && !answer.retries
+          ? responseUsage(path, headers) : undefined;
+        if (measureCodex && meter) {
+          res.once("finish", () => {
+            if (!res.writableFinished || !stream.readableEnded || stream.errored) return meter.abort();
+            const counts = meter.finish();
+            if (counts) log({ at: new Date().toISOString(), engineId, id, event: "codex-usage", transport: "http", ...counts });
+          });
+          res.once("close", () => { if (!res.writableFinished) meter.abort(); });
+        }
         if(feedback&&status===200&&!answer.retries) {
           res.once("finish",()=>feedback(meter?.finish()));
           res.once("close",()=>{
@@ -1266,14 +1283,16 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           audioHttp: peer ? (turn,json) => audio.requiresHttp(peer,turn,json) : undefined,
           audioWs: peer ? audio.websocket(peer) : undefined,
           onUsage: usage => recordUsage(usage, root),
+          onResponseUsage: (inputSeq, counts) => log({ at: new Date().toISOString(), engineId, id,
+            event: "codex-usage", transport: "websocket", inputSeq, ...counts }),
           handoff: peer ? async (turn, json, delta, available) => retiredAt === null && !previousWriterAlive()
             ? handoff.prepare({ ...peer, turn }, json, delta, available) : null : undefined,
           ...trial, observeInput, ...attempt,
-          log({ imageSizes, ...stats }) {
+          log({ imageSizes, inputSeq, ...stats }) {
             up += stats.upBytes ?? 0;
             connection.last = Date.now();
             const row = { at: new Date().toISOString(), id, transport: "websocket", path, managed: true, ...identity, ...stats };
-            log(row);
+            log({ ...row, engineId, inputSeq });
             if (stats.frame === "input" && !stats.delta) recordRequest(thread, { ...row, imageSizes });
           },
         });

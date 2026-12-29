@@ -237,7 +237,13 @@ test("HTTP can fit verified omissions under the hard limit when mandatory data e
       null, verify ?? proof.verify, budget);
     proof.assertApproved();
     assert(Buffer.byteLength(JSON.stringify(parsed.json)) <= hard);
-    assert.deepEqual(parsed.json.input.at(-1).output.at(-1), still(3, 64));
+    // The final complete screenshot now has the same group terminator
+    // as a WS continuation. It cannot displace the latest tool result.
+    assert.deepEqual(parsed.json.input.at(-1), {
+      type: "message", role: "developer", content: [{ type: "input_text", text: "" }],
+    });
+    assert.equal(parsed.json.input.at(-2).call_id, "s3");
+    assert.deepEqual(parsed.json.input.at(-2).output.at(-1), still(3, 64));
     return report;
   }
   assert.throws(() => send(), BodyTooLarge);

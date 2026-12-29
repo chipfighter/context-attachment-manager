@@ -28,6 +28,17 @@ function read(body: string | Buffer, headers = sse, path = responses, step = 13)
   return observer.finish();
 }
 
+test("a completed response cannot supply counts for a conflicting or canceled stream", () => {
+  const opening = (id: string) => packet({ type: "response.created", response: { status: "in_progress", id } });
+  assert.deepEqual(read(opening(response.id) + completed), expected);
+  assert.equal(read(opening("other") + completed), undefined);
+  assert.equal(read(packet({ type: "response.completed", response_id: "other", response })), undefined);
+  for (const status of ["canceled", "cancelled"]) {
+    assert.equal(read(packet({ type: "response." + status }) + completed), undefined);
+    assert.equal(read(packet({ type: "response.in_progress", response: { status } }) + completed), undefined);
+  }
+});
+
 test("WS and HTTP share the explicit Responses counts without copying any other fields", () => {
   assert.deepEqual(completedUsage(response), expected);
   assert.deepEqual(read(JSON.stringify(response), json), expected);

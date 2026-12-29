@@ -35,18 +35,34 @@ export function needsFullMedia(input: Json[]) {
 // A/B/A' at the same geometry still collide even if B has a different size.
 // A full reconnect and the concatenated deltas produce the same boundaries.
 export const SAME_SIZE = "same-size images require HTTP";
-export function groupOriginals(input: Json[], refs: ImageRef[], transport: "ws" | "replay" = "ws"): { input: Json[] } | { reason: string } {
+const separator = () => ({type:"message",role:"developer",content:[{type:"input_text",text:""}]});
+const separatorBytes = Buffer.byteLength(JSON.stringify(separator())) + 1; // comma in a nonempty input
+export function groupOriginals(input: Json[], refs: ImageRef[], transport: "ws" | "replay" = "ws",
+  remainingBytes?: () => number): { input: Json[] } | { reason: string } {
   if (!refs.length) return { input };
   const after = new Set<number>();
   const seen = new Map<string,string>();
   let end = -1;
+  let checkedThrough = -1;
   for (const ref of refs) {
     const { width, height, contentId, item } = ref;
-    if (!width || !height || ref.part === null || !ref.base64Chars) return { reason: "unknown image dimensions" };
+    if (!width || !height || ref.part === null || !ref.base64Chars) {
+      if (transport === "ws") return { reason: "unknown image dimensions" };
+      // An unverified result can share the current parallel group. Stop
+      // before that group without undoing earlier independent boundaries.
+      if (item <= end) after.delete(end);
+      break;
+    }
     if (item > end) {
       seen.clear();
       const last = toolOutputEnd(input, item);
       end = last ?? item;
+      if (transport === "replay" && last !== null) {
+        // This group and the rest had to travel over full HTTP. Inspect
+        // each item at most once and keep all earlier verified boundaries.
+        if (needsFullMedia(input.slice(checkedThrough + 1, end + 1))) break;
+        checkedThrough = end;
+      }
       if (last !== null && !hasNote(input[end+1])) after.add(end);
     }
     const geometry = width + "x" + height;
@@ -61,10 +77,17 @@ export function groupOriginals(input: Json[], refs: ImageRef[], transport: "ws" 
     seen.set(geometry, contentId);
   }
   if (!after.size) return { input };
+  // HTTP can omit optional boundaries when the hard ceiling leaves no
+  // room for them. Preserve the earliest ones for the longest prefix.
+  let left = transport === "replay" && remainingBytes ? Math.floor(remainingBytes() / separatorBytes) : after.size;
+  if (left < 1) return { input };
   const next: Json[] = [];
   for (const [i,item] of input.entries()) {
     next.push(item);
-    if (after.has(i)) next.push({type:"message",role:"developer",content:[{type:"input_text",text:""}]});
+    if (left && after.has(i)) {
+      next.push(separator());
+      left--;
+    }
   }
   return { input: next };
 }
