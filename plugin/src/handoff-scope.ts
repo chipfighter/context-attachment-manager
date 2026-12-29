@@ -6,7 +6,7 @@ import type { IncomingHttpHeaders } from "node:http";
 import { isAbsolute, join, relative } from "node:path";
 import { CLAUDE_HOST, claudeIdentity } from "./adapters/claude/engine.ts";
 import { CODEX_BASE, UPSTREAM_HOST, requestIdentity } from "./adapters/codex/engine.ts";
-import { nativeOwner } from "./adapters/codex/native-boundary.ts";
+import { directOwner, nativeOwner } from "./adapters/codex/native-boundary.ts";
 import { claudeSelectionDirOf, dataDir, selectionDirOf } from "./core/paths.ts";
 import { THREAD_ID, autoDefaultSince, readSelection, withAutoDefault } from "./core/selection.ts";
 import { seal, type Host, type Pair } from "./core/handoff/store.ts";
@@ -33,14 +33,14 @@ function providerPeer(route: ForwardRoute, headers: IncomingHttpHeaders, ws: boo
       !headers.authorization.startsWith("Bearer ")) return null;
   if (route.host === UPSTREAM_HOST && route.url === CODEX_BASE + "responses" && !route.platform) {
     if (/^Bearer sk-/i.test(headers.authorization)) return null;
-    const { threadId, turnId, forkedFrom, parentThreadId, subagentKind, turnTrigger } = requestIdentity(headers);
+    const { threadId, turnId, forkedFrom, parentThreadId, subagentKind } = requestIdentity(headers);
     const account = headers["chatgpt-account-id"];
     if (!threadId || !THREAD_ID.test(threadId) || (!ws && (!turnId || !THREAD_ID.test(turnId))) ||
-        !valid(account) || forkedFrom || parentThreadId || subagentKind || (!project && turnTrigger)) return null;
+        !valid(account) || forkedFrom || parentThreadId || subagentKind || headers["x-openai-subagent"] != null) return null;
     try {
       const meta = JSON.parse(String(headers["x-codex-turn-metadata"]));
       if ([meta.thread_id, meta.session_id, headers["thread-id"]].some(id => id != null && id !== threadId)) return null;
-      if (project && (headers["x-openai-subagent"] != null || !nativeOwner(threadId,meta,turnId ?? undefined))) return null;
+      if (!(project ? nativeOwner : directOwner)(threadId, meta, turnId ?? undefined)) return null;
     } catch { return null; }
     return { host: "codex", session: threadId, account, turn: turnId ?? undefined };
   }

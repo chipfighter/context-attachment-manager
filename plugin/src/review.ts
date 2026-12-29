@@ -7,7 +7,7 @@ import { agWire } from "./adapters/antigravity/handoff-native.ts";
 import { currentLang } from "./adapters/codex/language.ts";
 import { codexReview } from "./adapters/codex/review-source.ts";
 import { wirePrompt, type Offer } from "./adapters/protocols/handoff.ts";
-import { nativeReadBudget } from "./core/handoff/native.ts";
+import { nativeReadBudget, reviewReadBytes } from "./core/handoff/native.ts";
 import { newRef, verifyReceipt } from "./core/handoff/receipt.ts";
 import { ReferenceReads } from "./core/handoff/reads.ts";
 import { seal } from "./core/handoff/store.ts";
@@ -75,7 +75,7 @@ export class Reviews {
     if (!this.active(peer,token)) return;
     const {host,session}=peer,home=this.homes[host];
     if (!home) return;
-    const budget=nativeReadBudget(512*1024**2);
+    const budget=nativeReadBudget(reviewReadBytes);
     const get=(id:string)=>host==="codex" ? codexReview(home,id,this.root,budget)
       : reviewNative(home,host,id,this.root,budget);
     const view=get(session),row=view?.turns.at(-1);

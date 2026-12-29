@@ -89,20 +89,23 @@ test("stdio sees a grant on relist, delivers one ordered group and refuses cache
     assert.deepEqual((await rpc("tools/list")).tools, toolsFor("en"));
     assert.equal(readFileSync(reader, "utf8"), "cam_read_log/1\ncam_read_audio/1");
     grant();
-    const call = () => rpc("tools/call", { name: "cam_listen", arguments: {clips}, _meta: meta });
+    const call = (m: object = meta) => rpc("tools/call", { name: "cam_listen", arguments: {clips}, _meta: m });
     assert.equal((await call()).isError, true);
     assert.equal(audioAnnounced(root), false);
     assert.deepEqual((await rpc("tools/list")).tools.at(-1), listenDeclaration("en"));
     assert.equal(audioAnnounced(root), true);
     assert.deepEqual(await call(), { isError: false, content: [{ type: "text", text }] });
     assert.deepEqual(seen, [{ args: {clips}, m: meta }]);
+    const main = { ...meta, agent_path: "/root", [turnKey]: { ...meta[turnKey], turn_trigger: "composer" } };
+    assert.equal((await call(main)).isError, false);
+    assert.deepEqual(seen.at(-1), { args: {clips}, m: main });
     store.revoke("all");
     assert.equal(audioAnnounced(root), false);
     const refused = await call();
     assert.equal(refused.isError, true);
     assert.match(refused.content[0].text, /No audio/);
     assert.deepEqual((await rpc("tools/list")).tools, toolsFor("en"));
-    assert.equal(seen.length, 1);
+    assert.deepEqual(seen, [{ args: {clips}, m: meta }, { args: {clips}, m: main }]);
     const log = readFileSync(join(root, "plugin-server.jsonl"), "utf8");
     for (const privateText of [root, thread, meta.itemId, marker, "未公开", "x-cam-proof"]) assert(!log.includes(privateText));
   } finally {
@@ -126,6 +129,8 @@ test("invalid arguments, non-main claims and expired listings never reach the en
   };
   for (const m of [undefined, {}, {threadId:thread}, {...meta, plugin_id: "wrong"},
     {...meta, parent_thread_id:thread}, {...meta, callId:null}, {...meta, sessionId:randomUUID()},
+    {...meta, agent_path:"/root/child"}, {...meta, turn_trigger:"composer_predictions"},
+    {...meta, [turnKey]: {...meta[turnKey], history_base:{thread_id:thread}}},
     {...meta, [turnKey]: {...meta[turnKey], agent_id: "child"}}, {...meta, extra:"x".repeat(65536)}])
     await denied({clips}, m);
   for (const args of [{clips, threadId:thread}, {clips:[]}, {clips:Array(9).fill(clips[0])},

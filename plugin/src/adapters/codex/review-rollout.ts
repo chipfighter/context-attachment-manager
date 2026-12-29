@@ -3,16 +3,17 @@
 // an equal-length edit can preserve every timestamp.
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
-import { closeSync, lstatSync, openSync, readSync } from "node:fs";
-import { locateNativeSession } from "../../core/handoff/location.ts";
-import { validPng, type nativeReadBudget } from "../../core/handoff/native.ts";
+import { closeSync, openSync, readSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
+import { reviewReadBytes, validPng, type nativeReadBudget } from "../../core/handoff/native.ts";
 import { readLines } from "../../core/jsonl.ts";
 import { LruCache } from "../../core/memory.ts";
 import { record, unambiguousJson } from "../protocols/json-fields.ts";
+import { codexSession, isAgentMetadata } from "./session-chain.ts";
 import { compactRolloutRecord, type Parsed } from "./thread-index.ts";
 
 type Json = Record<string, any>;
-type Snapshot = { size: number; digest: string; weight: number; count: number; rows: Parsed[] };
+type Snapshot = { size: number; digest: string; weight: number; start: number; count: number; rows: Parsed[] };
 const cache = new LruCache<Snapshot>(32, item => item.weight);
 const MiB = 1024 ** 2;
 const png = "data:image/png;base64,";
@@ -38,12 +39,6 @@ export function reviewPng(row: Parsed, part: number | null) {
 
 export function check(ok: unknown): asserts ok {
   if (!ok) throw Error("unverified review session");
-}
-
-function status(file: string) {
-  const s = lstatSync(file, { bigint: true });
-  check(s.isFile() && s.nlink === 1n && s.ino && s.size > 0n && s.size <= 512n * 1024n ** 2n);
-  return { size: Number(s.size), key: [s.dev, s.ino, s.birthtimeNs, s.size, s.mtimeNs, s.ctimeNs].join(":") };
 }
 
 function prefix(file: string, end: number) {
@@ -95,32 +90,31 @@ function retain(raw: Json) {
   return true;
 }
 
-export function reviewRollout(home: string, session: string, budget: ReturnType<typeof nativeReadBudget>) {
-  const file = locateNativeSession("codex", session, home);
-  const { size, key } = status(file);
-  if (budget.exceeded || budget.files >= 33 || size > budget.remaining) {
-    budget.exceeded = true;
-    throw Error("review read budget exceeded");
-  }
-  budget.remaining -= size;
-  budget.files++;
+function readPage(session: string, file: string, size: number, start: number, priorWeight: number) {
   const old = cache.get(file);
   let running = createHash("sha256");
-  let snapshot: Snapshot = { size: 0, rows: [], digest: "", count: 0, weight: 0 };
-  if (old && size >= old.size) {
+  let snapshot: Snapshot = { size: 0, rows: [], digest: "", start, count: 0, weight: 0 };
+  if (old && old.start === start && size >= old.size) {
     const prior = prefix(file, old.size);
     if (prior.copy().digest("hex") === old.digest) {
       running = prior;
       snapshot = size === old.size ? old : { ...old, rows: old.rows.slice() };
     }
   }
+  check(start + snapshot.count <= 250_000 && priorWeight + snapshot.weight <= 128 * MiB);
   if (snapshot.size < size) {
     const end = readLines(file, snapshot.size, size, (line, offset) => {
-      check(++snapshot.count <= 250_000 && line.length <= 64 * MiB && isUtf8(line));
+      const ordinal = start + snapshot.count++;
+      check(ordinal < 250_000 && line.length <= 64 * MiB && isUtf8(line));
       running.update(line).update("\n");
       const text = line.toString("utf8");
       const raw = JSON.parse(text);
       check(record(raw) && typeof raw.type === "string" && record(raw.payload) && unambiguousJson(text, raw));
+      check(!("ordinal" in raw) || raw.ordinal === ordinal);
+      if (raw.type === "inter_agent_communication_metadata") {
+        check(isAgentMetadata(raw, session));
+        return;
+      }
       if (!retain(raw)) return;
       if (raw.type === "response_item" && raw.payload.type !== "reasoning" &&
           !(Array.isArray(raw.payload.output) && !raw.payload.output.length && !raw.payload.content)) {
@@ -135,16 +129,45 @@ export function reviewRollout(home: string, session: string, budget: ReturnType<
         snapshot.rows.push({ ...JSON.parse(lean), offset });
         snapshot.weight += Math.max(512, lean.length * 4);
       }
-      check(snapshot.weight <= 128 * MiB);
+      check(priorWeight + snapshot.weight <= 128 * MiB);
     });
     check(end === size);
     snapshot.size = size;
     snapshot.digest = running.digest("hex");
   }
-  check(status(file).key === key);
   cache.set(file, snapshot);
-  const { digest, rows } = snapshot;
-  const current = () => locateNativeSession("codex", session, home) === file && status(file).key === key &&
-    prefix(file, size).digest("hex") === digest && status(file).key === key;
-  return { file, key, digest, rows, current };
+  return snapshot;
+}
+
+export function reviewRollout(home: string, session: string, budget: ReturnType<typeof nativeReadBudget>) {
+  function checkBudget(files: number, bytes: number) {
+    if (!budget.exceeded && budget.files + files <= 33 && bytes <= budget.remaining && bytes <= reviewReadBytes) return;
+    budget.exceeded = true;
+    throw Error("review read budget exceeded");
+  }
+  // Header discovery itself does I/O. Do not scan more candidates after
+  // exhausting the shared resolution budget.
+  checkBudget(1, 1);
+  const chain = codexSession(home, session);
+  const bytes = chain.pages.reduce((total, page) => total + page.end, 0);
+  checkBudget(chain.pages.length, bytes);
+  budget.remaining -= bytes;
+  budget.files += chain.pages.length;
+  const rows: Parsed[] = [];
+  let count = 0, weight = 0;
+  const evidence = chain.pages.map(({ file, key, end, ordinal, header }, i) => {
+    const page = readPage(session, file, end, count, weight);
+    count += page.count;
+    weight += page.weight;
+    check(ordinal === undefined || count === ordinal);
+    // Only the exact continuation header consumed by the chain resolver
+    // is transparent. Any later session_meta still fails turn validation.
+    check(isDeepStrictEqual(page.rows[0], { ...header, offset: 0 }));
+    for (let j = i ? 1 : 0; j < page.rows.length; j++) rows.push(page.rows[j]);
+    return { file, key, end, digest: page.digest };
+  });
+  check(chain.current());
+  const current = () => chain.current() && evidence.every(({ file, end, digest }) =>
+    prefix(file, end).digest("hex") === digest) && chain.current();
+  return { evidence, rows, current };
 }

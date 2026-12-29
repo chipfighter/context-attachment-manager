@@ -22,6 +22,7 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, s
 import { basename, dirname, join, relative, toNamespacedPath } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import { sqliteHome } from "./codexconfig.ts";
+import { SEGMENT_NAME, segmentHeads, validCut } from "./segments.ts";
 import { inferRecalled } from "./recalled.ts";
 import { nativeVideoImageKeys } from "./video-native.ts";
 import { findImages, type ImageRef } from "../protocols/openai-responses/images.ts";
@@ -69,7 +70,6 @@ type FileCache = FileStamp & {
 const sameFile = (a: FileStamp, b: FileStamp) =>
   a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
 
-const SEGMENT_NAME = /^rollout-[0-9T:-]+-([0-9a-f-]{36})(?:_([0-9a-f-]{36}))?\.jsonl(?:\.zst)?$/;
 const files = new LruCache<FileCache>(128, (cache) => cache.weight);
 const prefixBudget = CACHE_BUDGET_BYTES * 3 / 4;
 
@@ -124,7 +124,7 @@ function audioParts(item: Json): Json[] | undefined {
 // A single non-Latin character can make a JSON source containing many MB
 // of base64 a two-byte V8 string. Separate long, unescaped ASCII values
 // before decoding that source. Leave every delimiter and all keys intact.
-function parseLine(line: Buffer): Json {
+export function parseLine(line: Buffer): Json {
   const large = 64 * 1024;
   if (line.length < large || isAscii(line)) return JSON.parse(line.toString("utf8"));
   const chunks: Buffer[] = [];
@@ -454,12 +454,6 @@ function withSegments<T>(sessionsDir: string, read: (tree: Tree) => T): T {
 const baseOf = (first?: Parsed): Json | null => first?.type === "session_meta" ? first.payload.history_base ?? null : null;
 
 type SharedCut = { child: Json; parents: Json[] };
-
-function validCut(cut: Json | null): cut is Json {
-  return !!cut && typeof cut.thread_id === "string" && !!cut.thread_id &&
-    Number.isSafeInteger(cut.end_byte_offset) && cut.end_byte_offset > 0 &&
-    Number.isSafeInteger(cut.end_ordinal_exclusive) && cut.end_ordinal_exclusive > 0;
-}
 
 function uniqueSegmentFile(tree: Tree, id: string, expectedOwner: string): string {
   const file = tree.segments.get(id);
@@ -1129,8 +1123,7 @@ function readHistory(sessionsDir: string, threadId: string, missing: string[] | 
     const { segments, threadOf } = tree;
     const own = [...segments.keys()].filter((id) => threadOf.get(id) === threadId);
     if (!own.length) throw new Error(`no rollout found for thread ${threadId}`);
-    const bases = new Set(own.length > 1 ? own.map((id) => baseOf(firstRecord(segments.get(id)!) ?? undefined)?.thread_id).filter(Boolean) : []);
-    const heads = own.filter((id) => !bases.has(id));
+    const heads = segmentHeads(own, id => baseOf(firstRecord(segments.get(id)!) ?? undefined)?.thread_id);
     const head = heads.length > 1 ? registeredHead(sessionsDir, threadId, heads, segments) : heads[0];
     if (!head) throw new Error(`expected one latest rollout segment for ${threadId}, found ${heads.length}`);
     return effective(tree, head, missing === null, gaps);

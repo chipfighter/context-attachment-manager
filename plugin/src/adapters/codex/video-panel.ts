@@ -1,10 +1,9 @@
 // Local-only MCP App data. No media, file names, or project identifiers are
 // returned in model content. A panel binding never substitutes for the owner.
 import { parentPort, workerData, Worker } from "node:worker_threads";
-import { THREAD_ID } from "../../core/selection.ts";
+import { panelOwner } from "./binding.ts";
 import { videoAvailable } from "../../core/media/enabled.ts";
 import { videoPanelScope } from "./media-scope.ts";
-import { PLUGIN_ID } from "./install.ts";
 
 type Json = Record<string,any>;
 const mb = 1024 ** 2;
@@ -20,13 +19,9 @@ export const videoPanelDeclaration = (zh: boolean) => ({
 const result = (video: Json) => ({ content: [], _meta: { video } });
 const failure = (reason: string) => ({ ...result({reason}), isError: true });
 
-function owner(args: Json, meta?: Json) {
-  const thread = meta?.threadId ?? meta?.thread_id;
-  if (typeof thread !== "string" || !THREAD_ID.test(thread) || !meta ||
-      ["threadId","thread_id","sessionId","session_id"].some(k => k in meta && meta[k] !== thread) ||
-      ["x-codex-turn-metadata","itemId","callId","turnId","turn_id","subagent_kind","parent_thread_id",
-        "forked_from_thread_id","x-openai-subagent","x-codex-parent-thread-id"].some(k => k in meta) ||
-      (meta.plugin_id != null && meta.plugin_id !== PLUGIN_ID) || !args || typeof args !== "object") return;
+function owner(root: string, args: Json, meta?: Json) {
+  const thread = panelOwner(root, meta);
+  if (!thread || !args || typeof args !== "object") return;
   const fields = args.action === "list" ? [] : args.action === "capture" ? ["file"] :
     args.action === "preview" ? ["id","time"] : args.action === "play" ? ["id"] : null;
   if (!fields || Object.keys(args).some(k=>!["action","lang",...fields].includes(k)) ||
@@ -37,7 +32,7 @@ function owner(args: Json, meta?: Json) {
 }
 
 export async function panelVideo(root: string, home: string, args: Json, meta?: Json) {
-  const thread = owner(args,meta);
+  const thread = owner(root,args,meta);
   if (!thread) return failure("denied");
   try {
     const base = videoPanelScope(home,thread);
@@ -83,7 +78,7 @@ export async function panelVideo(root: string, home: string, args: Json, meta?: 
 
 let running=0;
 export async function panelVideoAsync(root: string,home: string,args: Json,meta?: Json) {
-  const threadId=owner(args,meta);
+  const threadId=owner(root,args,meta);
   if (!threadId) return failure("denied");
   if (running>=4) return failure("limit");
   running++;

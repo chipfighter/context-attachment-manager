@@ -6,6 +6,7 @@ import { Agent, request, type IncomingMessage, type ServerResponse } from "node:
 import type { Socket } from "node:net";
 import { audioRpcKey, hasMediaGrants, type audioPublisher, type MediaKind } from "./adapters/codex/audio-announcement.ts";
 import { PLUGIN_ID } from "./adapters/codex/install.ts";
+import { directOwner } from "./adapters/codex/native-boundary.ts";
 import type { Lang } from "./core/lang.ts";
 import { duplicateMedia, isMediaFeedback, mediaPrepareMs, type MediaFeedback, type MediaResult } from "./core/media/feedback.ts";
 import { THREAD_ID } from "./core/selection.ts";
@@ -76,10 +77,7 @@ function validateCaller(meta?: Json): asserts meta is Json {
     turn.thread_id === meta.threadId && turn.session_id === meta.threadId &&
     token(turn.turn_id) && token(meta.callId) && token(meta.itemId));
   for (const p of [meta, turn]) {
-    for (const key of ["forked_from_id", "forked_from_thread_id", "parent_thread_id", "parent_turn_id",
-      "subagent_kind", "x-codex-parent-thread-id", "x-openai-subagent", "initiating_agent_path", "turn_trigger",
-      "agent_id", "agent_path", "history_base"]) check(p[key] == null);
-    for (const key of ["threadId", "thread_id", "sessionId", "session_id"]) check(!(key in p) || p[key] === meta.threadId);
+    check(directOwner(meta.threadId, p, turn.turn_id));
     for (const [key, value] of Object.entries({ turnId: turn.turn_id, turn_id: turn.turn_id, callId: meta.callId,
       call_id: meta.callId, itemId: meta.itemId, item_id: meta.itemId, pluginId: PLUGIN_ID, plugin_id: PLUGIN_ID }))
       check(!(key in p) || p[key] === value);
