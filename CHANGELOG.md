@@ -2,6 +2,29 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.22.5] - 2026-12-29
+
+You can open the project manager and use shared project files in a long Codex chat after Codex splits its history across files.
+
+### Fixes
+
+- **Project access in long chats.** CAM follows the current conversation across files and leaves out discarded history. Project tools now handle larger chat histories and recognize records of communication with subagents.
+- **Other chats stay responsive.** Project tools check history in background workers. A slow check in one chat leaves room for a request from another chat.
+- **Media and design reviews.** CAM tracks original PNGs, design choices and media calls across file boundaries. The project and video panels both check which chat opened them.
+
+### After updating
+
+[Update CAM](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.5/INSTALL.md#update), then fully quit and reopen Codex. Existing project grants still apply for the same verified account, profile and folder. You can keep your original chat.
+
+<details>
+<summary>Limits and verification</summary>
+
+Project tools and the video panel can check up to 2 GiB of active history across 32 files, with a 100,000-record limit. The separate history budgets for sending local media, continuing a design review and handing off PNGs remain 256 MiB, 512 MiB and 64 MiB respectively. CAM refuses project access if it cannot establish a unique main conversation. Subagents receive no project access through their parent.
+
+Offline tests covered [project access and cancellations](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.5/spike/src/project-codex-route.test.ts), [concurrent chats](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.5/spike/src/project-codex-worker.test.ts), [large histories](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.5/spike/src/media-scope.test.ts), [PNG handoff](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.5/spike/src/handoff-segments.test.ts) and [review continuity](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.5/spike/src/review-segments.test.ts).
+
+</details>
+
 ## [0.22.4] - 2026-12-29
 
 Large Codex conversations can send less repeated media, recover from HTTP/2 resets sooner and load visible thumbnails first.
