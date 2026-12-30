@@ -2,6 +2,32 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.24.0] - 2026-12-30
+
+CAM can reuse more of a long Codex conversation when you return to earlier images or continue work in a fork.
+
+### New features
+
+- **Long Codex conversations.** When Codex and CAM can verify the same history, eligible follow-up requests can send just the new text or tool results over the existing WebSocket. After a disconnect or compaction, CAM checks the history again. A large history can take time to reopen. Some requests still need a full HTTP upload.
+- **Project handoff.** Run `cam project brief --slot "Opening shot"` in an enabled project to preview the selected version and range. Review the text before sharing it. The command does not send files or grant access. See the [handoff guide](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/docs/project-brief.md).
+
+### Fixes
+
+- **Large requests.** Codex can recover some oversized fork requests when CAM can verify which historical images it can safely omit. Required originals stay in the request. Explicit body limits still apply.
+- **Image identity.** CAM rechecks selected versions and permissions before delivery. Claude Code keeps late uploads distinct from images in an earlier compacted history.
+- **Disabled turns and retries.** When CAM is disabled for a Codex turn, it no longer restores media removed by compaction. Claude can retry its original request after a handoff is revoked without sending the withdrawn attachment.
+- **Gemini CLI and Qwen Code.** CAM reads quoted URLs with trailing comments in single-line `.env` assignments. Disconnect restores the original line, including `export`, and preserves a comment added to CAM's assignment. Thanks to [@mdabydeen](https://github.com/mdabydeen) for [#45](https://github.com/chipfighter/context-attachment-manager/pull/45).
+
+### After updating
+
+[Update CAM](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/INSTALL.md#update) and restart your clients. Existing connections recorded without the original line can restore only the saved value. Check any quoting or shell exports you rely on.
+
+更新后请完全退出并重新打开客户端。长会话首次加载仍可能较慢，分叉和压缩后能否增量发送取决于实际历史与客户端连接状态。旧版连接记录若没有保存原始配置行，只能恢复已记录的值。
+
+### Verification
+
+The [regression tests](https://github.com/chipfighter/context-attachment-manager/tree/v0.24.0/test) cover interrupted histories, image identity, selection changes and transport fallback. Release checks include Windows, macOS and Linux, SDK packaging, plugin startup and installer upgrades. Latency, cache reuse and quota consumption depend on the client, provider and task.
+
 ## [0.23.0] - 2026-12-29
 
 CAM can now reduce repeated uploads of generated images in long Codex tasks and restart the local engine after a crash.

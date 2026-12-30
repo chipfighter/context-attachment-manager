@@ -64,3 +64,26 @@ test("only the changed line of an env file is recorded", (t) => {
   const dir = join(data, "platforms", "gemini-cli");
   for (const name of readdirSync(dir)) assert.doesNotMatch(readFileSync(join(dir, name), "utf8"), /secret/);
 });
+
+test("a later comment survives reconnect and disconnect without retaining CAM's URL", (t) => {
+  for (const original of ["", `export BASE="${relay}" # original\r\n`]) {
+    const { file, data, edits } = fixture(t, `OTHER=1\r\n${original}`);
+    applyEdits("gemini-cli", edits, data);
+    writeFileSync(file, `OTHER=1\r\nBASE=${url} # keep this note\r\n`);
+    applyEdits("gemini-cli", edits, data);
+    const moved = url.replace(":17892/", ":18892/");
+    applyEdits("gemini-cli", [{ ...edits[0], value: moved }], data);
+    assert.equal(readFileSync(file, "utf8"), `OTHER=1\r\nBASE=${moved} # keep this note\r\n`);
+    assert.deepEqual(undoEdits("gemini-cli", data).kept, []);
+    assert.equal(readFileSync(file, "utf8"), `OTHER=1\r\n# keep this note\r\n${original}`);
+  }
+});
+
+test("disconnect leaves a replacement assignment and its comment intact", (t) => {
+  const { file, data, edits } = fixture(t, `BASE=${relay}\n`);
+  applyEdits("qwen-code", edits, data);
+  const changed = `export BASE="${relay}/other" # keep this route\n`;
+  writeFileSync(file, changed);
+  assert.deepEqual(undoEdits("qwen-code", data).kept, [`${file}: BASE`]);
+  assert.equal(readFileSync(file, "utf8"), changed);
+});

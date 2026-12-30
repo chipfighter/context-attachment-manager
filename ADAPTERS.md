@@ -8,7 +8,7 @@ For a persistent library or review progress across approved clients, use the [pr
 
 ## Project bridge
 
-For [`connectProject()`](sdk/README.md#same-machine-projects), pair SDK 0.3.0 with a trusted CAM 0.23.0 checkout or plugin installation on the same machine. The bridge runs in a local Node.js process. The host binds the code and project paths, authenticated tenant, session, turn and private secret. Keep these out of model arguments. A generic proxy adapter cannot claim a desktop identity or read the library by itself.
+For [`connectProject()`](sdk/README.md#same-machine-projects), pair SDK 0.3.0 with a trusted CAM 0.24.0 checkout or plugin installation on the same machine. The bridge runs in a local Node.js process. The host binds the code and project paths, authenticated tenant, session, turn and private secret. Keep these out of model arguments. A generic proxy adapter cannot claim a desktop identity or read the library by itself.
 
 1. Have the owner [open the project](docs/projects.md#access). Call `turn.list()` and show the pending fingerprint in your host UI. The owner verifies each identity and grants permissions by file type. Sessions of the same identity share grants.
 2. Use `turn.read(id, view)` for the authorized page, lines, image or media excerpt. Forward only supported parts to the model. The host can export [unrestricted originals](sdk/README.md#same-machine-projects) privately. Receiving a file, frames or an audio reference in the host does not establish that the model received sound.

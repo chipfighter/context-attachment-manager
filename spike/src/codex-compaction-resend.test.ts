@@ -104,7 +104,10 @@ test("explicit selection, missing reader and retained uploads take precedence ov
   assert.deepEqual(pictures(s.send(kept).body), [...urls.slice(0, 3), urls[4]]);
   const disabled = task(t, pre, ["codex-attachment-manager@local"]);
   disabled.compact(kept);
-  assert.deepEqual(pictures(disabled.send(kept).body), urls.slice(0, 5));
+  // Disabling CAM cannot give permission to reconstruct the two removed tool images.
+  const originalOnly = disabled.send(kept);
+  assert.deepEqual(pictures(originalOnly.body), urls.slice(0, 3));
+  assert.deepEqual(JSON.parse(originalOnly.body.toString()).input, kept);
 });
 
 test("summary generation never consumes a pending parallel result or a fresh fetch across two compactions", t => {
@@ -154,5 +157,7 @@ test("a disable at the summary cut applies even before the next response item is
   s.compact(kept);
   assert.deepEqual(pictures(s.send(kept).body), []);
   appendFileSync(s.file, line("turn_context", { turn_id: "t", disabled_plugin_ids: ["codex-attachment-manager@local"] }));
-  assert.deepEqual(pictures(s.send(kept).body), urls.slice(0, 3));
+  const disabled = s.send(kept);
+  assert.equal(disabled.report.disabled, true);
+  assert.deepEqual(JSON.parse(disabled.body.toString()).input, kept);
 });

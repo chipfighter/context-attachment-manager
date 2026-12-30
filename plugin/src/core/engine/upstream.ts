@@ -27,7 +27,8 @@ export type Target = {
   h2Connection?: "fresh" | number;
 };
 // headers: as the engine forwards them, `host` included; body: the whole body, or null when the request has none.
-export type Outgoing = { method: string; path: string; headers: Record<string, string | string[]>; body: Buffer | null };
+export type Outgoing = { method: string; path: string; headers: Record<string, string | string[]>; body: Buffer | null;
+  beforeSend?: () => void };
 export type Answer = {
   status: number; headers: Record<string, string | string[]>; body: Readable;
   proto: "h2" | "http/1.1"; reused: boolean; connectMs: number; retries: number;
@@ -102,7 +103,10 @@ async function sendOnce(target: Target, out: Outgoing, signal: AbortSignal, atte
   const h2 = H2_ENABLED && !target.http1Only && target.secure && h1Until <= now;
   if (h2 && target.h2Connection !== "fresh") {
     const pooled = pick(key, target.h2Connection);
-    if (pooled) return onHttp2(pooled, target, out, signal, true, 0, attempt);
+    if (pooled) {
+      out.beforeSend?.();
+      return onHttp2(pooled, target, out, signal, true, 0, attempt);
+    }
   }
   const started = Date.now();
   let socket: net.Socket;
@@ -113,6 +117,10 @@ async function sendOnce(target: Target, out: Outgoing, signal: AbortSignal, atte
     throw retryable(error);
   }
   const connectMs = Date.now() - started;
+  // Dialing and the retry delay can outlive a permission. Never mark a
+  // veto as a retryable connection failure or adopt its fresh socket.
+  try { out.beforeSend?.(); }
+  catch (error) { socket.destroy(); throw error; }
   if (h2 && (socket as tls.TLSSocket).alpnProtocol === "h2") return onHttp2(adopt(key, target, socket), target, out, signal, false, connectMs, attempt);
   // A scoped recovery handshake, including one enforcing a minimum
   // connection id after recovery, must never downgrade other callers.

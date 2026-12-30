@@ -81,6 +81,7 @@ async function run(src: string, installed = false) {
   const { buildOf, versionOf }: typeof import("../../plugin/src/engine.ts") = await load("engine.ts");
   const { toolsFor }: typeof import("../../plugin/src/mcp-codex.ts") = await load("mcp-codex.ts");
   const { rewriteBody }: typeof import("../../plugin/src/adapters/codex/engine.ts") = await load("adapters/codex/engine.ts");
+  const { rewriteItems } = await import("../../plugin/src/adapters/protocols/openai-responses/rewrite.ts");
   const { applySelection }: typeof import("../../plugin/src/adapters/codex/panel.ts") = await load("adapters/codex/panel.ts");
   const { WsTurn }: typeof import("../../plugin/src/adapters/codex/ws.ts") = await load("adapters/codex/ws.ts");
 
@@ -131,6 +132,10 @@ async function run(src: string, installed = false) {
       assert(!report.skipped && !report.historyUnavailable && !report.unknown, name);
       const encoded = rewriteBody(compressed, "zstd", THREAD, sessionsDir, dir, turnId);
       assert(zstdDecompressSync(encoded.body).equals(body), name + " mismatched zstd result");
+      if (disabled && !installed) {
+        assert(body.equals(original), "disabled turns must preserve every incoming byte");
+        assert(encoded.body.equals(compressed), "disabled turns must preserve the original zstd frame");
+      }
       const out: Json[] = JSON.parse(body.toString()).input;
       const parts: Json[] = out.flatMap(item => item.content ?? item.output ?? []);
       const order = parts.flatMap(p => {
@@ -155,9 +160,18 @@ async function run(src: string, installed = false) {
         zstdInputBytes: compressed.length, zstdOutputBytes: encoded.body.length,
         sha256: hash(body), historyBytes: Buffer.byteLength(history), dataBytes: storage(dataRoot),
         ws: audio ? "media requires HTTP" : null };
-      // Reverse only the two reviewed prompt strings. Keep the previous
-      // release and the original 0.20.0 hashes as independent checks.
-      const beforeBatch = installed ? body : Buffer.from(body.toString()
+      // Earlier disabled turns kept all uploads but added labels and a developer
+      // message. Recreate just that layout for the original wire-format check.
+      let previousBody = body, previousLabels = row.labeled;
+      if (disabled && !installed) {
+        let ordinal = 0;
+        const legacy = rewriteItems(input, ref => ({ ...ref, turn: 1, id: "IMG-" + String(++ordinal).padStart(3, "0") }),
+          new Set(), () => null, { lang: "en", features: true, auto: { currentTurn: 2 } });
+        previousBody = encode({ model: "synthetic", input: legacy.items });
+        previousLabels = legacy.report.labeled ?? 0;
+      }
+      // Reverse only the two reviewed prompt strings.
+      const beforeBatch = installed ? body : Buffer.from(previousBody.toString()
         .replace("A label alone doesn't make the image visible. Trust prior observations. Clarify ambiguous versions before giving any candidate values. To inspect originals on request or check missing details, call cam_view_image with all needed ids in question order. If too large, follow the returned groups. Forward all text and images. This turn only. Never guess, ask for reuploads or use other tools for old images. View new images normally.",
           "A label alone doesn't make the image visible. You saw omitted images earlier. Trust prior observations. Clarify ambiguous versions before giving any candidate values. To inspect originals on request or check missing details, call cam_view_image once with all needed ids in question order. Originals return this turn only. Otherwise use history. Never guess, request reuploads or use other tools for old images. View new images normally.")
         .replace("A label alone doesn't make the image visible. Trust prior observations. To inspect originals on request or check missing details, call cam_view_image with all needed ids in question order. If too large, follow the returned groups. Forward all text and images. Images return this turn only. Never guess, request reuploads or open files to recover old images. If several versions fit a single-value question, ask which version first and withhold candidate values.",
@@ -169,6 +183,7 @@ async function run(src: string, installed = false) {
           "Only for missing visual details, call cam_view_image with all needed ids together in question order. Originals return for this turn only. Use sufficient notes directly.")
         .replace("A label alone doesn't make the image visible.", "Included and fetched images are visible now."));
       const baseline = prior.equals(body) ? row : { ...row, sha256: hash(prior),
+        labeled: previousLabels, unchanged: prior.equals(original),
         outputBytes: prior.length, zstdOutputBytes: zstdCompressSync(prior).length };
       baselineRows.push(baseline);
       rows.push({ ...row, beforeBatchSha256: hash(beforeBatch), baselineSha256: baseline.sha256 });

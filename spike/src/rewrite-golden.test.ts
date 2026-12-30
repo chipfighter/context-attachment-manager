@@ -140,6 +140,16 @@ function claudeGroups(): Record<string, string> {
   return out;
 }
 
+// Since 0.24 a restored original carries its own last rating. Check the exact
+// new label beside that original, then compare every other byte to the old hash.
+function checkRestoredRating(label: Json, lang: "zh" | "en") {
+  const [heading, rating] = lang === "zh"
+    ? ["[图片 IMG-001 已提供｜a.png｜用户上传｜第 1 轮｜4×4]", "模型记录的旧评价，仅供参考 评价：第 2 轮“太暗”"]
+    : ["[Image IMG-001 included | a.png | uploaded by the user | turn 1 | 4×4]", 'Earlier model note, unverified rated: "太暗" (turn 2)'];
+  assert.equal(label.text, heading + "\n" + rating);
+  label.text = heading;
+}
+
 // After a compaction: Codex's compaction item and Claude's summary, with every split of the images into sent and listed.
 function compactionGroups(): Record<string, string> {
   const out: Record<string, string> = {};
@@ -162,10 +172,18 @@ function compactionGroups(): Record<string, string> {
   for (const lang of ["zh", "en"] as const)
     for (const auto of [false, true]) {
       const splits = subsets(images).map((sent) => ({ listed: images, sent }));
-      out[`codex compaction ${lang} auto=${auto}`] = hash(splits.map(({ listed, sent }) => addCodexCompacted(codexItems(), listed, sent.map((image) => ({ image, url: url(red) })), { lang, auto })));
+      out[`codex compaction ${lang} auto=${auto}`] = hash(splits.map(({ listed, sent }) => {
+        const result = addCodexCompacted(codexItems(), listed, sent.map((image) => ({ image, url: url(red) })), { lang, auto });
+        if (sent.includes(images[0])) checkRestoredRating(result.items[3].content[0], lang);
+        return result;
+      }));
       for (const asString of [false, true])
         for (const system of [false, true])
-          out[`claude compaction ${lang} auto=${auto} string=${asString} system=${system}`] = hash(splits.map(({ listed, sent }) => addCompacted(claudeMessages(asString, system), "summary", listed, sent.map((one) => ({ image: one, block: image(pngA) })), { lang, auto })));
+          out[`claude compaction ${lang} auto=${auto} string=${asString} system=${system}`] = hash(splits.map(({ listed, sent }) => {
+            const result = addCompacted(claudeMessages(asString, system), "summary", listed, sent.map((one) => ({ image: one, block: image(pngA) })), { lang, auto });
+            if (sent.includes(images[0])) checkRestoredRating(result.messages[0].content[1], lang);
+            return result;
+          }));
     }
   return out;
 }

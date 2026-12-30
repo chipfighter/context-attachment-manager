@@ -69,6 +69,12 @@ test("Codex to Claude: first text-only message, ordered MCP pair, cache boundari
     const offer = await engine.prepare(admit(c,w.root).peer,c.json);
     const rewritten = rewriteClaudeBody(body,undefined,c.session,claudeSelectionDirOf(w.root),w.homes.claude,
       {},null,[],"zh",undefined,undefined,false,offer);
+    if (offer) {
+      const native = rewritten.attempts.at(-1)!;
+      assert.equal(native.edited,false);
+      assert.equal(native.report.handoff,undefined);
+      assert.deepEqual(native.body,body);
+    }
     return {offer,raw:rewritten.body.toString(),report:rewritten.report};
   }
   c.ask(inspect);
@@ -115,6 +121,7 @@ for (const path of ["HTTP","stream","WS"]) test("Claude to Codex "+path+" preser
   const wsInputBytes: number[] = [];
   const ws=new WsTurn({threadId:c.session,sessionsDir,dir,handoff:(_turn,json,delta)=>engine.prepare(peer,json,delta),
     onUsage: event => usage.push([event.requests,event.images,event.omitted,event.handoffImages,event.bytesReduced])});
+  t.after(() => ws.close());
   async function send(delta=false) {
     const json=c.json;
     const body=Buffer.from(JSON.stringify(json));
@@ -123,7 +130,10 @@ for (const path of ["HTTP","stream","WS"]) test("Claude to Codex "+path+" preser
         ...delta?{previous_response_id:"resp_test",input:json.input.slice(-1)}:{}};
       const input = Buffer.from(JSON.stringify(frame));
       wsInputBytes.push(input.length);
-      return (await ws.prepare(input)).data.toString();
+      const prepared = await ws.prepare(input);
+      // Production checks the source grant immediately before writing the frame.
+      await ws.checkSelection();
+      return prepared.data.toString();
     }
     const offer=await engine.prepare(peer,json);
     if (path==="HTTP") return rewriteBody(body,undefined,c.session,sessionsDir,dir,c.turn,null,undefined,{handoff:offer}).body.toString();

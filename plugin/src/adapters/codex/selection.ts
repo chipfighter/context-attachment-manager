@@ -16,7 +16,10 @@ export class SelectionUnavailable extends Error {
 // v0.7: a subagent without a switch of its own has automatic selection instead.
 export function effectiveSelection(threadId: string, sessionsDir: string, dir = selectionDir, depth = 0): Selection {
   const own = ownSelection(threadId, sessionsDir, dir, depth);
-  const subagent = typeof own.auto === "boolean" || depth > 16 ? false : mainTaskOf(sessionsDir, threadId) !== null;
+  // Explicit selections already override both defaults. Avoid walking
+  // ancestry and opening the defaults file on every socket check.
+  if (typeof own.auto === "boolean") return own;
+  const subagent = depth <= 16 && mainTaskOf(sessionsDir, threadId) !== null;
   if (subagent) return childSelection(own, threadStartedAt(sessionsDir, threadId));
   return withAutoDefault(own, threadStartedAt(sessionsDir, threadId), autoDefaultSince(dir));
 }

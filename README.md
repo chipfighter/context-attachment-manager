@@ -176,7 +176,7 @@ From a source checkout, run `./cam stats` on macOS or Linux, or `.\cam.cmd stats
 
 [CAM SDK 0.3.0](sdk/README.md) requires Node.js 24+ and ESM. Use `createCAM()` to replace batches of older tool screenshots with IDs during a long turn. Keep the original history in your app. IDs last only for the current in-memory session. [Chat Completions](sdk/README.md#protocols) requires a compatible gateway that supports images in tool results.
 
-Use [`connectProject()`](sdk/README.md#same-machine-projects) with a local CAM 0.23.0 installation and `turn.review()` to continue approved design reviews across sessions.
+Use [`connectProject()`](sdk/README.md#same-machine-projects) with a local CAM 0.24.0 installation and `turn.review()` to continue approved design reviews across sessions.
 
 [Download the SDK](https://github.com/chipfighter/context-attachment-manager/releases/download/sdk-v0.3.0/context-attachment-manager-sdk-0.3.0.tgz) · [Wire CAM into a model loop](sdk/README.md#wire-it-into-a-model-loop) · [Adapt an existing client](ADAPTERS.md)
 

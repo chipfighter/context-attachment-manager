@@ -68,6 +68,7 @@ test("C0 HTTP content including every label, tool item, image and audio byte", (
     ["auto", "9f25fe290bf166a2cd4c4057b8ebe6f4b370e08890e828272a8aca537fc2179b"],
     ["pin", "7f8498f5349517519caee4773a84249f20f97ca198beb380b5f38465f3dfb40c"],
     ["unpin", "9f25fe290bf166a2cd4c4057b8ebe6f4b370e08890e828272a8aca537fc2179b"],
+    ["disabled", rows.disabled.baselineSha256],
     ["mixed", "e87631e14e7f1704a8400e9a33b673c176cf481c6e2e451e0cd1e4adfbe41c0c"],
     ["mixed-later", "316d83cdfa03de9dc278f1b4db78aef57d1e8fe9ccc18938db457dc81bb42864"],
   ]);
@@ -76,10 +77,12 @@ test("C0 HTTP content including every label, tool item, image and audio byte", (
     ["auto", "674433cfa7324b0f175770b4bae7510db5f25a253add15f5c61b2c804173b78f"],
     ["pin", "69fc5c16912df1966b491abe687d94b523ba787d414bc1293fdb446b48b001a4"],
     ["unpin", "674433cfa7324b0f175770b4bae7510db5f25a253add15f5c61b2c804173b78f"],
+    // Unmodified user upload, assistant reply and follow-up, with no CAM text.
+    ["disabled", "fe8fd205d1bd18129b45ea80ba0757836d1bb10446cd80dd5e97a08208785886"],
     ["mixed", "008711dbd8eb4d5bac71144354998f375d739f706df023d8c8ff436af85a3dd9"],
     ["mixed-later", "ff9303ce03aa8dca77fc190bb14d95e2e1699a976b64431494cef0ddcba142e6"],
   ]);
-  assert.deepEqual(report.rows.filter((row: any) => row.unchanged).map((row: any) => row.name), ["empty", "text", "wav"]);
+  assert.deepEqual(report.rows.filter((row: any) => row.unchanged).map((row: any) => row.name), ["empty", "text", "disabled", "wav"]);
 });
 
 test("C0 duplicate occurrences, one-pixel change, manual exclusion, pin and turn disable", () => {
@@ -94,6 +97,9 @@ test("C0 duplicate occurrences, one-pixel change, manual exclusion, pin and turn
   assert.equal(rows.unpin.sha256, rows.auto.sha256);
   assert.equal(rows["manual-again"].sha256, rows.manual.sha256);
   assert.deepEqual(rows.disabled.order, rows.upload.order);
+  assert.deepEqual(rows.disabled.replaced, []);
+  assert.equal(rows.disabled.labeled, 0);
+  assert.equal(rows.disabled.outputBytes, rows.disabled.inputBytes);
 });
 
 test("C0 native WAV order survives image omission, managed WS refuses before sending", () => {

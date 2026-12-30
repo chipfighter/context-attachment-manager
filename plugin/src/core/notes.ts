@@ -66,11 +66,14 @@ function namedIds(named: string): { ids: string[]; run: string | null } {
 // transcript was numbered from its own start); null drops the line.
 export function addNotes(notes: Map<string, Notes>, text: string, turn: number | null, idOf: (id: string) => string | null = (id) => id, item?: number): void {
   for (const [, named, body] of text.matchAll(RECORD)) {
-    const { ids, run } = namedIds(named);
+    const { ids, run: range } = namedIds(named);
+    const targets = ids.map(idOf);
+    // Keep valid individual notes but never group a screenshot run
+    // that includes unissued, missing or ambiguous IDs.
+    const run = range && targets.every(Boolean) ? range : null;
     const rating = RATING.exec(body);
     const correction = CORRECTION.exec(body);
-    for (const name of ids) {
-      const id = idOf(name);
+    for (const id of targets) {
       if (!id) continue;
       const entry = notes.get(id) ?? { line: null, ratings: [] };
       if (rating) {

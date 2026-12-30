@@ -15,7 +15,7 @@ test("only a complete push CI on the same repository, main branch and commit cou
     event: "push", path: ".github/workflows/ci.yml", status: "completed", conclusion: "success",
   };
   const steps = [
-    "Unit tests", "Build and install the SDK in an isolated consumer", "Install the Codex command line",
+    "Unit tests", "Root regression tests", "Build and install the SDK in an isolated consumer", "Install the Codex command line",
     "Plugin smoke test", "Install script smoke test",
   ].map(name => ({ name, conclusion: "success" }));
   const jobs = ["windows-latest", "macos-latest", "ubuntu-latest"].map(os => ({
@@ -39,7 +39,8 @@ test("only a complete push CI on the same repository, main branch and commit cou
   assert.equal(evidence([run], jobs.slice(1)), undefined);
   for (const change of [
     { head_sha: "wrong" }, { conclusion: "cancelled" }, { name: "test (other)" },
-    { steps: steps.slice(1) }, { steps: steps.map(s => ({ ...s, conclusion: "skipped" })) },
+    { steps: steps.slice(1) }, { steps: steps.filter(s => s.name !== "Root regression tests") },
+    { steps: steps.map(s => s.name === "Root regression tests" ? { ...s, conclusion: "skipped" } : s) },
   ]) assert.equal(evidence([run], [{ ...jobs[0], ...change }, ...jobs.slice(1)]), undefined);
 });
 

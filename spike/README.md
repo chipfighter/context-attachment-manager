@@ -4,15 +4,15 @@
 
 ## 离线回归
 
-Node.js 24+。在仓库根目录选择单项，或进入 `spike/` 递归执行全部测试。Windows 按 [CI](../.github/workflows/ci.yml) 串行运行，避免多个引擎同时启动超时。Node 直接运行 TypeScript，不检查静态类型。另做类型检查时，记录工具版本和命令，对同一范围比较改动前后的诊断。
+Node.js 24+。完整离线回归包括根目录的 `test/` 用例和 `spike/` 下的递归测试。从仓库根目录依次运行以下命令。按 [CI](../.github/workflows/ci.yml) 串行执行大历史测试，避免多个引擎争用资源。Node 直接运行 TypeScript，不检查静态类型。另做类型检查时，记录工具版本和命令，对同一范围比较改动前后的诊断。
 
 ```sh
-node --test spike/src/layers.test.ts spike/src/contract.test.ts
+node --test --test-concurrency=1 "test/*.test.mjs"
 cd spike
 node --test --test-concurrency=1
 ```
 
-从仓库根目录运行以下命令可单独检查导航和严格类型。第二条使用 [SDK 开发依赖](../sdk/package.json)中的 TypeScript 与 Node 声明，运行前先确认已安装。
+从仓库根目录可用 `node --test spike/src/layers.test.ts spike/src/contract.test.ts` 选择单项，也可运行以下命令检查导航和严格类型。第二条使用 [SDK 开发依赖](../sdk/package.json)中的 TypeScript 与 Node 声明，运行前先确认已安装。
 
 ```sh
 node --test spike/src/docs.test.ts

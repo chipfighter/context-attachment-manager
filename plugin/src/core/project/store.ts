@@ -9,7 +9,7 @@ import { fields, fileKind, label, requireAccess, requireInput } from "./policy.t
 import { ProjectError, type Access, type CatalogQuery, type Choice, type Management, type ProjectIdentity, type ProjectState,
   type Publication, type Rendered, type Revision, type View } from "./types.ts";
 import { administer, choose, commitVersion, publisher } from "./versions.ts";
-import { audioProof, original, readView } from "./views.ts";
+import { audioProof, original, readView, type ProjectReadView } from "./views.ts";
 import { commitInbox, configureWatch, watchSettings } from "./watch.ts";
 import { publishable } from "./watch-contract.ts";
 import { approved, entries } from "./review-access.ts";
@@ -126,11 +126,11 @@ export class ProjectStore {
   saveReview(who: ProjectIdentity, input: ShareReview, png?: Buffer): Promise<SharedReview | null> {
     return saveReview(this.#c,who,input,png);
   }
-  read(who: ProjectIdentity, id: string, view: View = {}): Promise<Rendered> {
+  read(who: ProjectIdentity, id: string, view: ProjectReadView = {}): Promise<Rendered> {
     requireAccess(who);
     return readView(this.#c,id,view,who);
   }
-  audioProof(who: ProjectIdentity, id: string, view: View) {
+  audioProof(who: ProjectIdentity, id: string, view: ProjectReadView) {
     return this.#c.tx(()=>audioProof(this.#c,who,id,view),true);
   }
   decide(who: ProjectIdentity, input: Choice) {

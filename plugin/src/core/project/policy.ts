@@ -69,6 +69,15 @@ export function validateSharing(sharing: Sharing, kind: Kind) {
   }
 }
 
+// Project hooks accept flat scalar arguments. Bind a selection to the same
+// shared slice across hosts without embedding any host or participant ID.
+export function sharedRange(limit?: Slice) {
+  if (!limit) return undefined;
+  if ("page" in limit) return "page " + limit.page;
+  if ("firstLine" in limit) return "lines " + limit.firstLine + "-" + limit.lastLine;
+  return "seconds " + limit.start + "-" + limit.end;
+}
+
 // Fill the starting point only. Leave an omitted end open so the renderer
 // can stop at the earliest of EOF, the grant and the preview budget.
 export function allowedView(kind: Kind, requested: View, limit?: Slice, host?: ProjectHost): View {

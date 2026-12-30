@@ -176,7 +176,7 @@ CAM 支持图片、音频、视频、PDF 和工具日志。能回查哪些内容
 
 [CAM SDK 0.3.0](sdk/README.md) 适用于 Node.js 24+ 和 ESM。同一轮里工具连续截图时，`createCAM()` 可以把较早的截图成批替换为 ID。请在自己的应用中保留原始历史。图片 ID 只在当前内存会话中有效。[Chat Completions](sdk/README.md#protocols) 需搭配支持在工具结果中返回图片的网关。
 
-用 [`connectProject()`](sdk/README.md#same-machine-projects) 连接本机安装的 CAM 0.23.0 项目库，用 `turn.review()` 接续已授权的选稿和反馈。
+用 [`connectProject()`](sdk/README.md#same-machine-projects) 连接本机安装的 CAM 0.24.0 项目库，用 `turn.review()` 接续已授权的选稿和反馈。
 
 [下载 SDK](https://github.com/chipfighter/context-attachment-manager/releases/download/sdk-v0.3.0/context-attachment-manager-sdk-0.3.0.tgz) · [接入模型调用流程](sdk/README.md#wire-it-into-a-model-loop) · [适配已有客户端](ADAPTERS.md)
 

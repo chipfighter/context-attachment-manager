@@ -59,7 +59,7 @@ test("the upload reader does not pre-index history when handling a modest inline
   const { dir, path } = fixture(t);
   writeFileSync(path, meta(THREAD) + turn("history-only-sentinel"));
   const url = "data:image/jpeg;base64," + "A".repeat(5 * 1024 ** 2);
-  const from = t.mock.method(Buffer, "from");
+  const alloc = t.mock.method(Buffer, "allocUnsafe");
   const parse = JSON.parse;
   let reads = 0;
   try {
@@ -71,8 +71,11 @@ test("the upload reader does not pre-index history when handling a modest inline
     assert.equal(parsed.input[0].content[0].image_url, url);
     assert.ok(parsed.input[1].content[0].image_url.endsWith("测试".repeat(3000)));
     assert.equal(reads, 0);
-    const retained = from.mock.calls.find(c => c.arguments[0] === url);
-    assert.equal(retained?.result?.byteLength, url.length);
+    // The plain ASCII path now copies chunks straight into one byte buffer
+    // instead of materializing a full URL string for Buffer.from().
+    const retained = alloc.mock.calls.filter(c => c.arguments[0] === url.length);
+    assert.equal(retained.length, 1);
+    assert.ok(retained[0].result?.toString("latin1") === url);
   } finally { JSON.parse = parse; }
 });
 

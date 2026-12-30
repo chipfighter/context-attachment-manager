@@ -36,7 +36,7 @@ const FETCH_TOOL = 'mcp__plugin_codex-attachment-manager_codex_attachment_manage
 const PROJECT_PREFIX = 'mcp__plugin_codex-attachment-manager_codex_attachment_manager__'
 const PROJECT_FIELDS = {
   cam_project_list: ['query', 'kind', 'offset'],
-  cam_project_read: ['id', 'page', 'firstLine', 'lastLine', 'start', 'end', 'frames', 'sound', 'track'],
+  cam_project_read: ['id', 'slot', 'revision', 'range', 'page', 'firstLine', 'lastLine', 'start', 'end', 'frames', 'sound', 'track'],
   cam_project_publish: ['file', 'asset', 'title'],
   cam_project_decide: ['slot', 'id', 'base', 'note'],
 }

@@ -30,8 +30,7 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    # The serial Windows suite can take 14 minutes before the SDK and
-    # two clean-install checks. Give those checks time to finish.
+    # Leave time after the serial suites for the SDK and two clean installs.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -46,6 +45,11 @@ jobs:
         working-directory: spike
         # Several Windows tests start a separate engine with a bounded startup time.
         run: node --test ${{ runner.os == 'Windows' && '--test-concurrency=1' || '' }}
+      - name: Root regression tests
+        # Manual release verification can check out a tag from before this suite.
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.commit || hashFiles('test/*.test.mjs') != '' }}
+        # Keep the large history fixtures and local engines from competing for memory.
+        run: node --test --test-concurrency=1 "test/*.test.mjs"
       - name: Build and install the SDK in an isolated consumer
         working-directory: sdk
         run: |

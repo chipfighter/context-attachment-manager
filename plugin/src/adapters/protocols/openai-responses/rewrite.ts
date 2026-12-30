@@ -13,7 +13,7 @@
 import { lastCompaction } from "./compaction.ts";
 import { planRewrite, type PlanOptions, type RewriteReport } from "../../../core/plan.ts";
 import type { Lang } from "../../../core/lang.ts";
-import { autoFeatureNote, autoNote, codexCompactedNote, COMPACT_RATINGS, compactRows, earlierRatings, featureNote, includedLabel, omissionNote, uploadBatchNote, type Described } from "../../../core/words.ts";
+import { autoFeatureNote, autoNote, codexCompactedNote, COMPACT_RATINGS, compactRows, earlierRatings, featureNote, restoredLabel, omissionNote, uploadBatchNote, type Described } from "../../../core/words.ts";
 import { findImages, toolOutputEnd, type ImageRef } from "./images.ts";
 import { compactScreenshotRuns } from "./screenshot-runs.ts";
 
@@ -38,7 +38,7 @@ function manifestEntry(image: Described): Described {
   };
   return { ...image, name: image.name ? field(image.name) || null : null,
     ...(notes ? { notes: { line: notes.line ? feature(notes.line) : null,
-      ratings: notes.ratings.slice(-COMPACT_RATINGS).map(r => ({ ...r, text: field(r.text) })) } } : {}) };
+      ratings: notes.ratings.slice(-COMPACT_RATINGS).map(r => ({ ...r, text: r.text.length>200 ? "" : field(r.text) })) } } : {}) };
 }
 
 // Group membership is established by the adapter from the unabridged snapshot.
@@ -78,7 +78,7 @@ export function addCodexCompacted(items: Json[], listed: Described[], resend: Ar
   const text = [codexCompactedNote(listed.length, resend.length, auto, lang, !!manifest?.used.length),
     ...(manifest ? ["", manifest.text] : [])].join("\n");
   const added: Json[] = [{ type: "message", role: "developer", content: [{ type: "input_text", text }] }];
-  if (resend.length) added.push({ type: "message", role: "user", content: resend.flatMap(({ image, url }) => [{ type: "input_text", text: includedLabel(image, lang) }, { type: "input_image", image_url: url }]) });
+  if (resend.length) added.push({ type: "message", role: "user", content: resend.flatMap(({ image, url }) => [{ type: "input_text", text: restoredLabel(image, lang) }, { type: "input_image", image_url: url }]) });
   return { items: [...items.slice(0, at + 1), ...added, ...items.slice(at + 1)], at };
 }
 

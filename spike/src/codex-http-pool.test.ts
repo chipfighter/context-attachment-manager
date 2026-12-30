@@ -98,9 +98,11 @@ test("a failed worker launch reuses a healthy slot but never the slot that just 
   try {
     const sibling = "11111111-1111-1111-1111-111111111111";
     startThread(work.sessions, sibling, {}, 0, turn("t"));
-    const first = await pool.prepare(Readable.from([Buffer.from('{"input":[]}')]), { ...work, thread: sibling },
-      AbortSignal.timeout(8000), () => {});
-    first.status();
+    // An idle worker is reused across chats. Hold the sibling's upload open
+    // so this request must try to grow the pool before falling back to it.
+    const pending = new PassThrough();
+    const first = pool.prepare(pending, { ...work, thread: sibling }, AbortSignal.timeout(8000), () => {});
+    first.catch(() => {});
     workers.Worker = new Proxy(original, {
       construct() { launches++; throw Error("worker launch failed"); },
     });
@@ -112,6 +114,10 @@ test("a failed worker launch reuses a healthy slot but never the slot that just 
     assert.equal(launches, 1);
     assert.equal(starts.mock.callCount(), 2);
     assert.equal(starts.mock.calls[0].this, starts.mock.calls[1].this);
+    pending.end('{"input":[]}');
+    const siblingResult = await first;
+    siblingResult.status();
+    assert.equal(siblingResult.value.details.inputItems, 0);
     const body = Buffer.from(value.body);
     assert.ok(body.includes("IMG-001") && !body.includes("base64"));
     starts.mock.mockImplementationOnce(() => { throw Error("lost worker"); });

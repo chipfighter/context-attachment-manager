@@ -9,13 +9,14 @@ import { SelectionUnavailable } from "./selection.ts";
 
 type Slot = {
   worker: Worker; active: number; touched: number; idle?: NodeJS.Timeout;
+  ready: boolean;
   ports: Set<MessagePort>;
 };
 type Owner = { slot: Slot; requests: number; holdUntil: number };
 const WINDOW = 1024 ** 2;
 const THREADS = 2;
 const IDLE_MS = 120_000;
-type Completion = { value: Prepared; status: (rejectedBytes?: number) => void };
+type Completion = { value: Prepared; status: (rejectedBytes?: number) => void; timing: Record<string, number> };
 
 export class WorkerUnavailable extends Error {
   constructor() { super("Codex request worker unavailable"); }
@@ -73,6 +74,8 @@ export class HttpRewriters {
   private clock = 0;
   private closed = false;
 
+  get cold() { return !this.closed && ![...this.slots].some(slot=>slot.ready || slot.active); }
+
   private retire(slot: Slot) {
     if (!this.slots.delete(slot)) return;
     clearTimeout(slot.idle);
@@ -86,6 +89,36 @@ export class HttpRewriters {
     for (const slot of this.slots) this.retire(slot);
   }
 
+  private createSlot(): Slot | undefined {
+    // Let Node filter process-only options (the installed engine uses
+    // --report-*). Explicitly replaying those flags invalidates Worker().
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL("./http-worker.ts", import.meta.url),
+        process.execArgv.some(arg => arg.startsWith("--input-type")) ? { execArgv: [] } : {});
+    } catch { return; }
+    const slot: Slot = { worker, active: 0, touched: 0, ports: new Set(), ready:false };
+    worker.once("message",()=>{ slot.ready=true; });
+    worker.once("error", () => this.retire(slot));
+    worker.once("exit", () => this.retire(slot));
+    worker.unref();
+    this.slots.add(slot);
+    return slot;
+  }
+
+  private expireIdle(slot: Slot) {
+    if (!slot.ports.size && this.slots.has(slot))
+      slot.idle = setTimeout(() => this.retire(slot), IDLE_MS).unref();
+  }
+
+  // A declined upgrade can precede HTTP. Load the worker without reserving
+  // a thread or extending its lifetime if the client never follows up.
+  warm() {
+    if (this.closed || this.slots.size) return;
+    const slot = this.createSlot();
+    if (slot) this.expireIdle(slot);
+  }
+
   private pick(thread: string, avoid?: Slot) {
     let owner = this.owners.get(thread);
     if (avoid && owner?.slot === avoid) owner = undefined;
@@ -95,25 +128,11 @@ export class HttpRewriters {
         (this.slots.size < THREADS || [...this.slots].some(s => !s.active))) owner = undefined;
     if (!owner) {
       let slot = [...this.slots].filter(s => s !== avoid).sort((a, b) => a.active - b.active || a.touched - b.touched)[0];
-      // Prefer a surviving peer on retry. Failure to grow the pool should
-      // never discard a usable slot or send the request back to its failed one.
-      if (this.slots.size < THREADS && !(avoid && slot)) {
-        // Let Node filter process-only options (the installed engine uses
-        // --report-*). Explicitly replaying those flags invalidates Worker().
-        let worker: Worker | undefined;
-        try {
-          worker = new Worker(new URL("./http-worker.ts", import.meta.url),
-            process.execArgv.some(arg => arg.startsWith("--input-type")) ? { execArgv: [] } : {});
-        } catch { if (!slot) throw new WorkerUnavailable(); }
-        if (worker) {
-          const created: Slot = { worker, active: 0, touched: 0, ports: new Set() };
-          worker.once("error", () => this.retire(created));
-          worker.once("exit", () => this.retire(created));
-          worker.unref();
-          this.slots.add(created);
-          slot = created;
-        }
-      }
+      // Reuse idle workers across chats. Only grow for concurrent work;
+      // retries still prefer any surviving peer, even a busy one.
+      if (this.slots.size < THREADS && (!slot || (!avoid && slot.active > 0)))
+        slot = this.createSlot() ?? slot;
+      if (!slot) throw new WorkerUnavailable();
       owner = { slot, requests: 0, holdUntil: 0 };
     }
     this.owners.delete(thread);
@@ -177,9 +196,18 @@ export class HttpRewriters {
     try {
       return await new Promise<Completion>((resolve, reject) => {
         let pending = 0, settled = false, reading = false;
+        let pausedAt: number | undefined, pausedMs = 0, pauses = 0, eofAt = 0;
+        const endPause = () => {
+          if (pausedAt === undefined) return;
+          pausedMs += performance.now() - pausedAt;
+          pausedAt = undefined;
+        };
         const post = (bytes: Uint8Array<ArrayBuffer>) => {
           pending += bytes.length;
-          if (pending >= WINDOW) req.pause();
+          if (pending >= WINDOW) {
+            if (pausedAt === undefined) { pausedAt = performance.now(); pauses++; }
+            req.pause();
+          }
           try { port.postMessage(bytes, [bytes.buffer]); }
           catch { unavailable(); }
         };
@@ -190,6 +218,8 @@ export class HttpRewriters {
           post(new Uint8Array(part));
         };
         const end = () => {
+          endPause();
+          eofAt = performance.now();
           try { port.postMessage(null); }
           catch { unavailable(); }
         };
@@ -230,14 +260,24 @@ export class HttpRewriters {
         const receive = (reply: Reply) => {
           if (reply.type === "credit") {
             pending -= reply.bytes;
-            if (pending < WINDOW / 2) pump();
+            if (pending < WINDOW / 2) { endPause(); pump(); }
             return;
           }
           if (reply.type === "selection") return fail(new SelectionUnavailable());
           if (reply.type === "error") return fail(reply.large ? new BodyTooLarge(reply.limit) : new Error("Codex body processing failed"));
           clean();
           if (work.replayLimit === undefined) port.close();
-          resolve({ value: reply.value, status: statusHandler(port, owner) });
+          // All intervals describe the successful exchange. Worker startup,
+          // window pauses and reading can overlap, including on a retry.
+          const timing: Record<string, number> = { pauses, pausedMs };
+          if (reply.timing) {
+            const { startedAt, eofAt: receivedAt, readAt, inflateMs, parseMs } = reply.timing;
+            Object.assign(timing, {
+              dispatchMs: startedAt - postedAt, eofDeliveryMs: receivedAt - eofAt,
+              readMs: readAt - startedAt, readTailMs: readAt - receivedAt, inflateMs, parseMs,
+            });
+          }
+          resolve({ value: reply.value, status: statusHandler(port, owner), timing });
         };
         signal.addEventListener("abort", interrupted, { once: true });
         req.once("error", interrupted);
@@ -246,6 +286,7 @@ export class HttpRewriters {
         port.once("messageerror", unavailable);
         port.on("message", receive);
         const start: Start = { work, port: port2 };
+        const postedAt = performance.now();
         try { slot.worker.postMessage(start, [port2]); }
         catch { port2.close(); unavailable(); return; }
         pump();
