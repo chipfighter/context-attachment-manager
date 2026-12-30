@@ -14,7 +14,8 @@ import { platformDirOf } from "./request-index.ts";
 type Json = Record<string, any>;
 // json: the value at that path. add: one item in the list at that path. env: a NAME=value line.
 export type ConfigEdit = { file: string; json: string[]; value: unknown } | { file: string; add: string[]; value: unknown } | { file: string; env: string; value: string };
-type Recorded = ConfigEdit & { before?: unknown; had: boolean };
+// line: an env setting's whole line, to put back its quotes, `export` and comment (absent in records from before it was kept).
+type Recorded = ConfigEdit & { before?: unknown; had: boolean; line?: string };
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -40,7 +41,8 @@ export function jsonAt(file: string, path: string[]): unknown {
 }
 
 const ENV_LINE = (name: string) => new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=\\s*(.*?)\\s*$`);
-const unquote = (value: string) => value.replace(/^(["'])(.*)\1$/, "$2");
+// As dotenv reads a value: a # inside quotes belongs to it, anywhere else it starts a comment.
+const unquote = (value: string) => /^(["'`])(.*?)\1\s*(?:#.*)?$/.exec(value)?.[2] ?? value.replace(/\s*#.*$/, "");
 
 export function envAt(file: string, name: string): string | undefined {
   if (!existsSync(file)) return undefined;
@@ -77,7 +79,7 @@ function applyTo(file: string, edits: ConfigEdit[]): Recorded[] {
     for (const edit of edits as Array<Extract<ConfigEdit, { env: string }>>) {
       const at = lines.findIndex((line) => ENV_LINE(edit.env).test(line));
       const before = at < 0 ? undefined : unquote(ENV_LINE(edit.env).exec(lines[at])![1]);
-      recorded.push({ ...edit, had: at >= 0, ...(at >= 0 ? { before } : {}) });
+      recorded.push({ ...edit, had: at >= 0, ...(at >= 0 ? { before, line: lines[at] } : {}) });
       if (at >= 0) lines[at] = `${edit.env}=${edit.value}`;
       else {
         if (lines.length && lines[lines.length - 1] === "") lines.pop();
@@ -121,7 +123,7 @@ export function applyEdits(platform: string, edits: ConfigEdit[], root: string, 
   const earlier = readRecord(platform, root);
   const kept = recorded.map((entry) => {
     const first = earlier.find((old) => old.file === entry.file && same(pathOf(old), pathOf(entry)) && kind(old) === kind(entry));
-    return first ? { ...entry, had: first.had, ...(first.had ? { before: first.before } : { before: undefined }) } : entry;
+    return first ? { ...entry, had: first.had, before: first.had ? first.before : undefined, line: first.line } : entry;
   });
   writeWhole(recordFile(root, platform), `${JSON.stringify({ at: now.toISOString(), edits: kept }, null, 2)}\n`);
   return files;
@@ -149,7 +151,7 @@ export function undoEdits(platform: string, root: string): { files: string[]; ke
       for (const edit of mine as Array<Recorded & { env: string; value: string }>) {
         const at = lines.findIndex((line) => ENV_LINE(edit.env).test(line));
         if (at < 0 || unquote(ENV_LINE(edit.env).exec(lines[at])![1]) !== edit.value) { kept.push(`${file}: ${edit.env}`); continue; }
-        if (edit.had) lines[at] = `${edit.env}=${edit.before}`;
+        if (edit.had) lines[at] = edit.line ?? `${edit.env}=${edit.before}`;
         else lines = lines.filter((_, index) => index !== at);
       }
       writeWhole(file, lines.join(eol));
