@@ -15,11 +15,17 @@ export type NativeSource = {
 
 function decode(data: string, limit: number) {
   if (typeof data !== "string" || !data || data.length % 4 || data.length > 4 * Math.ceil(limit / 3)) return;
-  // Buffer.from tolerates whitespace, URL-safe characters and nonzero pad bits.
-  const tail = data.slice(-4);
-  if (/[^A-Za-z0-9+/]/.test(data.slice(0, -4)) || Buffer.from(tail, "base64").toString("base64") !== tail) return;
   const raw = Buffer.from(data, "base64");
-  if (raw.length <= limit) return raw;
+  if (raw.length > limit || 4 * Math.ceil(raw.length / 3) !== data.length) return;
+  // Buffer.from tolerates whitespace, URL-safe characters and nonzero pad
+  // bits. Compare the canonical spelling in complete triplets, using the
+  // native encoder without allocating another full-length base64 string.
+  const block = 48 * 1024;
+  for (let i = 0; i < raw.length; i += block) {
+    const at = i / 3 * 4;
+    if (raw.toString("base64", i, i + block) !== data.slice(at, at + block / 3 * 4)) return;
+  }
+  return raw;
 }
 
 const mpeg1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];

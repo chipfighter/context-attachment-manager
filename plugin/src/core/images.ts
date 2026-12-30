@@ -77,10 +77,13 @@ export function validImageBase64(data: string) {
 
 // Keyed by the object holding the image (a request part, a record's block), so re-reading the same cached records does
 // not hash the same images again. `value` is raw base64, not a data URL.
-export function imageDigest(owner: object, value: string, mime: string | null): ImageDigest {
+export function imageDigest(owner: object, value: string | Buffer, mime: string | null): ImageDigest {
   const known = digests.get(owner);
   if (known) return known;
-  const header = Buffer.from(value.slice(0, 96 * 1024), "base64");
+  // A byte view supplied by the JSONL reader is the original ASCII spelling.
+  // Decode only the prefix needed to identify dimensions.
+  const prefix = typeof value === "string" ? value.slice(0, 96 * 1024) : value.subarray(0, 96 * 1024).toString("latin1");
+  const header = Buffer.from(prefix, "base64");
   const size = imageSize(header);
   const result = { contentId: createHash("sha256").update(value).digest("hex"), mime, base64Chars: value.length, width: size?.width ?? null, height: size?.height ?? null };
   digests.set(owner, result);

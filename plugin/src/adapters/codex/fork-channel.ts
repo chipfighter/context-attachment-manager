@@ -1,9 +1,11 @@
-// One request at a time per managed socket. Only accepted input, never a
+// One request at a time per managed socket. Only client input, never a
 // socket, provider credentials, response stream or project grant, crosses
 // this boundary. Keep page identities and their WeakRefs in the worker.
 import { Worker } from "node:worker_threads";
 import { checkForkWitness, type ForkWitness, type ForkWork } from "./thread-index.ts";
 import type { rewriteWsPayload, WsContext, WsPrefix } from "./ws-input.ts";
+import type { WsDecoder, WsMessage } from "../../core/engine/ws-frames.ts";
+import type { WsTurn } from "./ws.ts";
 
 type Json = Record<string, any>;
 export type WorkerFork = {
@@ -11,8 +13,13 @@ export type WorkerFork = {
   baseInstructionDigest?:string;
 };
 type Rewrite = ReturnType<typeof rewriteWsPayload>;
+type DecoderOptions = ConstructorParameters<typeof WsDecoder>[0];
+export type ForkFrames = { boundary:boolean; messages:(Omit<WsMessage,"data"> & {data:Buffer|null})[] };
+export type ForkOpening = { warmId?:string; streamId?:string; limit:number; fullLimit:number; expectedBatch?:string };
 export type ForkCommand =
   | { op:"open"; target:WorkerFork }
+  | { op:"decode"; chunk:Uint8Array; options?:DecoderOptions; limit:number }
+  | { op:"opening"; data?:Uint8Array; options:ForkOpening }
   | { op:"warm"; meta:Json; turn:Json }
   | { op:"prepare"; json:Json; turn:Json; previous?:WsPrefix; turnId:string;
       calls?:readonly string[]; forkOutput?:WsContext["forkOutput"]; openingBase?:boolean }
@@ -71,6 +78,7 @@ export class ForkChannel {
   private target: WorkerFork;
   private work?: ForkWork;
   private opening?: Promise<void>;
+  private decoding = false;
 
   get multiTurn() { return this.target.multiTurn; }
   get parent() { return this.target.parent; }
@@ -116,7 +124,10 @@ export class ForkChannel {
       worker.once("message",receive);
       worker.once("messageerror",fail);
       worker.once("exit",fail);
-      try { worker.postMessage(command); } catch { fail(); }
+      try {
+        const bytes = command.op==="opening" ? command.data : command.op==="decode" ? command.chunk : undefined;
+        worker.postMessage(command,bytes?.buffer instanceof ArrayBuffer ? [bytes.buffer] : []);
+      } catch { fail(); }
     });
   }
 
@@ -141,6 +152,29 @@ export class ForkChannel {
 
   warm(meta:Json,turn:Json) {
     return this.run<void>({op:"warm",meta,turn});
+  }
+
+  // The caller awaits one transport chunk at a time. Keep inflater state
+  // and the large message in one isolate. Only ordinary frames come back.
+  async decode(chunk:Buffer, options:DecoderOptions, limit:number) {
+    // A short view may share a much larger slab. Copy only this range and
+    // transfer its private backing store without detaching the socket's.
+    const frames=await this.run<ForkFrames>({op:"decode",chunk:Uint8Array.from(chunk),limit,
+      options:this.decoding ? undefined : options});
+    this.decoding=true;
+    for (const m of frames.messages) if (m.data)
+      m.data=Buffer.from(m.data.buffer,m.data.byteOffset,m.data.byteLength);
+    return frames;
+  }
+
+  async prepareOpening(options:ForkOpening, input?:Buffer) {
+    // Direct callers may already have one decoded message. Never detach
+    // their buffer. The socket path uses the pending message in the worker.
+    const data=input ? Uint8Array.from(input) : undefined;
+    const result=await this.run<Awaited<ReturnType<typeof WsTurn.prepareForkOpening>>>({op:"opening",data,options});
+    const bytes=result.data;
+    result.data=Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+    return result;
   }
 
   prepare(json:Json,turn:Json,ctx:WsContext,previous?:WsPrefix) {

@@ -22,7 +22,7 @@ const {readVerifiedThreadHistory}=await import("../plugin/src/adapters/codex/thr
 const {writeSelection}=await import("../plugin/src/core/selection.ts");
 const {sendUpstream}=await import("../plugin/src/core/engine/upstream.ts");
 
-function fixture(stale=false) {
+function fixture(stale=false,compacted=false) {
   const thread=randomUUID(), parent=randomUUID(), turn=randomUUID();
   const sessions=join(root,thread,"sessions"), dir=join(root,thread,"selection");
   mkdirSync(sessions,{recursive:true});
@@ -40,7 +40,12 @@ function fixture(stale=false) {
   const start=id=>row("event_msg",{type:"task_started",turn_id:id})+row("turn_context",{turn_id:id,disabled_plugin_ids:[]});
   writeFileSync(a,row("session_meta",{id:parent,source:"cli"})+start("old")+row("response_item",msg)+
     row("event_msg",{type:"task_complete",turn_id:"old"}));
-  const cut={thread_id:parent,end_byte_offset:statSync(a).size,end_ordinal_exclusive:5};
+  const marker={type:"compaction",id:"summary",encrypted_content:"snapshot"};
+  if(compacted) {
+    appendFileSync(a,row("compacted",{replacement_history:[msg,marker]}));
+    ask.content.push({type:"input_image",image_url:"data:image/jpeg;base64,"+"B".repeat(8192)});
+  }
+  const cut={thread_id:parent,end_byte_offset:statSync(a).size,end_ordinal_exclusive:compacted?6:5};
   appendFileSync(a,row("response_item",{...msg,id:"outside"}));
   writeFileSync(b,row("session_meta",{id:thread,source:"cli",history_base:cut,forked_from_id:parent})+
     start(turn)+row("response_item",ask));
@@ -49,7 +54,7 @@ function fixture(stale=false) {
   const header={thread_id:thread,turn_id:turn,forked_from_thread_id:parent};
   const work={thread,fork:parent,turn,sessions,dir,forkHeader:JSON.stringify(header),historyLimit:65536,
     limit:32768,native:false,resumeGroups:false,path:"/responses"};
-  const read=(items=[msg,ask],from=parent)=>{
+  const read=(items=compacted?[msg,marker,ask]:[msg,ask],from=parent)=>{
     const reader=codexRequestReader(sessions,thread,from,true,true,()=>initialForkUrls(work));
     reader.write(Buffer.from(JSON.stringify({input:items})));
     const {json}=reader.finish();
@@ -62,7 +67,14 @@ function fixture(stale=false) {
   };
   const confirm=proof=>checkForkPost(proof,sessions,dir,thread,parent);
   const revoke=()=>appendFileSync(b,row("turn_context",{turn_id:turn,disabled_plugin_ids:["codex-attachment-manager"]}));
-  return {work,header,msg,ask,read,run,confirm,revoke,select};
+  const resume=(change={})=>{
+    const id=randomUUID();
+    appendFileSync(b,row("event_msg",{type:"task_complete",turn_id:turn,error:"failed"})+
+      row("event_msg",{type:"task_started",turn_id:id,turn_attribution:{turn_id:id,turn_trigger:"resume_interrupted_task"}})+
+      row("turn_context",{turn_id:id,disabled_plugin_ids:[],...change}));
+    return {turn:id,forkHeader:JSON.stringify({...header,turn_id:id,turn_trigger:"resume_interrupted_task"})};
+  };
+  return {work,header,msg,ask,marker,read,run,confirm,revoke,select,resume};
 }
 
 if(isMainThread) {
@@ -108,4 +120,28 @@ if(isMainThread) {
   assert.throws(()=>f.confirm(forkProof));
   assert.throws(()=>f.run());
   assert.throws(()=>fixture(true).run());
+  const c=fixture(false,true);
+  const compact=c.run();
+  assert.deepEqual(compact.report.replaced.map(x=>x.id),["IMG-001"]);
+  assert.deepEqual(JSON.parse(compact.raw).input.flatMap(item=>
+    item.content?.filter?.(p=>p.type==="input_image")??[]),[c.ask.content[1]]);
+  c.confirm(compact.forkProof);
+  assert.throws(()=>c.run([c.msg,c.marker,{...c.ask,content:c.msg.content}]));
+  assert.throws(()=>c.run([c.msg,{...c.marker,encrypted_content:"other"},c.ask]));
+  assert.throws(()=>c.run(undefined,{limit:4096}));
+  c.revoke();
+  assert.throws(()=>c.confirm(compact.forkProof));
+  assert.throws(()=>c.run());
+  for (const extra of [{},{disabled_plugin_ids:["codex-attachment-manager"]},{model:"different"}]) {
+    const retry=fixture(false,true);
+    const props=retry.resume(extra);
+    if (Object.keys(extra).length) assert.throws(()=>retry.run(undefined,props));
+    else {
+      const result=retry.run(undefined,props);
+      retry.confirm(result.forkProof);
+      assert.ok(result.raw.toString().includes(retry.ask.content[1].image_url));
+      retry.select(false);
+      assert.throws(()=>retry.confirm(result.forkProof));
+    }
+  }
 }

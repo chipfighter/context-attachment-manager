@@ -156,7 +156,8 @@ function modelAction(item: Json, turn: string) {
     item.content.some((part: Json) => part?.type === "output_text" && typeof part.text === "string" && !!part.text.trim());
 }
 
-export function requestIndex(threadId: string, history: Parsed[], input: Json[], turnId: string | null): ThreadIndex {
+export function requestIndex(threadId: string, history: Parsed[], input: Json[], turnId: string | null,
+    exactAgentTail = false): ThreadIndex {
   const started = (r: Parsed) => r.type === "event_msg" && r.payload.type === "task_started";
   const start = turnId ? history.findIndex(r => started(r) && r.payload.turn_id === turnId) : -1;
   const next = start < 0 ? -1 : history.findIndex((r, i) => i > start && started(r) && r.payload.turn_id !== turnId);
@@ -172,9 +173,15 @@ export function requestIndex(threadId: string, history: Parsed[], input: Json[],
 
   // Align the tail after the marker. Count repeated messages in order; an
   // identical reply written after this request must not move its endpoint.
+  // Only the full-fork verifier compares an agent notification field for
+  // field before use. Treat its final ID as a position, never as an action.
+  const tail = exactAgentTail && boundary >= 0 ? input.at(-1) : undefined;
+  const positionKey = (item: Json) => tail?.type === "agent_message" && typeof tail.id === "string" &&
+    !!tail.id && item.type === tail.type && item.id === tail.id &&
+    item.internal_chat_message_metadata_passthrough?.turn_id === turnId ? "agent:" + tail.id : anchor(item);
   const pending = new Map<string, { positions: number[]; next: number }>();
   for (let i = marker + 1; i < input.length; i++) {
-    const key = anchor(input[i]);
+    const key = positionKey(input[i]);
     if (!key) continue;
     const queue = pending.get(key);
     if (queue) queue.positions.push(i);
@@ -187,7 +194,7 @@ export function requestIndex(threadId: string, history: Parsed[], input: Json[],
   for (let i = boundary + 1; i < limit && pending.size; i++) {
     const r = history[i];
     if (r.type !== "response_item") continue;
-    const key = anchor(r.payload);
+    const key = positionKey(r.payload);
     if (!key) continue;
     const queue = pending.get(key);
     const position = queue ? queue.positions[queue.next] : -1;

@@ -815,7 +815,11 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           if (workerStatus) workerStatus(outboundBytes);
           else replayBudget?.pressure?.reject(outboundBytes);
         }
-        workerStatus?.();
+        // A long response can still be streaming when the worker would
+        // otherwise expire. Keep the existing status port alive until
+        // finish() on success. It holds no body and does not reserve the
+        // worker. Rejections must reach replay pressure before a retry.
+        if (status < 200 || status >= 300) workerStatus?.();
         if (status >= 200 && status < 300 && edited && report?.handoff) {
           try { deliveredTransfer?.(); } catch { /* A receipt failure cannot interrupt the accepted response. */ }
         }

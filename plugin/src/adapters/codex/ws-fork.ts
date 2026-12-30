@@ -158,10 +158,11 @@ function localProvenance(item: Json, entries: unknown) {
 // requestIndex deliberately supports partial HTTP retries. A fork's WS
 // prefix must instead cover the entire ordered transcript. Check only
 // once, before committing the first input. Never store the input or URLs.
-export function forkInput(input: Json[], items: Json[], deferred?: (owner: object) => boolean) {
+export function forkInput(input: Json[], items: Json[], deferred?: (owner: object) => boolean, sameTurnRebuild=false) {
   // Indexed image fields can be lazy. Invoking every getter would read a
   // multi-image row once per image. Compare the exact base64 fingerprint
-  // and MIME type, and reject other deferred fields on this narrow path.
+  // and MIME type. A bounded worker can also read an opaque reasoning
+  // field once, with the rollout reader's original line verification.
   function matches(recorded: any, sent: any): boolean {
     if (recorded === null || typeof recorded !== "object") return Object.is(recorded,sent);
     if (!sent || typeof sent !== "object" || Array.isArray(recorded) !== Array.isArray(sent)) return false;
@@ -182,6 +183,8 @@ export function forkInput(input: Json[], items: Json[], deferred?: (owner: objec
       }
       if ("value" in a) {
         if (!matches(a.value,b.value)) return false;
+      } else if (sameTurnRebuild && key === "encrypted_content" && recorded.type === "reasoning") {
+        if (typeof b.value !== "string" || !b.value || recorded[key] !== b.value) return false;
       } else {
         const prior = knownImageDigest(recorded);
         if (key !== "image_url" || !prior?.mime?.startsWith("image/") || typeof b.value !== "string") return false;
@@ -195,7 +198,7 @@ export function forkInput(input: Json[], items: Json[], deferred?: (owner: objec
   }
   return input.length === items.length && items.every((item, i) => {
     const sent = input[i];
-    if (!sent || sent.type === "additional_tools") return false;
+    if (!sent || (sent.type === "additional_tools" && !sameTurnRebuild)) return false;
     const local = item[metadata], wire = sent[metadata];
     if (local && Object.hasOwn(local, "content_item_metadata") && wire && !Object.hasOwn(wire, "content_item_metadata")) {
       const { content_item_metadata, ...rest } = local;
@@ -214,14 +217,45 @@ function receiptStamp(meta: Json, turnId: string) {
     Number.isFinite(meta.create_time) && meta.create_time >= 0 && meta.create_time <= Number.MAX_SAFE_INTEGER;
 }
 
+function commentaryStamp(item:Json, turnId:string) {
+  const stamp=item[metadata], kinds=stamp?.content_item_kinds;
+  return item.type==="message" && item.role==="assistant" && item.phase==="commentary" &&
+    Array.isArray(item.content) && item.content.length===1 && item.content[0]?.type==="output_text" &&
+    typeof item.content[0].text==="string" && Array.isArray(kinds) && kinds.length===1 && kinds[0]==="unknown" &&
+    Object.keys(stamp).length===3 && receiptStamp({turn_id:stamp.turn_id,create_time:stamp.create_time},turnId);
+}
+
+// A completed execution can announce a changed list of command sessions
+// immediately after its receipt. Only its exact recorded text is replayable.
+export function forkCommandNotice(item:Json, turnId:string) {
+  const stamp=item?.[metadata], kinds=stamp?.content_item_kinds;
+  const local=stamp?.content_item_metadata, origin=local?.[0]?.provenance;
+  return item?.type==="message" && item.role==="developer" && typeof item.id==="string" && !!item.id &&
+    Object.keys(item).length===5 && Array.isArray(item.content) && item.content.length===1 &&
+    item.content[0]?.type==="input_text" && typeof item.content[0].text==="string" &&
+    Object.keys(item.content[0]).length===2 && stamp?.turn_id===turnId &&
+    Array.isArray(kinds) && kinds.length===1 && kinds[0]==="exec.command_sessions" &&
+    receiptStamp({turn_id:stamp.turn_id,create_time:stamp.create_time},turnId) &&
+    (Object.keys(stamp).length===3 || (Object.keys(stamp).length===4 && Array.isArray(local) &&
+      local.length===1 && Object.keys(local[0]??{}).length===1 && origin?.type==="harness" &&
+      origin.hook===false && Object.keys(origin).length===2));
+}
+
 export function forkItem(prior: ForkDigest | undefined, item: Json): ForkDigest {
   if (!item || typeof item.type !== "string") throw Error("unverified fork item");
-  // Codex timestamps a text tool receipt in fractional seconds. Keep the
+  // Codex timestamps calls, commentary and receipts in fractional seconds. Keep the
   // exact parsed value in the digest. No other fractional field is allowed.
-  if (item.type === "function_call_output" && Object.hasOwn(item, metadata)) {
+  if ((["function_call_output","custom_tool_call_output","custom_tool_call"].includes(item.type) ||
+      (item.type==="function_call" && item[metadata]?.create_time!=null)) &&
+      Object.hasOwn(item, metadata)) {
     const stamp = item[metadata];
     if (!receiptStamp(stamp, stamp?.turn_id)) throw Error("unverified fork receipt");
     item = { ...item, [metadata]: { turn_id: stamp.turn_id, create_time: String(stamp.create_time) } };
+  } else if (item.type==="message" && item[metadata]?.create_time!=null &&
+      (item.phase==="commentary" || forkCommandNotice(item,item[metadata].turn_id))) {
+    const stamp=item[metadata];
+    if (item.phase==="commentary" && !commentaryStamp(item,stamp.turn_id)) throw Error("unverified fork commentary");
+    item = { ...item, [metadata]: { ...stamp, create_time: String(stamp.create_time) } };
   }
   const canonical = JSON.stringify(item, (_, value) => {
     if (typeof value === "number" && !Number.isSafeInteger(value)) throw Error("unverified fork number");
@@ -236,19 +270,36 @@ export function forkItem(prior: ForkDigest | undefined, item: Json): ForkDigest 
     digest: createHash("sha256").update(prior?.digest ?? "").update(canonical).digest("hex") };
 }
 
-export function forkMatches(extension: Parsed[], expected: ForkDigest, turnId: string) {
-  let actual: ForkDigest | undefined;
+export function forkMatches(extension: Parsed[], expected: ForkDigest, turnId: string, sameTurnOnly=false) {
+  let actual: ForkDigest | undefined, localStamp: ForkDigest | undefined;
   for (const row of extension) if (row.type === "response_item") {
     let item = row.payload;
-    if (item.type === "function_call" && Object.hasOwn(item, metadata)) {
+    if (item.type === "function_call" && Object.hasOwn(item, metadata) &&
+        !(sameTurnOnly && receiptStamp(item[metadata],turnId))) {
       const { [metadata]: owner, ...call } = item;
       if (!turnId || owner?.turn_id !== turnId || Object.keys(owner).length !== 1) return false;
       item = call;
     }
-    if (item.type === "function_call_output" && Object.hasOwn(item, metadata) && !receiptStamp(item[metadata], turnId)) return false;
+    if ((item.type === "function_call_output" || item.type === "custom_tool_call_output") &&
+        Object.hasOwn(item, metadata) && !receiptStamp(item[metadata], turnId)) return false;
+    // Re-read the verified opaque field before canonicalizing a long
+    // reasoning item. No arbitrary getter may participate in this digest.
+    if (sameTurnOnly && item.type === "reasoning" && Object.getOwnPropertyDescriptor(item,"encrypted_content")?.get)
+      item = { ...item };
+    // Code Mode can stamp each model item after response.completed. Only
+    // the same-turn route may compare this alternative. The receipt,
+    // including its own timestamp, must always match in full.
+    if (sameTurnOnly && ["custom_tool_call","function_call","message","reasoning"].includes(item.type) &&
+        Object.hasOwn(item, metadata) && !forkCommandNotice(item,turnId)) {
+      const { [metadata]: stamp, ...wire } = item;
+      if (item.type==="custom_tool_call" || item.type==="function_call" ? !receiptStamp(stamp,turnId) :
+          item.type==="message" ? !commentaryStamp(item,turnId) :
+          stamp?.turn_id!==turnId || Object.keys(stamp).length!==1) return false;
+      localStamp = forkItem(localStamp ?? actual, wire);
+    } else if (localStamp) localStamp = forkItem(localStamp, item);
     actual = forkItem(actual, item);
   }
-  return actual?.count === expected.count && actual.digest === expected.digest;
+  return actual?.count === expected.count && (actual.digest === expected.digest || localStamp?.digest === expected.digest);
 }
 
 // Only the final, single assistant text item can close a fork turn. The
@@ -263,10 +314,11 @@ export function forkAnswer(item: Json, expected: ForkDigest, turn: string) {
 
 // The entire extension must equal completed.output followed immediately
 // (in model-visible order) by this exact group of text tool results.
-export function forkResults(input: Json[], response: ForkDigest | undefined, turnId: string) {
-  if (!response || !input.length || !input.every(item =>
+export function forkResults(input: Json[], response: ForkDigest | undefined, turnId: string, sameTurnOnly=false) {
+  const results = sameTurnOnly && forkCommandNotice(input.at(-1)!,turnId) ? input.slice(0,-1) : input;
+  if (!response || !results.length || !results.every(item =>
     Object.keys(item).every(k => ["type", "call_id", "output", "id", "status", metadata].includes(k)) &&
-    (!Object.hasOwn(item, metadata) || (item.type === "function_call_output" && receiptStamp(item[metadata], turnId))) &&
+    (!Object.hasOwn(item, metadata) || ((item.type === "function_call_output" || sameTurnOnly) && receiptStamp(item[metadata], turnId))) &&
     (item.type === "function_call_output" || item.type === "custom_tool_call_output") &&
     (typeof item.output === "string" || (Array.isArray(item.output) && item.output.length &&
       item.output.every((part: Json) => part?.type === "input_text" && typeof part.text === "string" &&

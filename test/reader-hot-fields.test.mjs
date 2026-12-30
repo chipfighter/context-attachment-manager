@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { codexRequestReader, replayItemBytes } from "../plugin/src/adapters/codex/request-reader.ts";
 import { imageDigest, knownImageDigest } from "../plugin/src/core/images.ts";
 import { BodyTooLarge } from "../plugin/src/core/engine/request-body.ts";
-import { loadVerifiedThreadIndex } from "../plugin/src/adapters/codex/thread-index.ts";
+import { loadVerifiedThreadIndex, parseLine, verifiedImages } from "../plugin/src/adapters/codex/thread-index.ts";
 import { findImages } from "../plugin/src/adapters/protocols/openai-responses/images.ts";
 
 const thread = randomUUID();
@@ -19,6 +19,31 @@ body.writeUInt32BE(0x89504e47, 0);
 body.writeUInt32BE(1920, 16);
 body.writeUInt32BE(1080, 20);
 const data = body.toString("base64");
+
+test("large rollout fields keep exact media and ordinary JSON values across buffer alignments", () => {
+  const value = { title: "素材", result: data, metadata: {image_url:data}, quote: data+"\\escaped", more:data+"🙂" };
+  for (let n=0;n<4;n++) {
+    const input = Buffer.from(" ".repeat(n)+JSON.stringify(value)).subarray(n);
+    assert.deepEqual(parseLine(input),value);
+    const bad=Buffer.from(input);
+    bad[bad.indexOf(data)+data.length-1-n]=15;
+    assert.throws(()=>parseLine(bad));
+  }
+  const dir=mkdtempSync(join(tmpdir(),"cam-lazy-"));
+  const file=join(dir,"rollout-2026-01-01T00-00-00-"+thread+".jsonl");
+  const text=JSON.stringify({type:"session_meta",payload:{id:thread}})+"\n"+
+    JSON.stringify({type:"response_item",payload:{type:"message",role:"user",id:"l",
+      content:[{type:"input_text",text:"素材"},{type:"input_image",image_url:prefix+data}],metadata:value}})+"\n";
+  try {
+    writeFileSync(file,text);
+    const index=loadVerifiedThreadIndex(dir,thread);
+    assert.deepEqual(index.items[0].metadata,value);
+    assert.equal(index.images[0].contentId,imageDigest({},data,"image/png").contentId);
+    assert.equal(verifiedImages(index).data(index.images[0]),data);
+    writeFileSync(file,text.replace(prefix+data,prefix+"Z"+data.slice(1)));
+    assert.equal(verifiedImages(index).data(index.images[0]),null);
+  } finally { unlinkSync(file);rmdirSync(dir); }
+});
 
 function parse(parts, offset, track = true) {
   const reader = codexRequestReader(join(tmpdir(), thread), thread, null, track);

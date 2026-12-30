@@ -13,7 +13,7 @@ const hasNote = (item?: Json) => item?.type === "message" && item.role === "deve
 
 // No quality evidence for native files, audio/video or remote data on this
 // route. Let Codex replay the regular HTTP request before sending this frame.
-export function needsFullMedia(input: Json[]) {
+export function needsFullMedia(input: Json[], historicalAudio?: Set<Json>) {
   if(containsNativeVideo(input))return true;
   for (const item of input) {
     if (item.type === "image_generation_call" || /(?:^|_)(?:audio|video|file|document)$/.test(item.type)) return true;
@@ -24,6 +24,10 @@ export function needsFullMedia(input: Json[]) {
           if (p.file_id != null) return true;
           if (knownImageDigest(p)?.mime?.startsWith("image/")) continue;
           if (typeof p.image_url !== "string" || !p.image_url.startsWith("data:image/")) return true;
+        } else if (historicalAudio && p?.type === "input_audio" &&
+            (item.type === "function_call_output" || item.type === "custom_tool_call_output") &&
+            parts === item.output && typeof p.audio_url === "string" && p.audio_url.startsWith("data:audio/")) {
+          historicalAudio.add(p);
         } else if (/(?:^|_)(?:image|audio|video|file|document)(?:_|$)/.test(p?.type)) return true;
       }
     }

@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import type { Duplex } from "node:stream";
 import { Transform, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isMainThread } from "node:worker_threads";
 import { WsDecoder, wsFrame, wsFrameAsync } from "../../core/engine/ws-frames.ts";
 import { requestLimit } from "../../core/engine/request-body.ts";
 import { requestUsage, type RequestUsage } from "../../core/engine/request-usage.ts";
@@ -17,7 +18,7 @@ import { groupOriginals, needsFullMedia, SAME_SIZE } from "./ws-images.ts";
 import { imageSizesOf } from "./engine.ts";
 import { directOwner, nativeOwner } from "./native-boundary.ts";
 import { batchFingerprint, mayDisplayImage, rewriteWsPayload, sameSelection, stillReadable, stillSelected, textAnswer, type WsContext, type WsPrefix } from "./ws-input.ts";
-import type { ForkChannel } from "./fork-channel.ts";
+import type { ForkChannel, ForkOpening } from "./fork-channel.ts";
 import type { WsAttempt } from "./ws-recovery.ts";
 import { forkBase, forkItem, rememberForkBase, type ForkDigest } from "./ws-fork.ts";
 import { replayTarget, WS_INPUT_LIMIT as INPUT_LIMIT } from "./replay.ts";
@@ -26,6 +27,15 @@ import { withHistoryCache } from "./thread-index.ts";
 import { ActiveRollout } from "./active-rollout.ts";
 
 type Json = Record<string, any>;
+function audioReceipts(input: Json[]) {
+  const hash = createHash("sha256");
+  for (const item of input) if (Array.isArray(item.output)) {
+    item.output.forEach((p: Json, pos: number) => {
+      if (p?.type === "input_audio") hash.update(JSON.stringify([item.id, item.call_id, pos, p]));
+    });
+  }
+  return hash.digest("hex");
+}
 // The synthetic test launcher may supply a transform for its own fixtures.
 // The ordinary proxy only ever switches transport, never the original pixels.
 // A group boundary is valid only for the final image part of a group. It
@@ -107,6 +117,8 @@ function historyCeiling(limit: number, trial?: boolean) {
   return !trial && limit === INPUT_LIMIT && !process.env.CAM_MAX_BODY_MIB?.trim() ? limit * 2 : limit;
 }
 
+const forkOpeningLimit = () => Math.min(requestLimit(true),256 * 1024 ** 2);
+
 export class WsTurn {
   private readonly page: ActiveRollout;
   private readonly channel?: ForkChannel;
@@ -173,18 +185,55 @@ export class WsTurn {
     this.streamId = value;
   }
 
-  async prepare(data: Buffer) {
+  async prepare(data: Buffer | null) {
+    // Null denotes one complete large text message held by this socket's
+    // verified worker. No raw history or deferred JSON crosses back.
+    const base=Math.min(INPUT_LIMIT,requestLimit(true));
+    if (data===null || (this.channel && data.length>base)) {
+      if (!this.channel || this.flight || this.audioFailed || this.completed?.prefix ||
+          this.ctx.transportTrial || base!==INPUT_LIMIT || (data && data.length>forkOpeningLimit()))
+        throw new Refusal("fork requires HTTP");
+      await this.channel.open();
+      const result=await this.channel.prepareOpening({warmId:this.completed?.id,streamId:this.streamId,
+        limit:forkOpeningLimit(),fullLimit:Math.min(this.ctx.fullLimit ?? replayTarget(),base),
+        expectedBatch:this.ctx.expectedBatch},data ?? undefined);
+      if (this.flight || this.audioFailed || this.completed?.prefix || result.data.length>base)
+        throw new Refusal("fork requires HTTP");
+      this.checkStream(result.streamId);
+      this.flight={warmup:false,calls:new Set(),message:false,prefix:result.prefix,
+        baseInstructionDigest:result.baseInstructionDigest,usage:result.usage};
+      return {data:result.data,stats:result.stats};
+    }
     return withHistoryCache(() => this.prepareInput(data,false),this.page);
   }
 
-  private async prepareInput(data: Buffer, price: boolean): Promise<{data:Buffer;stats:Json}> {
+  // Called only in the worker. Reuse the ordinary connection state machine
+  // for the first task, including its link to a completed empty prewarm.
+  static async prepareForkOpening(data:Buffer, ctx:Required<Pick<Context,"threadId"|"sessionsDir"|"dir"|"verifiedFork">>,
+      options:ForkOpening, parsed:ReturnType<typeof readLargeReplay>) {
+    if (isMainThread || !ctx.verifiedFork.compactedThrough || !ctx.verifiedFork.multiTurn ||
+        data.length<=INPUT_LIMIT || data.length>Math.min(options.limit,forkOpeningLimit()))
+      throw new Refusal("fork requires HTTP");
+    const turn=new WsTurn({...ctx,native:false,fullLimit:options.fullLimit,expectedBatch:options.expectedBatch});
+    try {
+      if (options.warmId) turn.completed={id:options.warmId,calls:[]};
+      turn.streamId=options.streamId;
+      const output=await turn.prepareInput(data,false,parsed);
+      const f=turn.flight;
+      if (!f?.prefix || f.warmup || turn.sentImages || f.audio || f.handoff ||
+          output.stats.delta || output.data.length>INPUT_LIMIT) throw new Refusal("fork requires HTTP");
+      return {...output,streamId:turn.streamId,prefix:f.prefix,usage:f.usage,baseInstructionDigest:f.baseInstructionDigest};
+    } finally { turn.close(); }
+  }
+
+  private async prepareInput(data: Buffer, price: boolean, opening?:ReturnType<typeof readLargeReplay>): Promise<{data:Buffer;stats:Json}> {
     if (this.audioFailed) throw new Refusal("audio requires HTTP");
     if (this.flight) throw Error("concurrent request");
     const base = Math.min(INPUT_LIMIT, requestLimit(true));
     const fork = this.ctx.verifiedFork ?? this.ctx.workerFork;
-    if (fork && (data.length > base || this.ctx.transportTrial)) throw new Refusal("fork requires HTTP");
-    if (data.length > historyCeiling(base,this.ctx.transportTrial)) throw new Refusal("client request too large");
-    const large = data.length > base ? readLargeReplay(data,this.ctx.sessionsDir,this.ctx.threadId,base) : undefined;
+    if (fork && ((!opening && data.length > base) || this.ctx.transportTrial)) throw new Refusal("fork requires HTTP");
+    if (!opening && data.length > historyCeiling(base,this.ctx.transportTrial)) throw new Refusal("client request too large");
+    const large = opening ?? (data.length > base ? readLargeReplay(data,this.ctx.sessionsDir,this.ctx.threadId,base) : undefined);
     const text = large?.text ?? data.toString("utf8");
     const j = large?.json ?? (fork ? parseResponseObject(text) : JSON.parse(text));
     const meta = j?.client_metadata;
@@ -233,7 +282,12 @@ export class WsTurn {
     const matchedBase = direct && !prev && !delta && j.input.length>1 && baseInstruction(j.input[0]) &&
       forkBase(this.ctx.sessionsDir,this.ctx.dir,this.ctx.threadId,"")===forkItem(undefined,j.input[0]).digest;
     if (!direct && delta && prev?.audio) throw new Refusal("audio requires HTTP");
-    if (production && needsFullMedia(j.input)) throw new Refusal("media requires HTTP");
+    // A large fork can contain audio from an earlier, completed tool
+    // exchange. The exact same-turn proof must bind it to the original
+    // record and the serialized input must carry it without any changes.
+    const historicalAudio = opening && fork ? new Set<Json>() : undefined;
+    if (production && needsFullMedia(j.input, historicalAudio)) throw new Refusal("media requires HTTP");
+    const sound = historicalAudio?.size ? audioReceipts(j.input) : undefined;
     // A tool receipt can look like ordinary text. Decide on the original
     // frame once, before any rewrite, handoff or upstream write. Codex owns
     // the full HTTP retry and that request must prove access independently.
@@ -293,6 +347,8 @@ export class WsTurn {
     if (offer && nextTurn) throw new Refusal("handoff needs full input");
     const transfer = offer && applyHandoff("codex", out.json.input, offer, delta ? prev!.calls : undefined);
     const sent = transfer ? { ...out.json, input: transfer.list } : out.json;
+    if (sound && (!out.prefix.forkTextOnly || sound !== audioReceipts(sent.input)))
+      throw new Refusal("audio requires HTTP");
     if (transfer) out.report.handoff = { images: transfer.images };
     if (transfer) flight.handoff = { valid: offer?.valid };
     if (transfer && !delta) flight.delivered = offer?.delivered;
@@ -301,6 +357,7 @@ export class WsTurn {
     const preview = generated && out.report.images ? await this.ctx.preview!(sent, generated, previous) : false;
     const ends = typeof preview === "object" ? preview.ends : undefined;
     const refs = findImages(sent.input);
+    if (opening && (refs.length || !out.changed)) throw new Refusal("fork media requires HTTP");
     let grouped = false;
     if (production) {
       const plan = groupOriginals(sent.input, refs);
@@ -634,12 +691,24 @@ export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: 
     const decoder = new WsDecoder({ ...negotiated.client,
       maxBytes: ctx.verifiedFork || ctx.workerFork ? negotiated.client.maxBytes : historyCeiling(negotiated.client.maxBytes,ctx.transportTrial) });
     down = new WsDecoder(negotiated.server);
-    const forward = async (stream: Transform, chunk: Buffer) => {
-      const messages = await decoder.pushAsync(chunk);
-      partialUpload = !decoder.atBoundary;
+    const forward = async (stream: Transform, chunk: Buffer):Promise<void> => {
+      const worker=ctx.workerFork;
+      // The socket normally yields smaller chunks. Bound individual
+      // transfers even for a coalesced upgrade head or a custom stream.
+      const window=256*1024;
+      if (worker && chunk.length>window) {
+        for (let at=0;at<chunk.length && !ended;at+=window)
+          await forward(stream,chunk.subarray(at,at+window));
+        return;
+      }
+      const frames=worker ? await worker.decode(chunk,negotiated.client,
+        ctx.transportTrial ? negotiated.client.maxBytes : forkOpeningLimit()) : undefined;
+      const messages = frames ? frames.messages : await decoder.pushAsync(chunk);
+      partialUpload = !(frames ? frames.boundary : decoder.atBoundary);
       for (const m of messages) {
         if (ended || client.destroyed || socket.destroyed) return;
         if (m.opcode >= 8) {
+          if (!m.data) throw Error("missing control data");
           const frame = wsFrame(m.opcode, m.data, { masked: true });
           ctx.log({ frame: "control", upBytes: frame.length });
           stream.push(frame);
@@ -651,12 +720,13 @@ export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: 
         if (ended || client.destroyed || socket.destroyed) return;
         if (data.length > negotiated.client.maxBytes) throw Error("oversize");
         const out = await wsFrameAsync(1, data, { masked: true, deflate: m.compressed, windowBits: negotiated.client.windowBits });
-        if (stats.rewrite?.audio) {
+        if (stats.rewrite?.audio || m.data===null) {
           // The decoder limits the payload independently of its inflated
           // length. RFC 6455 extended length and the mask are not payload.
           const size = out[1] & 127;
           const header = 6 + (size === 127 ? 8 : size === 126 ? 2 : 0);
-          if (out.length - header > negotiated.client.maxBytes) throw new Refusal("audio frame exceeds limit");
+          if (out.length - header > negotiated.client.maxBytes)
+            throw new Refusal(m.data===null ? "full replay exceeds limit" : "audio frame exceeds limit");
         }
         if (ended || client.destroyed || socket.destroyed) return;
         if (cannotExtend || closePending || ctx.recovering?.()) throw new Refusal("full restart required");

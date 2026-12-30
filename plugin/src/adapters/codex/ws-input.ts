@@ -8,7 +8,7 @@ import { hasUnsafeInteger } from "../../core/engine/transport.ts";
 import { parseResponseObject } from "../../core/engine/response-usage.ts";
 import { fetchedIdIn, knownImageDigest } from "../../core/images.ts";
 import { addNotes } from "../../core/notes.ts";
-import type { CheckOmissions } from "./request-reader.ts";
+import { streamedImage, type CheckOmissions } from "./request-reader.ts";
 import { autoChoice, inTurnOut, KEEP_IN_TURN } from "../../core/session.ts";
 import { isCompactionItem } from "../protocols/openai-responses/compaction.ts";
 import { directOwner } from "./native-boundary.ts";
@@ -18,7 +18,7 @@ import { rewriteItems } from "../protocols/openai-responses/rewrite.ts";
 import { isUserThread } from "./binding.ts";
 import { currentAlias, disabledTurn, rewriteIndexedInput, type RequestIdentity } from "./engine.ts";
 import type { WsAttempt } from "./ws-recovery.ts";
-import { forkAnswer, forkBase, forkInput, forkItem, forkMatches, forkResults, forkSelection, verifyFork, type ForkDigest, type VerifiedFork } from "./ws-fork.ts";
+import { forkAnswer, forkBase, forkCommandNotice, forkInput, forkItem, forkMatches, forkResults, forkSelection, verifyFork, type ForkDigest, type VerifiedFork } from "./ws-fork.ts";
 import { pureGeneration } from "./generated.ts";
 import { changesReaderTools, liveReader } from "./history-readers.ts";
 import { currentLang } from "./language.ts";
@@ -29,6 +29,7 @@ import { effectiveSelection } from "./selection.ts";
 import { buildIndex, ForkNeedsWorker, ForkPagePending, readVerifiedThreadHistory, sessionMetaOf, verifiedTurnContext, withHistoryCache, type Parsed, type ThreadIndex } from "./thread-index.ts";
 import { ActiveRollout } from "./active-rollout.ts";
 import { ForkChannel } from "./fork-channel.ts";
+import { sameTurnRebuild } from "./ws-fork-rebuild.ts";
 
 type Json = Record<string, any>;
 export type WsContext = {
@@ -58,6 +59,9 @@ export type WsContext = {
 };
 export type WsPrefix = {
   controlEnd?: number;
+  // A complete worker replay may authorize only text tool receipts in
+  // this turn. Never promote it to cross-turn or compaction permission.
+  forkTextOnly?: true;
   forkRange?: { start: number; proof: ForkDigest };
   crossTurn?: boolean;
   threadId: string; turnId: string; selection: string; features: boolean; sharedInstructions: boolean;
@@ -105,7 +109,7 @@ export function stillSelected(ctx: Pick<WsContext, "threadId" | "sessionsDir" | 
     const history = ctx.verifiedFork.read();
     if (!sameHistory(prefix, history) || !ctx.verifiedFork.history(history, prefix.turnId, prefix.through)) return false;
     const range = prefix.forkRange;
-    if (range && !forkMatches(history.slice(range.start, prefix.through), range.proof, prefix.turnId)) return false;
+    if (range && !forkMatches(history.slice(range.start, prefix.through), range.proof, prefix.turnId,prefix.forkTextOnly)) return false;
   } else if (prefix.crossTurn) {
     // Compression and an opt-out can race an asynchronous frame encode.
     const rows = readVerifiedThreadHistory(ctx.sessionsDir, ctx.threadId);
@@ -270,7 +274,7 @@ function readerChanged(prior: WsPrefix, json: Json, end: number, extension: Pars
     payload.disabled_plugin_ids.some((id: unknown) => typeof id === "string" && id.split("@")[0] === "codex-attachment-manager"));
 }
 
-function suffixEnd(history: Parsed[], through: number, input: Json[], start: number, turnId: string): number {
+function suffixEnd(history: Parsed[], through: number, input: Json[], start: number, turnId: string, sameTurnOnly=false): number {
   if (through <= 0) return through;
   for (let i = start; i < input.length; i++) {
     const sent = input[i];
@@ -279,7 +283,9 @@ function suffixEnd(history: Parsed[], through: number, input: Json[], start: num
     if (!next) return 0;
     if (next.type !== "response_item") return -1;
     const stored = next.payload;
-    if (sent.type === "configuration_update") {
+    if (sameTurnOnly && forkCommandNotice(sent,turnId)) {
+      if (i !== input.length-1 || !forkInput([sent],[stored])) return -1;
+    } else if (sent.type === "configuration_update") {
       const effort = effortOf(sent);
       if (!effort || effortOf(stored) !== effort) return -1;
     } else {
@@ -740,7 +746,7 @@ function matchesRebuild(history: Parsed[], through: number, index: ThreadIndex, 
       (tools && i>=replacement.length && (call(v) || output(v))) ||
       (v.type === "message" && v.role === "user" && Array.isArray(v.content) &&
        v.content.every((p:Json) => p?.type === "input_text" || p?.type === "input_image")))) return false;
-  if (!forkInput(replay || combined ? input.slice(1) : input, visible)) return false;
+  if (!forkInput(replay || combined ? input.slice(1) : input, visible,streamedImage)) return false;
   // Every surviving position must be the same occurrence as the original.
   const refs = findImages(input);
   return new Set(refs.map(r => r.key)).size === refs.length && refs.every(r => {
@@ -749,7 +755,7 @@ function matchesRebuild(history: Parsed[], through: number, index: ThreadIndex, 
     // can map the retained occurrence to a different source message.
     const item = input[r.item];
     return original && !original.compacted && same(original, r) && typeof item.id === "string" &&
-      !!item.id && forkInput([item], [index.items![original.item]]);
+      !!item.id && forkInput([item], [index.items![original.item]],streamedImage);
   });
 }
 
@@ -843,6 +849,8 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
     typeof json.previous_response_id !== "string" || !json.previous_response_id))) return reject("unverified prefix");
   try {
     const fork = ctx.verifiedFork;
+    if (previous?.forkTextOnly && (!fork || !delta || previous.turnId!==turnId || !ctx.forkOutput || !ctx.calls?.length))
+      return reject("fork requires fresh replay");
     if (fork?.firstTurn && !previous && fork.firstTurn!==turnId) return reject("fork turn changed");
     if (!fork) {
       const main = threadStatus(sessionsDir, threadId);
@@ -872,7 +880,8 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
       return reject("unverified fork history");
     const prefix = { threadId, turnId, selection };
     if (!delta) {
-      const index = requestIndex(threadId, history, input, turnId);
+      const agentTail = !!(fork?.multiTurn && ctx.checkOmissions && input.at(-1)?.type==="agent_message");
+      const index = requestIndex(threadId, history, input, turnId,agentTail);
       if (!index.requestTurn || index.requestAmbiguous) return pending();
       const last = index.items!.at(-1);
       // A full request may end at the compaction itself. Only advance past
@@ -885,11 +894,20 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
       if (through < 0) return reject("unverified request suffix");
       if (!through || index.turnNumbers.get(turnId) !== index.turns) return pending();
       const replayText = !fork && ctx.matchedBase && !index.images.length && !index.copies.size && !imageCount(input);
-      const rebuilt = !!index.compaction && end === input.length && (fork || ctx.native !== false) &&
+      const rebuilt = !agentTail && !!index.compaction && end === input.length && (fork || ctx.native !== false) &&
         matchesRebuild(history, through, index, replayText ? input.slice(1) : input, turnId, fork,ctx.openingBase);
-      if (fork && (index.conflictingImageTurn || input.some(item => item.type === "additional_tools") ||
-          !fork.history(history, turnId, through) || (fork.compactedThrough ? !rebuilt : !forkInput(input, index.items!)) ||
-          index.requestTurn.disabled == null || index.readerDisabled)) return reject("unverified fork input");
+      const selectionBound = saved.inheritedFrom == null || (fork && saved.inheritedFrom === fork.parent);
+      if (fork && (index.conflictingImageTurn || !fork.history(history, turnId, through) ||
+          index.requestTurn.disabled == null || disabledTurn(index))) return reject("unverified fork input");
+      let textOnly:ReturnType<typeof sameTurnRebuild>;
+      if (!rebuilt && fork?.multiTurn && ctx.checkOmissions && selectionBound && fork.compactedThrough &&
+          index.requestTurn.compactionThrough === fork.compactedThrough && end === input.length &&
+          !history.slice(through).some(row=>!incidental(row))) {
+        const opening = fork.firstTurn===turnId ? replayedInstruction(input[0],fork) : ctx.openingBase;
+        textOnly = sameTurnRebuild(history,through,index,opening ? input.slice(1) : input,turnId);
+      }
+      if (fork && (fork.compactedThrough ? !rebuilt && !textOnly : !forkInput(input,index.items!,streamedImage)))
+        return reject("unverified fork input");
       const next = { ...json };
       const { changed, report } = rewriteIndexedInput(next, index, saved, sessionsDir, turnId, null, {
         nativeDir: fork || ctx.native === false ? undefined : dir, readerDir: fork ? undefined : dir,
@@ -899,10 +917,9 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
       if (report.skipped || report.historyUnavailable || !report.auto) return reject("full rewrite failed");
       if (report.images !== imageCount(input)) return reject("unsupported image");
       if (report.unknown) return pending();
-      const selectionBound = saved.inheritedFrom == null || (fork && saved.inheritedFrom === fork.parent);
-      const stableUploads = selectionBound && (rebuilt || (changed && !index.compaction && through<=2048)) && end===input.length &&
+      const stableUploads = !textOnly && selectionBound && (rebuilt || (changed && !index.compaction && through<=2048)) && end===input.length &&
         omittedUploads(index,input,report,saved,rebuilt,fork?.multiTurn ? history : undefined);
-      if (fork && (imageCount(next.input) || ((fork.compactedThrough || report.compacted) && !stableUploads)))
+      if (fork && (imageCount(next.input) || ((fork.compactedThrough || report.compacted) && !stableUploads && !textOnly?.(report))))
         return reject("fork media requires HTTP");
       const pinned = canonicalSelection(index, saved).pinned ?? {};
       const refs=findImages(input);
@@ -939,7 +956,7 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
       }
       return { ok: true, changed, json: next, report,
         prefix: { ...prefix, through, attemptedImage, features: report.featureAt !== undefined, ...(text?{text}:{}),
-          ...(index.compaction ? { crossTurn:true } : {}),
+          ...(textOnly ? { forkTextOnly:true } : index.compaction ? { crossTurn:true } : {}),
           ...((fork || ctx.native) && text?.omittedLanguage ?
             { toolContinuation: { ...text, omittedLanguage:text.omittedLanguage } } : {}),
           ...(report.archivedImages > 0 || report.generatedOmissions > 0 ? { readerTools: fingerprint([json.tools]) } : {}),
@@ -984,9 +1001,10 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
     }
     if (prior.text?.answer) return reject("completed text turn");
     let end = input.length;
+    if (prior.forkTextOnly && end && forkCommandNotice(input[end-1],turnId)) end--;
     while (end && toolNotice(input[end - 1])) end--;
     const group = end === input.length ? input : input.slice(0, end);
-    const through = suffixEnd(history, deltaEnd(history, prior.through, group, ctx.calls), input, end, turnId);
+    const through = suffixEnd(history, deltaEnd(history, prior.through, group, ctx.calls), input, end, turnId,prior.forkTextOnly);
     if (!through) return pending();
     if (through < 0) return reject("unverified tool group");
     const extension = history.slice(prior.through, through);
@@ -1003,8 +1021,8 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
     let proof: ForkDigest | undefined;
     if (fork || (prior.toolContinuation && ctx.native && ctx.forkOutput && !refs.length)) {
       try {
-        const candidate = forkResults(input, ctx.forkOutput, turnId);
-        if (candidate && forkMatches(extension,candidate,turnId)) proof = candidate;
+        const candidate = forkResults(input, ctx.forkOutput, turnId,prior.forkTextOnly);
+        if (candidate && forkMatches(extension,candidate,turnId,prior.forkTextOnly)) proof = candidate;
       } catch { /* Unknown fields cannot grant cross-turn reuse. */ }
     }
     if (fork && (!proof || !fork.history(history, turnId, through)))

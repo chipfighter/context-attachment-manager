@@ -37,6 +37,11 @@ function sourceOf(scope: string, item: Json, row: number, pos: number, url: stri
   if (clip) return { clip, data };
 }
 
+// An indexed item is bound to one source row. Reuse only its validated
+// clip metadata, never audio bytes, wire positions or a read permission.
+type Clip = NonNullable<ReturnType<typeof nativeClip>>;
+const replayClips = new WeakMap<Json, { scope: string; row: number; clips: Map<number, Clip> }>();
+
 function plain(item: Json) {
   const list = parts(item);
   return complete(item) && list && list.every(p => p?.type === "input_text" && typeof p.text === "string" ||
@@ -159,17 +164,24 @@ export function nativeReplay(json: Json, original: ThreadIndex, sessions: string
     }
     const progressed = at !== undefined && later > at;
     if (!archived && !progressed && !recent) continue;
+    // Reopen and check the entire row (including LF), owner and exact
+    // fields on every replay, before consulting any clip metadata.
     const urls = verifiedAudioParts(item, batch);
     if (!urls) continue;
     const live = incoming ? surviving(source, urls, parts(incoming)!) : new Map<number, number>();
     if (!live || (!archived && live.size !== urls.size)) continue;
+    const prior = replayClips.get(item);
+    const cached = prior?.scope === scope && prior.row === i ? prior.clips : undefined;
     const clips = [];
+    let validated: Map<number, Clip> | undefined;
     for (const [pos, url] of urls) {
-      const value = sourceOf(scope, item, i, pos, url);
-      if (!value) break;
-      clips.push({ clip: value.clip, part: live.get(pos) });
+      const clip = cached?.get(pos) ?? sourceOf(scope, item, i, pos, url)?.clip;
+      if (!clip) break;
+      if (!cached && url.length >= 4096) (validated ??= new Map()).set(pos, clip);
+      clips.push({ clip, part: live.get(pos) });
     }
     if (clips.length !== urls.size) continue;
+    if (validated) replayClips.set(item, { scope, row: i, clips: validated });
     consecutive = recent;
     groups.push({ at, clips, progressed, recent });
   }

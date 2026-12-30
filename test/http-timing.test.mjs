@@ -52,6 +52,26 @@ async function bind(server) {
   return server.address().port;
 }
 
+// Both the engine and its adjacent provider port have to be available.
+// An ephemeral port can be right next to an OS-reserved range.
+async function freePortPair() {
+  for (let n = 0; n < 16; n++) {
+    const primary = http.createServer(), provider = http.createServer();
+    const port = await bind(primary);
+    try {
+      if (port === 65535) continue;
+      provider.listen(port + 1, "127.0.0.1");
+      await once(provider, "listening");
+      return port;
+    } catch (error) {
+      if (!["EACCES", "EADDRINUSE"].includes(error.code)) throw error;
+    } finally {
+      for (const server of [primary, provider]) if (server.listening) await new Promise(resolve => server.close(resolve));
+    }
+  }
+  throw Error("no adjacent loopback ports available");
+}
+
 test("the worker rejects wire overflow before EOF even if the sender stops after one extra byte", { timeout: 6000 }, async t => {
   const pool = new HttpRewriters();
   const req = new PassThrough();
@@ -80,9 +100,7 @@ test("only managed requests reaching the synthetic upstream log numeric preparat
   t.after(() => upstream.close());
   const route = registerRoute({ platform: "codex", baseUrl: `http://127.0.0.1:${target}` });
   const core = registerRoute({ platform: "opencode", baseUrl: `http://127.0.0.1:${target}` });
-  const reservation = http.createServer();
-  const port = await bind(reservation);
-  await new Promise(resolve => reservation.close(resolve));
+  const port = await freePortPair();
   const proxy = spawn(process.execPath, [fileURLToPath(new URL("../plugin/src/proxy.ts", import.meta.url)), "--stay", "--port", String(port)],
     { windowsHide: true, stdio: ["ignore", "pipe", "inherit"] });
   const exited = once(proxy, "exit");

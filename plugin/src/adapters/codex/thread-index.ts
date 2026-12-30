@@ -17,6 +17,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { ActiveRollout } from "./active-rollout.ts";
+import { changesReaderTools } from "./history-readers.ts";
 import { isAscii, isUtf8 } from "node:buffer";
 import { createHash, randomUUID, type Hash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
@@ -72,7 +73,7 @@ export type Parsed = { offset: number; type: string; payload: Json; timestamp: s
 type FileStamp = { ino: number; size: number; mtimeMs: number; ctimeMs: number };
 export type ForkWitness = { file: string; stamp: FileStamp }[];
 export type ForkWork = { scanned: number; rechecked: number; scanMs: number; verifyMs: number; openMs: number; workerMs: number };
-export type ForkObservation = { work?: ForkWork; witness?: ForkWitness };
+export type ForkObservation = { work?: ForkWork; witness?: ForkWitness; compactedReplay?: true };
 type FileCache = FileStamp & {
   scannedTo?: number; parsedTo: number; firstInvalid?: number; weight: number; records: Parsed[];
   header?: Buffer; boundary?: Buffer;
@@ -194,10 +195,16 @@ function audioParts(item: Json): Json[] | undefined {
 // of base64 a two-byte V8 string. Separate long, unescaped ASCII values
 // before decoding that source. Leave every delimiter and all keys intact.
 export function parseLine(line: Buffer): Json {
+  return parseFields(line);
+}
+
+// The index consumes these slices synchronously. Other callers receive
+// ordinary JSON values, including escaped strings and non-ASCII tool text.
+function parseFields(line: Buffer, binary?: Map<string, Buffer>): Json {
   const large = 64 * 1024;
-  if (line.length < large || isAscii(line)) return JSON.parse(line.toString("utf8"));
+  if (line.length < large || (!binary && isAscii(line))) return JSON.parse(line.toString("utf8"));
   const chunks: Buffer[] = [];
-  const values = new Map<string, string>();
+  const values = new Map<string, Buffer>();
   let from = 0, previous = 0;
   for (let start = line.indexOf(34); start >= 0; start = line.indexOf(34, previous)) {
     let end = start;
@@ -214,18 +221,38 @@ export function parseLine(line: Buffer): Json {
     while ([9, 10, 13, 32].includes(line[next])) next++;
     if (line[next] === 58) continue;
     const bytes = line.subarray(start + 1, end);
-    if (!isAscii(bytes) || bytes.includes(92)) continue;
-    const value = bytes.toString("latin1");
-    if (/[^\x20-\x7e]/.test(value)) continue;
+    if (!plainField(bytes)) continue;
     const key = randomUUID();
-    values.set(key, value);
+    values.set(key, bytes);
     chunks.push(line.subarray(from, start + 1), Buffer.from(key));
     from = end;
   }
   if (from === 0) return JSON.parse(line.toString("utf8"));
   chunks.push(line.subarray(from));
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"), (_, v) =>
-    typeof v === "string" && v.length === 36 ? values.get(v) ?? v : v);
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"), (key, v) => {
+    const view = typeof v === "string" && v.length === 36 ? values.get(v) : undefined;
+    if (!view) return v;
+    if (binary && (key === "image_url" || key === "audio_url" || key === "result" || key === "encrypted_content")) {
+      if (key === "image_url" && !/^data:[^;,]+;base64,/.test(view.subarray(0, 512).toString("latin1")))
+        return view.toString("latin1");
+      binary.set(v, view);
+      return v;
+    }
+    return view.toString("latin1");
+  });
+}
+
+// Reject control codes before substituting a value. For an ASCII word
+// any byte below 0x20 sets a high bit on subtraction. Quotes are already
+// delimited and escapes always go through JSON.parse.
+function plainField(bytes: Buffer) {
+  if (!isAscii(bytes) || bytes.includes(92)) return false;
+  let i = 0;
+  for (; (bytes.byteOffset + i) % 4; i++) if (bytes[i] < 32) return false;
+  const words = new Uint32Array(bytes.buffer, bytes.byteOffset + i, (bytes.length-i) >>> 2);
+  for (let n = 0; n < words.length; n++) if ((words[n] - 0x20202020) & 0x80808080) return false;
+  for (i += words.length * 4; i < bytes.length; i++) if (bytes[i] < 32) return false;
+  return true;
 }
 
 // Cap dense JSON before JSON.parse can turn even one line into millions
@@ -258,19 +285,28 @@ function forkStructure(text: string) {
   return { members, weight: units * 32 };
 }
 
+const FORK_ROW_BYTES = 16 * 1024 ** 2;
+const FORK_COMPACTION_BYTES = 48 * 1024 ** 2;
+
 type RowCache = Pick<FileCache, "weight" | "records" | "firstInvalid">;
 function parseRecord(line: Buffer, offset: number, file: string, cache: RowCache, parsed?: Json, socket: boolean | "worker" = false): void {
   const compactAll = parsed !== undefined;
-  const text = socket === "worker" ? line.toString("utf8") : undefined;
-  const structure = text === undefined ? undefined : forkStructure(text);
-  if (structure) cache.weight += structure.weight;
+  // A compaction can repeat many large ASCII media strings alongside
+  // non-ASCII text. Count ASCII delimiters in a one-byte view and let
+  // parseLine separate those values before decoding the UTF-8 source.
+  const large = socket === "worker" && line.length > FORK_ROW_BYTES;
+  const binary = !compactAll && line.length >= 64 * 1024 ? new Map<string, Buffer>() : undefined;
+  const text = socket === "worker" && !binary ? line.toString("utf8") : undefined;
+  const structure = socket === "worker" ? forkStructure(text ?? line.toString("latin1")) : undefined;
   let record: Json;
-  try { record = parsed ?? (text === undefined ? parseLine(line) : JSON.parse(text)); }
+  try { record = parsed ?? (text === undefined ? parseFields(line, binary) : JSON.parse(text)); }
   catch { cache.firstInvalid ??= offset; return; }
   if (socket) {
     if (!jsonObject(record) || !jsonObject(record.payload) ||
         !(structure ? matchesMemberCount(record, structure.members) : unambiguousJson(line.toString("utf8"), record)) ||
         (offset === 0) !== (record.type === "session_meta")) throw Error("invalid fork record");
+    if (large && (record.type !== "compacted" || !Array.isArray(record.payload.replacement_history)))
+      throw Error("long fork record");
     const base = offset ? baseOf(cache.records[0]) : record.payload.history_base;
     if ("ordinal" in record && record.ordinal !== (base ? base.end_ordinal_exclusive : 0) + cache.records.length)
       throw Error("conflicting fork ordinal");
@@ -282,7 +318,23 @@ function parseRecord(line: Buffer, offset: number, file: string, cache: RowCache
     (record.type === "response_item" && (!record.payload?.type || typeof record.payload.type !== "string"))) {
     cache.firstInvalid ??= offset;
   }
+  // Only the separate worker transport index can drop duplicate event
+  // bodies and accounting details. It consumes their positions and kinds.
+  // Permissions, handoff and the general reader keep their own full rows.
+  // scanPage still hashes every original byte, including these rows.
+  if (structure && !large && (record.type === "token_usage_record" || (record.type === "event_msg" &&
+      (record.payload.type === "item_completed" || record.payload.type === "token_count"))) &&
+      (record.timestamp == null || (typeof record.timestamp === "string" && record.timestamp.length <= 128))) {
+    const payload = record.type === "event_msg" ? { type: record.payload.type } : {};
+    // Detach even short strings from the original JSON. Charge structural
+    // work on discarded nodes as well, to bound a chain of dense events.
+    cache.records.push(JSON.parse(JSON.stringify({ offset, type: record.type, payload, timestamp: record.timestamp ?? null })));
+    cache.weight += 512 + structure.weight / 4;
+    return;
+  }
+  if (structure) cache.weight += structure.weight;
   let retained = line.length;
+  let replacementMedia = 0;
   let strings = 0;
   let hasAudio = false;
   const source: Source = { file, offset, length: line.length };
@@ -294,11 +346,14 @@ function parseRecord(line: Buffer, offset: number, file: string, cache: RowCache
     function visit(value: Json, path: string[]): void {
       for (const [key, child] of Object.entries(value)) {
         if (child && typeof child === "object") { visit(child, [...path, key]); continue; }
-        if (typeof child !== "string" || (!compactAll && child.length < 4096)) continue;
+        if (typeof child !== "string") continue;
+        const bytes = child.length === 36 ? binary?.get(child) : undefined;
+        if (!bytes && !compactAll && child.length < 4096) continue;
+        const head = bytes ? bytes.subarray(0, 512).toString("latin1") : child;
         const inline = key === "image_url" && (value.type === "input_image" || value.type === "output_image")
-          ? /^data:([^;,]+);base64,/.exec(child) : null;
+          ? /^data:([^;,]+);base64,/.exec(head) : null;
         if (socket === "worker" && inline && inline[1].length > 256) throw Error("invalid fork media type");
-        const audio = key === "audio_url" && value.type === "input_audio" && /^data:audio\//i.test(child);
+        const audio = key === "audio_url" && value.type === "input_audio" && /^data:audio\//i.test(head);
         const generated = key === "result" && value.type === "image_generation_call";
         // Events can repeat entire tool logs or media under different keys.
         // Opaque reasoning isn't used to align requests (compaction markers are).
@@ -308,23 +363,30 @@ function parseRecord(line: Buffer, offset: number, file: string, cache: RowCache
           // Long text occupies one or two bytes per code unit. Reserve the
           // higher object estimate for structure, keys and short strings.
           if (!compactAll) {
-            retained -= Buffer.byteLength(child);
-            strings += child.length * (/[^\x00-\xff]/.test(child) ? 2 : 1) + 128;
+            if (bytes) value[key] = bytes.toString("latin1");
+            retained -= bytes?.length ?? Buffer.byteLength(child);
+            strings += bytes ? bytes.length + 128 : child.length * (/[^\x00-\xff]/.test(child) ? 2 : 1) + 128;
           }
           continue;
         }
         if (audio) hasAudio = true;
-        const data = inline ? child.slice(inline[0].length) : child;
+        const data = bytes ? bytes.subarray(inline?.[0].length ?? 0) : inline ? child.slice(inline[0].length) : child;
         const mime = inline?.[1] ?? "image/png";
         const digest = (inline || generated) && !check ?
           imageDigest(value, data, socket === "worker" ? JSON.parse(JSON.stringify(mime)) : mime) : undefined;
         deferred.push({ path: [...path, key], digest,
-          pixels: digest ? pixelHashOfData(digest, data, socket === "worker" ? 12_000_000 : undefined) : null, check });
-        retained -= compactAll ? child.length : Buffer.byteLength(child) - 128;
+          pixels: digest ? pixelHashOfData(digest, typeof data === "string" ? data :
+            () => Buffer.from(data.toString("latin1"), "base64"), socket === "worker" ? 12_000_000 : undefined) : null, check });
+        const released = compactAll ? child.length : (bytes?.length ?? Buffer.byteLength(child)) - 128;
+        retained -= released;
+        if (large && path[0] === "replacement_history") replacementMedia += released;
         value[key] = "";
       }
     }
     visit(record.payload, []);
+    // Only deferred media may exceed the ordinary per-row allowance.
+    // Check before detaching the retained fields with a JSON round trip.
+    if (large && line.length - replacementMedia > FORK_ROW_BYTES) throw Error("long fork record");
     if (deferred.length) {
       // Detach short parsed strings that V8 may represent as slices of a large JSON source.
       record = JSON.parse(JSON.stringify(record));
@@ -437,16 +499,25 @@ function records(plain: string, until = Infinity): FileCache {
   return retryRead(() => scanPage(plain, until));
 }
 
-// A worker may walk hundreds of MiB. Check the limit as chunks arrive,
+// A worker may walk several pages. Check the limit as chunks arrive,
 // including an unterminated tail, before joining or decoding any record.
 function readForkLines(file: string | number, start: number, end: number, visit: (line: Buffer, offset: number) => void, work?: ForkWork) {
-  const limit = 16 * 1024 ** 2;
   const started = performance.now();
   const fd = typeof file === "number" ? file : openSync(file, "r");
   if (work) work.openMs += performance.now() - started;
   try {
     let offset = start;
     const parts: Buffer[] = [];
+    let limit = FORK_ROW_BYTES;
+    function checkLength(length: number) {
+      if (length <= limit) return;
+      // The type hint may straddle chunks. It only permits buffering;
+      // parseRecord still checks the actual row and all duplicate keys.
+      if (length > FORK_COMPACTION_BYTES ||
+          !/"type"\s*:\s*"compacted"/.test(Buffer.concat(parts, 4096).toString("latin1")))
+        throw Error("long fork record");
+      limit = FORK_COMPACTION_BYTES;
+    }
     for (let position = start; position < end;) {
       const buf = Buffer.allocUnsafe(Math.min(end - position, 256 * 1024));
       const count = readSync(fd, buf, 0, buf.length, position);
@@ -454,15 +525,16 @@ function readForkLines(file: string | number, start: number, end: number, visit:
       const chunk = buf.subarray(0, count);
       let from = 0;
       for (let nl = chunk.indexOf(10); nl >= 0; nl = chunk.indexOf(10, from)) {
-        if (position + nl - offset > limit) throw Error("long fork record");
+        checkLength(position + nl - offset);
         const last = chunk.subarray(from, nl);
         visit(parts.length ? Buffer.concat([...parts, last]) : last, offset);
         parts.length = 0;
+        limit = FORK_ROW_BYTES;
         from = nl + 1;
         offset = position + from;
       }
       position += count;
-      if (position - offset > limit) throw Error("long fork record");
+      checkLength(position - offset);
       if (from < count) parts.push(chunk.subarray(from));
     }
     return offset;
@@ -558,6 +630,12 @@ function scanPage(plain: string, until: number, socket?: SocketScan): FileCache 
       if (worker && next.weight > weightLimit) throw Error("large fork index");
       if (socket && next.firstInvalid !== undefined) throw Error("invalid fork record");
       hash?.update(line).update("\n");
+      // A page rotation may leave a small abandoned text turn on disk.
+      // Check original bytes before trusting any projected event fields.
+      if (worker && offset && end - offset <= ABORT_TAIL_BYTES) {
+        const claim = abortedTextClaim(JSON.parse(line.toString("utf8")), next.records[0].payload.id);
+        if (claim !== undefined) abortClaims.set(next.records[count], claim ? JSON.parse(JSON.stringify(claim)) : "");
+      }
       if (weight <= prefixBudget && next.weight > prefixBudget) {
         prefix = { ...next, weight, firstInvalid, records: next.records.slice(0, count), parsedTo: offset, scannedTo: offset };
       }
@@ -1550,11 +1628,107 @@ export class ForkNeedsWorker extends Error {
 export class ForkPagePending extends Error {}
 export class ForkPageGrew extends Error {}
 const SYNC_FORK_BYTES = 24 * 1024 ** 2;
-const WORKER_FORK_BYTES = 512 * 1024 ** 2;
+// Bound total I/O across all visible pages independently of the row,
+// retained index, page and record limits. A rechecked prefix plus its
+// newly scanned suffix consumes no more than the original visible range.
+const WORKER_FORK_BYTES = 2 * 1024 ** 3;
+
+// Only a bounded tail can be superseded by a continuation. Keep a turn
+// claim (empty if absent) on each eligible physical row, never its raw
+// contents. The page digest and witness still cover the entire suffix.
+const ABORT_TAIL_BYTES = 64 * 1024;
+const abortClaims = new WeakMap<Parsed, string>();
+function abortedTextClaim(row: Json, owner: string): string | undefined {
+  const p = row.payload;
+  let turn = "";
+  function compatible(value: Json): boolean {
+    for (const [key, child] of Object.entries(value)) {
+      if (key === "disabled_plugin_ids") {
+        if (!Array.isArray(child) || child.length) return false;
+      } else if (/disabled|revoked/i.test(key) || key === "enabled_plugin_ids" ||
+          ["call_id","replacement_history","tools","image_url","audio_url","file_id","images","local_images"].includes(key))
+        return false;
+      if (child == null) continue;
+      if (["thread_id","threadId","session_id","sessionId"].includes(key) && child !== owner) return false;
+      if (["turn_id","turnId","root_turn_id"].includes(key)) {
+        if (typeof child !== "string" || !child || child.length > 128 || (turn && turn !== child)) return false;
+        turn = child;
+      }
+      if (["parent_thread_id","forked_from_id","forked_from_thread_id","parent_turn_id","subagent_kind","agent_id"].includes(key) ||
+          (key === "type" && typeof child === "string" && /(?:image|audio|video|compaction|tool_call|function_call$)/i.test(child)))
+        return false;
+      if (typeof child === "object" && !compatible(child)) return false;
+    }
+    return true;
+  }
+  if (!compatible(row)) return;
+  const text = (parts: unknown, kind: string) => Array.isArray(parts) && parts.length > 0 &&
+    parts.every(part => part?.type === kind && typeof part.text === "string");
+  if (row.type === "world_state") return turn;
+  if (row.type === "turn_context") {
+    if (Array.isArray(p.disabled_plugin_ids) && p.turn_id === turn) return turn;
+  } else if (row.type === "event_msg") {
+    if (["task_started","turn_aborted","thread_settings_applied","token_count"].includes(p.type)) return turn;
+    if (p.type !== "item_completed") return;
+    const item = p.item;
+    if ((item?.type === "UserMessage" && text(item.content,"text")) ||
+        (item?.type === "AgentMessage" && text(item.content,"Text")) ||
+        (item?.type === "Reasoning" && Array.isArray(item.summary_text) && !item.summary_text.length &&
+          Array.isArray(item.raw_content) && !item.raw_content.length)) return turn;
+  } else if (row.type === "response_item") {
+    if (p.type === "message" && !changesReaderTools(p) && ["user","developer","assistant"].includes(p.role) &&
+        text(p.content,p.role === "assistant" ? "output_text" : "input_text")) return turn;
+    if (p.type === "reasoning" && typeof p.encrypted_content === "string" && Array.isArray(p.summary) &&
+        (!p.summary.length || text(p.summary,"summary_text"))) return turn;
+    if (p.type === "configuration_update" && Object.keys(p).length === 2 && jsonObject(p.reasoning) &&
+        Object.keys(p.reasoning).length === 1 && typeof p.reasoning.effort === "string") return turn;
+    if (p.type === "function_call_output" && p.namespace === "agent" && p.name === "mcp_app_sessions" &&
+        typeof p.output === "string" && typeof p.id === "string" && p.id) return turn;
+  }
+}
+
+function abandonedSuffix(previous: FileCache, next: Parsed, base: Json, rows: Parsed[], dropped: Set<string>) {
+  const start = base.end_ordinal_exclusive, count = rows.length - start;
+  if (!validCut(base) || previous.records[0].payload.id !== next.payload.id || previous.parsedTo !== previous.size ||
+      previous.size - base.end_byte_offset > ABORT_TAIL_BYTES || count < 1 || count > 32 ||
+      previous.records.at(-count) !== rows[start] || rows[start]?.offset !== base.end_byte_offset) return false;
+  // Never cut a live turn in half, even when the suffix starts a new task.
+  for (let i = start - 1; i >= 0; i--) {
+    const r = rows[i];
+    if (r.type !== "event_msg") continue;
+    if (r.payload.type === "task_started") return false;
+    if (r.payload.type === "task_complete" || r.payload.type === "turn_aborted") break;
+  }
+  const until = Date.parse(next.timestamp ?? "");
+  let turn = "", context = false, time = -Infinity;
+  for (let i = start; i < rows.length; i++) {
+    const r = rows[i], p = r.payload, claim = abortClaims.get(r);
+    const at = Date.parse(r.timestamp ?? "");
+    if (claim === undefined || !(at >= time && at < until)) return false;
+    time = at;
+    if (!turn) {
+      if (r.type !== "event_msg") return false;
+      if (i > start && p.type === "thread_settings_applied" && !claim && i + 1 < rows.length &&
+          rows[i+1].type === "event_msg" && rows[i+1].payload.type === "task_started") continue;
+      if (p.type !== "task_started" || !claim || claim !== p.turn_id || dropped.has(claim)) return false;
+      turn = claim;
+      dropped.add(turn);
+      context = false;
+    } else if (claim && claim !== turn) return false;
+    else if (r.type === "turn_context") {
+      if (context || claim !== turn) return false;
+      context = true;
+    } else if (r.type === "event_msg" && p.type === "turn_aborted") {
+      if (!context || p.turn_id !== turn) return false;
+      turn = "";
+    } else if (r.type === "event_msg" && (p.type === "task_started" || p.type === "thread_settings_applied")) return false;
+  }
+  return !turn;
+}
 
 // Discover only the child's own pages and the exact parent chain named by
-// its original fork cut. A continuation must consume its predecessor in
-// full: accepting a shorter prefix could skip a revocation or compaction.
+// its original fork cut. Only a compacted replay worker may recognize a fully
+// aborted text suffix. A parent-to-child fork still ends at its exact cut.
 export function readSocketFork(sessions: string, thread: string, parent: string, mode?: "worker") {
   const worker = mode === "worker";
   if (worker && isMainThread) throw Error("fork worker required");
@@ -1580,7 +1754,8 @@ export function readSocketFork(sessions: string, thread: string, parent: string,
   function load(id: string, owner: string, inherited?: Json) {
     const file = uniqueSegmentFile(tree, id, owner);
     const stamp = lstatSync(file);
-    if (relative(sessions,file).startsWith("..") || stamps.has(file) || !stamp.isFile() || stamp.nlink !== 1 ||
+    const archivedParent = worker && requests.getStore()?.fork?.compactedReplay && owner === parent && dirname(file) === archivedOf(sessions);
+    if ((!archivedParent && relative(sessions,file).startsWith("..")) || stamps.has(file) || !stamp.isFile() || stamp.nlink !== 1 ||
         existsSync(file + ".zst")) throw Error("unverified fork page");
     stamps.set(file, stamp);
     if (id===thread && !stamp.size) throw new ForkPagePending("empty fork child");
@@ -1637,19 +1812,52 @@ export function readSocketFork(sessions: string, thread: string, parent: string,
     if (base.thread_id === parent) break;
     base = baseOf(page.records[0])!;
   }
-  // Never inspect an unrelated parent page to infer whether it was
-  // created later or was skipped by a conflicting continuation.
+  // A parent may have rolled over after the child's inherited endpoint.
+  // Accept only a direct, strictly later continuation of that exact page.
+  // Verify and witness the header. Never attach its rows to the child.
+  if (worker && requests.getStore()?.fork?.compactedReplay && parentIds.size===1 && validCut(cut)) {
+    const [id] = parentIds;
+    const file = uniqueSegmentFile(tree,id,parent);
+    const parentFile = uniqueSegmentFile(tree,cut.thread_id,parent);
+    const stamp = lstatSync(file);
+    if (!stamp.isFile() || stamp.nlink!==1 || stamps.has(file) || existsSync(file+".zst") ||
+        (relative(sessions,file).startsWith("..") && dirname(file)!==archivedOf(sessions))) throw Error("unverified parent continuation");
+    const fd = openSync(file,"r");
+    const block = Buffer.allocUnsafe(Math.min(stamp.size,256*1024));
+    let n;
+    try { n=readSync(fd,block,0,block.length,0); } finally { closeSync(fd); }
+    const lf = block.subarray(0,n).indexOf(10);
+    if (lf<=0 || !isUtf8(block.subarray(0,lf))) throw Error("invalid parent continuation");
+    const text=block.toString("utf8",0,lf);
+    const row=JSON.parse(text), meta=row?.payload, base=meta?.history_base;
+    const root=pages.at(-1)!.records[0].payload;
+    if (row?.type!=="session_meta" || !unambiguousJson(text,row) || meta?.id!==parent ||
+        meta.forked_from_id!=null || meta.parent_thread_id!=null || !validCut(base) ||
+        !["creator_user_id","creator_account_id","cwd","source"].every(k=>meta[k]===root[k]) ||
+        base.thread_id!==cut.thread_id || row.ordinal!==base.end_ordinal_exclusive ||
+        base.end_ordinal_exclusive<=cut.end_ordinal_exclusive || base.end_byte_offset<=cut.end_byte_offset ||
+        base.end_byte_offset>stamps.get(parentFile)!.size) throw Error("ambiguous fork parent");
+    stamps.set(file,stamp);
+    parentIds.delete(id);
+  }
   if (parentIds.size) throw Error("ambiguous fork parent");
   const result: Parsed[] = [];
+  const dropped = new Set<string>();
   let previous: FileCache | undefined;
   for (const page of pages.reverse()) {
     const base = baseOf(page.records[0]);
-    if (base && (base.end_byte_offset !== previous?.parsedTo ||
-        (base.end_ordinal_exclusive != null && base.end_ordinal_exclusive !== result.length)))
+    if (base && base.end_byte_offset !== previous?.parsedTo) {
+      if (!worker || !requests.getStore()?.fork?.compactedReplay || !previous ||
+          !abandonedSuffix(previous, page.records[0], base, result, dropped)) throw Error("conflicting fork boundary");
+      result.length = base.end_ordinal_exclusive;
+    }
+    if (base?.end_ordinal_exclusive != null && base.end_ordinal_exclusive !== result.length)
       throw Error("conflicting fork boundary");
     for (const row of page.records) result.push(row);
     previous = page;
   }
+  if (dropped.size && result.some(r => dropped.has(r.payload.turn_id) ||
+      dropped.has(r.payload.internal_chat_message_metadata_passthrough?.turn_id))) throw Error("reused aborted turn");
   for (const [file, stamp] of stamps) {
     const now=lstatSync(file);
     if (sameFile(stamp,now)) continue;

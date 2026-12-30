@@ -4,17 +4,18 @@
 
 CAM 沿用宿主发起的传输。HTTP 已经发出的完整正文仍需接收、解压并验证。分块计算图片内容摘要可以减少构造大字符串的开销。它不会消除从宿主到 CAM 的上传，也不会把原件、摘要或先前的选图结果当成下次发送的授权。
 
-- 处理 HTTP 时优先复用空闲工作线程。需要改写且已返回 426 时，可提前启动一个工作线程。没收到后续请求时，空闲线程会按原有两分钟规则退出。
+- 处理 HTTP 时优先复用空闲工作线程。需要改写且已返回 426 时，可提前启动一个工作线程。启用重放额度的成功请求从响应流结束起计算两分钟闲置期。期间工作线程可接收其他请求，413 立即反馈。历史大字段优先直接从原始字节计算摘要。同一音频位置可复用已经核验的片段描述，每次仍重新读取原记录并核对原件。
 - 工作线程还没就绪时，符合条件的短开场可以先执行原有的本地处理流程。探测限于长度已知、不超过 128 KiB 的原始或 Zstd 请求，初步解码上限 192 KiB。必须能核对单个不超过 256 KiB 的活动会话文件及有序消息，最多 16 条。最多允许一张与用户消息逐项匹配的小 PNG，限制边长 256、总像素 32,768。末尾可以是当前轮完整、有序、请求与记录一致的文字工具调用及回执对。重复调用编号、复杂工具、压缩记录、多图、分叉和不确定的情况保留工作线程路径。探测失败后按原规则处理完整字节，包括原有大小限制。新字段 `preparation.probeMs` 包含探测期间接收请求的时间，不能与 `ingressMs` 相加。
 - 首次扫描至少 4 MiB 的普通活动页时即可保留只读句柄。追加读取、核对省略位置和解析当前请求里完全匹配的图片 URL 时，可复用同一文件句柄。每次先核对文件身份、字节长度和时间，省略核验仍读原记录，图片 URL 仍匹配完整摘要。显式取回独立打开，继承截点独立验证。主会话短时间重连可重新领取同一目录和会话的大文件句柄，领取后再核对路径和文件标识。每个执行环境最多 8 个句柄。一般句柄闲置 15 秒释放。专用工作线程只为最近一次扫描保留一个活动页句柄，最多闲置 120 秒，线程退出时一并关闭。普通追加索引仍依赖宿主的追加写入约定，不能发现所有伪装成追加的中段修改。
 - Codex 受管连接接受空预热，或带一个明确标记的模型基础指令的空回合预热。预热不授予访问素材的权限。只有同一连接上已完成、可核对的纯文字答复才能接续下一轮单条文字。首次上传一张图时重新执行选图并确认原图仍在，发图后结束跨轮复用。同一组内不同图片尺寸相同而触发 HTTP 回退时可提前启动空闲工作线程。
 - 主会话完整重放后，如果所有旧图均为上传且已经自动省略，后续纯文字可以沿用已核对的前缀。逐次核对会话页、答复、用户原文、设置、选图状态和新增记录。先前没有素材记录行时，只检查新增答复是否引入记录行。发生压缩、出现新标注、切换语言或禁用插件时放弃沿用。发送前再次核对，重试由宿主发起。
 - Codex 分叉有三个入口。宿主可以发起 `warm_fork` 或 `cold_fork` 空回合预热。显式分叉重连也可从带绝对截点的完整回合开始，须先验证压缩边界。第三种入口是近期同一分叉一次成功改写的 HTTP 请求，解码后不超过 24 MiB 且旧图全部移除。该提示最多保留五分钟和 128 个会话，不保存正文。每次重新验证分叉身份、继承截点和实际请求。
-- 直属分叉可包含普通续页。整条可见链最多 16 页、16,384 条记录，同步扫描上限 24 MiB。同一线程的续页必须完整承接前页，继承父页可停在合法截点。核对每一页的所属线程、字节和绝对记录序号。旧式缺少序号的双页格式按整页限额处理。页面增长时验证已使用区间的完整摘要。冲突、归档、嵌套分叉、子代理及侧聊保持原回退路径。
-- 大分叉只有明确的空回合预热或可核对的压缩后分叉重连可进入后台核验。要求已有宿主压缩、续接与继承都有绝对序号，整条可见链最多 512 MiB，单行最多 16 MiB，索引估算上限 64 MiB。协议帧仍限制 32 MiB。升级前核验，容量不足、超限或缺证据时交回宿主。最多两条后台连接，断开后仅为相同目录及父子线程保留空闲工作线程 15 秒。每次重新核验，原来的响应链不复用。页增长要重新读取旧区间，`forkWork` 分别统计扫描和旧区间核验的字节与时间，`workerMs` 包含这些阶段。发送前主线程重查页集合、文件标记和选择状态。
-- 历史取回副本只有在原件和所有副本均已从宿主压缩结果消失、编号和调用回执可核实，且 MIME、长度及原始编码摘要一致时，才允许分叉文字续接。别名、仅像素相同、笔记变化和必须补送原件的情形保持回退。下一轮文字稍晚落盘时，仅允许在前轮结束可证且无冲突时短暂重读。
+- 直属分叉最多 16 页、16,384 条记录，同步扫描上限 24 MiB。后台最多读取 2 GiB，单行限 16 MiB。含可延迟加载媒体的压缩记录可到 48 MiB。索引估算上限 64 MiB，另有 JSON 结构和深度限制。媒体缓冲区另计。每一页核对线程、字节、绝对序号和文件身份，增长后重核旧前缀的完整摘要。
+- 压缩后后台重建可读取普通 JSONL 归档父页，严格止于分叉点。若父页另有一张直接续页，须确认其页首指向严格晚于分叉点的位置。该续页不提供素材。同线程续接只有在前页末尾完全由可证实已中止的独立文字回合组成时才允许截短，最多 64 KiB、32 行。缺失上下文、含撤销或工具变化、重新使用回合编号、图片、调用和未完成回合均拒绝。其他路径仍要求完整承接。
+- 分叉 WS 的空回合预热或压缩后重连可以触发后台核验。仅已核验的分叉完整首帧可在工作线程内扩大到 256 MiB，额外部分必须由已核对的省略项覆盖。出站和后续增量仍限 32 MiB。升级前检查容量和历史，发送前再查页集合、文件标记和选择状态。最多两条后台连接，断开后为同一目录及父子线程保留空闲工作线程 15 秒。重连必须重新核验并重建上游响应链。
+- 大帧中保留了历史取回副本的分叉，只允许同轮文字工具续传。逐项比对压缩后的完整历史、编号、原件、调用、回执和供模型使用的内容。历史工具音频须原样保留。需要发送图片、当轮新音频或无法验证时回到宿主处理。跨轮复用只适用于更严格的原有条件，要求历史副本及对应原件均已压缩移出，或符合既有的纯文字和已省略上传条件。
 - 默认 HTTP 流式请求超过 256 MiB 时，工作线程可以对未压缩的直属分叉核算历史图片额度。需要独立匹配整个输入、每个旧上传位置和实际原件，全部旧图均已按自动选择省略，无当前图片、手动选择、借用或取回副本。仅可计入确实被省略且有本地原件的字节。额外额度最多 256 MiB，最终正文仍须符合原上限。显式配置 `CAM_MAX_BODY_MIB` 禁用额外额度。发送及网络重试前均复查，失败不转发未改写的整包。此路径只处理宿主主动发出的 HTTP 请求。
-- 分叉要求自动选择、无固定或排除、完整输入与本地记录匹配、改写后无剩余图片。已完成响应之后的文字工具结果须匹配调用和回执。合格的预热连接及压缩后的完整重连可以跨轮，要求已核实的答复和未变的请求、设置、选图和权限。分叉不获得额外的项目、原生读取、音频或交接权限。
+- 压缩后分叉的超限 HTTP 也必须匹配原件和有序历史。只有已省略的历史原图可贡献额外额度。当轮原图按序保留并核对完整摘要。失败后宿主明确恢复同一输入时，先独立核对当前权限，再确认没有新输入、上下文设置相同，才可保留上次的视觉选择。失败回合不授予访问权限。分叉要求自动选择且无固定或排除，不获得额外项目或交接权限。
 - 每次压缩都使旧前缀失效。允许用最近一次明确匹配的不透明压缩标识、完整替换历史及其后消息重新建立前缀。只有确定无需重送的旧上传图和无歧义的纯文字历史才可接续下一轮文字。身份不明、同标识的重复裁剪、素材记录变化、需补发原件或禁用都终止该路径。已省略上传图的主会话可以在严格匹配调用参数、纯文字回执、模型设置与终答后继续文字追问。禁止因压缩恢复同轮禁用的旧原件或清单，保留手动排除。
 
 - 若有明确的分叉预热、继承序号已知且子页尚未出现或为空，最多重读五次，等待预算 400 毫秒。没有通过校验前不连接上游。首次扫描中如有页面增长，可以重新验证一次，包括原可见区间的摘要。未知来源、冲突和禁用仍立即退出。
@@ -66,7 +67,11 @@ On a managed Codex socket a prewarm may contain a single tagged model instructio
 
 Only the Codex adapter can try a managed WS continuation for an eligible direct fork. A recent verified HTTP rewrite, an explicit empty-turn `warm_fork` or `cold_fork` prewarm, or a verified full reconnect after compaction can initiate it. Validate each uncompressed page and its ownership, exact cuts and ordinals, up to 16 pages, 16,384 records and 24 MiB on the synchronous path. Verify the old prefix on growth. Require automatic selection with no pins or exclusions, no extra capabilities and no remaining images. After verified text tool calls, a verified prewarm or compacted reconnect can cross a turn with unchanged settings and a matching terminal answer. Every compaction invalidates the old prefix. A new continuation needs an exact full snapshot at the latest unambiguous cut with no required resends. Revocation bars restoration of earlier images and manifests.
 
-A compacted direct fork with an empty-turn prewarm or a full reconnect can be verified in a worker before upgrade. Its visible history can reach 512 MiB, with 16 MiB per record and a 64 MiB estimated index budget. The 32 MiB frame limit remains in force. A retired CAM read requires exact identity, call and byte evidence. A fresh page check on the sending thread can veto the asynchronously prepared input. At most two such workers may be live. An idle worker expires after 15 seconds.
+A compacted direct fork with an empty-turn prewarm or a full reconnect can be verified in a worker before upgrade. The worker can scan up to 2 GiB, with 16 MiB per record and a 64 MiB estimated index budget. Compaction rows containing deferred media can reach 48 MiB. The first full client frame can reach 256 MiB with verified omission credit. Upstream and subsequent requests stay within 32 MiB. Rebuilding with surviving fetch receipts permits only verified same-turn text tool results. A historical audio receipt must match in full. A fresh page check on the sending thread can veto the prepared input. At most two such workers may be live. An idle worker expires after 15 seconds.
+
+The compacted replay verifier can accept plain archived parent pages and a single direct parent continuation strictly beyond the inherited cut. A same-owner continuation may supersede up to 32 records and 64 KiB of fully verified aborted text turns. A missing context, revocation, tool change, reused turn, media, open call or ambiguous cut blocks this exception. Raw page bytes remain bound to the file witness.
+
+For successful HTTP requests with a replay budget the worker idle interval starts when the response stream ends. A compacted full HTTP retry can retain current originals after verifying the exact history and output. Only omitted originals count toward extra input capacity. A fresh recovery turn must independently prove access and unchanged settings before repeating an unchanged failed input.
 
 For a full streamed HTTP replay of an uncompacted direct fork, the default 256 MiB limit can only be extended by verified omitted prior uploads, up to another 256 MiB. Check the complete ordered input and original occurrences. Check selection and file witnesses again before each send. An explicit body cap remains absolute. The synthetic HTTP comparison accepts `--fork`. The separate large fork WS comparison measures from admission through the mock reply and assumes a compacted host history.
 
