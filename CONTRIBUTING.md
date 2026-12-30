@@ -12,7 +12,7 @@ CAM changes outgoing requests. The original conversation and source files stay i
 
 ## Develop
 
-- Run the offline tests with Node.js 24 or later. From `spike/`, use `node --test` or `node --test --test-concurrency=1` on Windows. No plugin installation or model account is required.
+- Run both offline test suites with Node.js 24 or later. From the repository root, run `node --test --test-concurrency=1 "test/*.test.mjs"`. Then from `spike/`, run `node --test` or `node --test --test-concurrency=1` on Windows. No plugin installation or model account is required.
 - To test an installed copy in Codex, quit Codex, run `./cam install` from the repository root (`.\cam.cmd install` in PowerShell), then start Codex. Use `cam status` to check the installation and `cam uninstall` to remove it. Repeat the install after changing runtime code to refresh the cached copy.
 - Work on the panel without Codex: `node spike/scripts/panel-dev.ts`, then open `http://127.0.0.1:17895/?solo=1`, or `?solo=1&thread=v08` for a task with the model's notes (add `&lang=en` for English). The page uses synthetic images and a temporary Codex folder, so your real data is never read or changed.
 - Update all panel translations (Simplified Chinese, English and Japanese) in [panel.html](plugin/src/panel/panel.html). Service and CLI translations in [messages.ts](plugin/src/core/messages.ts) use Simplified Chinese and English.

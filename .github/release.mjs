@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 const files = ["install.ps1", "install.sh", "uninstall.ps1", "uninstall.sh"];
 const checks = [
-  "Unit tests", "Build and install the SDK in an isolated consumer",
+  "Unit tests", "Root regression tests", "Build and install the SDK in an isolated consumer",
   "Install the Codex command line", "Plugin smoke test", "Install script smoke test",
 ];
 const run = (bin, ...args) => execFileSync(bin, args, { windowsHide: true, maxBuffer: 32 * 1024 ** 2 });
