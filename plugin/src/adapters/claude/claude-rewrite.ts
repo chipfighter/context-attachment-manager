@@ -19,8 +19,17 @@ type Json = Record<string, any>;
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((value, i) => value === b[i]);
 
 // Every image of the request, with the index key it matches (null: not in the index, e.g. pasted in this turn).
-export function findRequestImages(messages: Json[], index: HistoryIndex, history = requestHistory(messages, index)): RequestImage[] {
-  return matchUploads(imageBlocks(messages), index, history.retryThrough);
+export function findRequestImages(messages: Json[], index: HistoryIndex, history = requestHistory(messages, index),
+  restored?: ReadonlyMap<Json, string>): RequestImage[] {
+  const refs = imageBlocks(messages);
+  // Cache placement runs again on the edited list. A block restored by CAM
+  // has a known original occurrence and must not consume a later paste.
+  if (restored?.size) for (const ref of refs) {
+    if (ref.sub === null) ref.key = restored.get(ref.block) ?? null;
+  }
+  matchUploads(restored?.size ? refs.filter(ref => !restored.has(ref.block)) : refs,
+    index, history.retryThrough, history.summary !== null);
+  return refs;
 }
 
 // Statistics resolve keys when the response ends: a pasted image can reach the transcript after the request.
@@ -29,15 +38,18 @@ type ImageSizeRef = Pick<RequestImage, "msg" | "sub" | "key" | "contentId" | "ba
 export const imageSizeRefs = (messages: Json[]): ImageSizeRef[] =>
   imageBlocks(messages).map(({ msg, sub, key, contentId, base64Chars }) => ({ msg, sub, key, contentId, base64Chars }));
 
-export function matchUploads<T extends ImageSizeRef>(found: T[], index: Pick<ClaudeIndex, "uploads">, retryThrough?: number): T[] {
+export function matchUploads<T extends ImageSizeRef>(found: T[], index: Pick<ClaudeIndex, "uploads">, retryThrough?: number,
+  afterSummary = false): T[] {
   const pastedBy = new Map<number, T[]>();
   for (const image of found) if (image.sub === null) pastedBy.set(image.msg, [...(pastedBy.get(image.msg) ?? []), image]);
   // Pasted images: each message, in order, to the next record(s) after the last match holding the same images in the
-  // same order (Claude Code may join consecutive records into one message). Records before the latest compaction are
-  // looked at only when nothing later matches.
-  // A newer paste of identical bytes after compaction must not take over
-  // the earlier paste's selection or statistics on replay.
-  const uploads = retryThrough === undefined ? index.uploads : index.uploads.filter(upload => upload.item <= retryThrough);
+  // same order (Claude Code may join consecutive records into one message).
+  // Once the current summary is matched, all pastes belong after its cut.
+  // A new paste can reach the wire before its record exists. Matching it to
+  // an older occurrence by bytes alone would silently hide the new original.
+  // An older retry without this summary can still name the earlier upload.
+  const uploads = retryThrough === undefined && !afterSummary ? index.uploads : index.uploads.filter(upload =>
+    (!afterSummary || !upload.compacted) && (retryThrough === undefined || upload.item <= retryThrough));
   const used = new Set<number>();
   let next = uploads.findIndex((upload) => !upload.compacted);
   if (next < 0) next = uploads.length;

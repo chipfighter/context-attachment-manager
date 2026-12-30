@@ -5,7 +5,7 @@
 // v0.4: Claude Code. v0.5: images put back after a compaction. v0.8: feature lines. v0.10: cache marks, late images.
 // Input: request headers and bodies, the session's transcript and selection. Output: attempts to send and a report.
 
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import { observer, type CacheObserver, type Feedback, type FeedbackStage } from "../../core/cache-feedback.ts";
 import { decodeBody, encodeBody, hasUnsafeInteger, type ParsedBody } from "../../core/engine/transport.ts";
@@ -107,11 +107,32 @@ function pdfSummary(report: PdfReport): Json {
   return Object.fromEntries(Object.entries(report).filter(([, value]) => (Array.isArray(value) ? value.length > 0 : value !== 0)));
 }
 
+// Statistics are resolved when the response ends, possibly after a late
+// paste was recorded. Mirror requestHistory's opening-summary test without
+// retaining message text, an entire request or any original media.
+const summaryDigest = (text: string) => createHash("sha256").update(text, "utf16le").digest("hex");
+function openingDigests(messages: Json[]): Set<string> {
+  const first = messages.find(message => message?.role !== "system");
+  const digests = new Set<string>();
+  if (first?.role !== "user") return digests;
+  if (typeof first.content === "string") digests.add(summaryDigest(first.content));
+  else if (Array.isArray(first.content)) for (const part of first.content) {
+    if (part?.type === "text" && typeof part.text === "string") digests.add(summaryDigest(part.text));
+  }
+  return digests;
+}
+
 // The images a Claude Code request carried, by index key, with the base64 characters each took (the panel's
 // baseline); images not in the transcript yet are left out.
 export function prepareClaudeImageSizes(messages: Json[]): (index: ClaudeIndex, retryThrough?: number) => Record<string, number> {
   const refs = imageSizeRefs(messages);
-  return (index, retryThrough) => Object.fromEntries(matchUploads(refs, index, retryThrough).filter((ref) => ref.key).map((ref) => [ref.key!, ref.base64Chars]));
+  const opening = refs.some(ref => ref.sub === null) ? openingDigests(messages) : undefined;
+  return (index, retryThrough) => {
+    const afterSummary = !!(opening && index.summary && opening.has(summaryDigest(index.summary)));
+    // Keep the prepared references pristine when the resolver is retried.
+    const matched = matchUploads(refs.map(ref => ({ ...ref })), index, retryThrough, afterSummary);
+    return Object.fromEntries(matched.filter(ref => ref.key).map(ref => [ref.key!, ref.base64Chars]));
+  };
 }
 
 export function claudeImageSizes(messages: Json[], index: ClaudeIndex): Record<string, number> {
@@ -252,6 +273,7 @@ export function rewriteClaudeBody(original: Buffer, encoding: string | undefined
   const summaryIn = compactedImages.length ? scope.summary : null;
   const used = summaryIn !== null && selection.auto && selection.threadId === sessionId && canReadImages(json)
     ? compactedUse(index, current, scope.before, readerName) : null;
+  const restored = new Map<Json, string>();
   const resend: Resend[] = summaryIn === null ? [] : compactedImages.flatMap((image) => {
     // Only decide whether to add a block. Do not change any surviving input
     // or fetch result. The index holds verified digests and locations, so a
@@ -261,7 +283,10 @@ export function rewriteClaudeBody(original: Buffer, encoding: string | undefined
       if (leaveOut.has(image.key) || (used && canArchiveCompacted(image, current, selection.pinned ?? {}, used.lastAction))) return [];
     }
     const data = claudeImageData(index, image);
-    return data && image.mime ? [{ image, block: { type: "image", source: { type: "base64", media_type: image.mime, data } } }] : [];
+    if (!data || !image.mime) return [];
+    const block = { type: "image", source: { type: "base64", media_type: image.mime, data } };
+    restored.set(block, image.key);
+    return [{ image, block }];
   });
   const compactedOut = summaryIn !== null && resend.length < compactedImages.length;
   // v0.8: feature lines in every main conversation (a subagent's requests do not come here).
@@ -346,7 +371,7 @@ export function rewriteClaudeBody(original: Buffer, encoding: string | undefined
   // v0.13: or the first PDF still sent whole, read in this turn (pages the model fetched stay), whichever comes first.
   const volatileIn = (list: Json[]) => {
     if (!selection.auto) return null;
-    const ref = findRequestImages(list, index, scope).find((found) => !(found.key && pinnedNow[found.key]));
+    const ref = findRequestImages(list, index, scope, restored).find((found) => !(found.key && pinnedNow[found.key]));
     const fetches = fetchCalls(list);
     const pdf = pdfBlocks(list).find((found) => !(found.key && fetches.has(found.key.slice("tool:".length, found.key.lastIndexOf("#")))));
     const first = [transfer?.volatile ?? null, ref ? { message: ref.msg, block: ref.part } : null, pdf ? { message: pdf.msg, block: pdf.part } : null]
