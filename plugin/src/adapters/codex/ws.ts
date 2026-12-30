@@ -130,11 +130,14 @@ export class WsTurn {
     const text = large?.text ?? data.toString("utf8");
     const j = large?.json ?? JSON.parse(text);
     const meta = j?.client_metadata;
-    if (j?.type !== "response.create" || !Array.isArray(j.input) || meta?.thread_id !== this.ctx.threadId ||
-        hasUnsafeInteger(text)) throw Error("unsupported request");
+    if (j?.type !== "response.create" || !Array.isArray(j.input)) throw Error("unsupported request");
+    if (meta?.thread_id !== this.ctx.threadId) throw new WsFailure("unsupported request", "frame-identity");
+    if (hasUnsafeInteger(text)) throw Error("unsupported request");
     const turn = meta["x-codex-turn-metadata"] ? JSON.parse(meta["x-codex-turn-metadata"]) : {};
-    if ([turn.thread_id, meta.session_id, turn.session_id].some(v => v != null && v !== this.ctx.threadId) ||
-        turn.forked_from_thread_id || turn.parent_thread_id || turn.subagent_kind) throw Error("thread changed");
+    if ([turn.thread_id, meta.session_id, turn.session_id].some(v => v != null && v !== this.ctx.threadId))
+      throw new WsFailure("thread changed", "frame-identity");
+    if (turn.forked_from_thread_id || turn.parent_thread_id || turn.subagent_kind)
+      throw new WsFailure("thread changed", turn.forked_from_thread_id ? "frame-fork" : "frame-identity");
     this.checkStream(j.stream_id);
     const prev = this.completed;
     if (j.previous_response_id != null && (!prev || j.previous_response_id !== prev.id)) throw Error("unknown response");
@@ -190,7 +193,7 @@ export class WsTurn {
         if ("reason" in group) throw new Refusal(group.reason);
         throw new Refusal(out.reason, out.batch);
       }
-      throw new Refusal(out.reason);
+      throw new Refusal(out.reason, undefined, out.wsReason);
     }
     if (!prev?.prefix && this.ctx.expectedBatch && batchFingerprint(out.prefix) !== this.ctx.expectedBatch) {
       throw new Refusal("screenshot replay mismatch");
@@ -412,10 +415,18 @@ export class WsTurn {
   }
 }
 
-class Refusal extends Error {
-  readonly batch?: string;
-  constructor(reason: string, batch?: string) {
+class WsFailure extends Error {
+  readonly wsReason?: string;
+  constructor(reason: string, wsReason?: string) {
     super(reason);
+    this.wsReason = wsReason;
+  }
+}
+
+class Refusal extends WsFailure {
+  readonly batch?: string;
+  constructor(reason: string, batch?: string, wsReason?: string) {
+    super(reason, wsReason);
     this.batch = batch;
   }
 }
@@ -467,7 +478,8 @@ export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: 
   const stop = (error: unknown) => {
     if (ended) return;
     ended = true;
-    ctx.log({ frame: "fallback", reason: error instanceof Refusal ? error.message : "unsupported websocket" });
+    ctx.log({ frame: "fallback", reason: error instanceof Refusal ? error.message : "unsupported websocket",
+      ...(error instanceof WsFailure && error.wsReason ? { wsReason: error.wsReason } : {}) });
     ctx.fallback(error instanceof Refusal && error.message === SAME_SIZE ? turn.imageTurn : undefined,
       error instanceof Refusal ? error.batch : undefined);
     socket.destroy();

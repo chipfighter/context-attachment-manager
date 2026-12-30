@@ -8,7 +8,7 @@ import { pixelCacheDirOf } from "../../core/paths.ts";
 import { setPixelCache } from "../../core/pixels.ts";
 import { imageSizesOf, rewriteBody } from "./engine.ts";
 import { rewriteCodexStream } from "./http-stream.ts";
-import type { Input, Prepared, Reply, Start, Work } from "./http-work.ts";
+import type { Input, Prepared, Reply, Start, Work, WorkerTiming } from "./http-work.ts";
 import { ReplayPressure, type ReplayBudget, type ReplayReceipt } from "./replay.ts";
 import { codexRequestReader } from "./request-reader.ts";
 import { SelectionUnavailable } from "./selection.ts";
@@ -36,13 +36,15 @@ function deliver(port: MessagePort, message: Reply) {
   port.postMessage(message, transfer);
 }
 
-async function read(port: MessagePort, work: Work) {
+async function read(port: MessagePort, work: Work, timing: WorkerTiming) {
   const stream = new PassThrough();
   let reader: ReturnType<typeof codexRequestReader> | undefined;
   let bytes = 0;
   const receive = (value: Input) => {
-    if (value === null) stream.end();
-    else if (value instanceof Uint8Array) {
+    if (value === null) {
+      timing.eofAt = performance.now();
+      stream.end();
+    } else if (value instanceof Uint8Array) {
       const n = value.byteLength;
       stream.write(value, error => { if (!error) deliver(port, { type: "credit", bytes: n }); });
     }
@@ -53,7 +55,8 @@ async function read(port: MessagePort, work: Work) {
   port.once("close", cancel);
   try {
     const incoming = await readManagedBody(stream, work.encoding, work.limit, n => { bytes = n; },
-      () => (reader = codexRequestReader(work.sessions, work.thread, work.fork, work.historyLimit > 0)), work.historyLimit);
+      () => (reader = codexRequestReader(work.sessions, work.thread, work.fork, work.historyLimit > 0)), work.historyLimit, timing);
+    timing.readAt = performance.now();
     return { incoming, reader, bytes };
   } finally {
     port.off("message", receive);
@@ -62,9 +65,9 @@ async function read(port: MessagePort, work: Work) {
   }
 }
 
-async function prepare(port: MessagePort, work: Work, budget?: ReplayBudget): Promise<Prepared> {
+async function prepare(port: MessagePort, work: Work, timing: WorkerTiming, budget?: ReplayBudget): Promise<Prepared> {
   const { thread, turn, fork, sessions, dir, encoding, native, resumeGroups, path } = work;
-  const { incoming, reader, bytes } = await read(port, work);
+  const { incoming, reader, bytes } = await read(port, work, timing);
   const started = performance.now();
   const parsed = incoming.parsed;
   const decodedBytes = incoming.streamed ? incoming.decodedBytes : incoming.decoded?.length ?? null;
@@ -110,15 +113,16 @@ async function prepare(port: MessagePort, work: Work, budget?: ReplayBudget): Pr
 }
 
 async function run({ port, work }: Start) {
+  const timing = { startedAt: performance.now(), eofAt: 0, readAt: 0, inflateMs: 0, parseMs: 0 };
   let receipt: ReplayReceipt | undefined;
   const hint = pressure.open();
   const budget: ReplayBudget | undefined = work.replayLimit === undefined ? undefined : {
     dir: work.dir, limit: work.replayLimit, ingressLimit: work.limit, pressure: hint, stage: (_, value) => { receipt = value; },
   };
   try {
-    const value = await withHistoryCache(() => prepare(port, work, budget));
+    const value = await withHistoryCache(() => prepare(port, work, timing, budget));
     if (value.edited) value.receipt = receipt;
-    deliver(port, { type: "prepared", value });
+    deliver(port, { type: "prepared", value, timing });
     // Do not retain the request or the index while waiting for headers.
     if (budget) waitForStatus(port, hint);
     else port.close();

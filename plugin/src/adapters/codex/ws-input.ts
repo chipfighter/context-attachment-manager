@@ -2,6 +2,7 @@
 // binds a prefix to the exact completed response_id. Never retain the wire
 // input, tool text or inline image data between requests.
 import { createHash } from "node:crypto";
+import type { IncomingMessage } from "node:http";
 import { hasUnsafeInteger } from "../../core/engine/transport.ts";
 import { knownImageDigest } from "../../core/images.ts";
 import type { CheckOmissions } from "./request-reader.ts";
@@ -10,7 +11,8 @@ import type { Selection } from "../../core/selection.ts";
 import { findImages, type ImageRef } from "../protocols/openai-responses/images.ts";
 import { rewriteItems } from "../protocols/openai-responses/rewrite.ts";
 import { isUserThread } from "./binding.ts";
-import { currentAlias, rewriteIndexedInput } from "./engine.ts";
+import { currentAlias, rewriteIndexedInput, type RequestIdentity } from "./engine.ts";
+import type { WsAttempt } from "./ws-recovery.ts";
 import { pureGeneration } from "./generated.ts";
 import { changesReaderTools, liveReader } from "./history-readers.ts";
 import { currentLang } from "./language.ts";
@@ -56,7 +58,8 @@ export type WsPrefix = {
   pages: { at: number; record: WeakRef<Parsed> }[];
 };
 export type WsResult = { ok: true; text: string; report: Json; prefix: WsPrefix } | { ok: false; reason: string };
-type Payload = { ok: true; changed: boolean; json: Json; report: Json; prefix: WsPrefix } | { ok: false; reason: string; batch?: string };
+type Payload = { ok: true; changed: boolean; json: Json; report: Json; prefix: WsPrefix } |
+  { ok: false; reason: string; batch?: string; wsReason?: string };
 const reject = (reason: string) => ({ ok: false as const, reason });
 const pending = () => reject("rollout pending");
 const fingerprint = (value: Selection | unknown[]) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -279,11 +282,49 @@ function deltaEnd(history: Parsed[], offset: number, input: Json[], calls?: read
   return 0;
 }
 
-export function managedThread(sessionsDir: string, threadId: string): boolean | undefined {
+function threadStatus(sessionsDir: string, threadId: string) {
   const meta = sessionMetaOf(sessionsDir, threadId);
   if (!meta) return undefined;
-  return meta.id === threadId && isUserThread(meta) &&
-    (meta.thread_source === "user" || ["cli", "vscode"].includes(meta.source));
+  if (meta.id !== threadId) return "rollout-identity";
+  if (meta.forked_from_id) return "rollout-fork";
+  if (!isUserThread(meta) || (meta.thread_source !== "user" && !["cli", "vscode"].includes(meta.source)))
+    return "unsupported-thread";
+  return "main";
+}
+
+export function managedThread(sessionsDir: string, threadId: string): boolean | undefined {
+  const status = threadStatus(sessionsDir, threadId);
+  return status === undefined ? undefined : status === "main";
+}
+
+// Classify the first failed gate only. Never look up additional identity
+// or selection data for diagnostics. A missing rollout is allowed at prewarm
+// and must still be verified before forwarding the first non-empty input.
+export function wsUpgrade(req: Pick<IncomingMessage, "method" | "headers">, identity: RequestIdentity, gate: {
+  official: boolean; sessionsDir: string; dir: string;
+  recovering: () => boolean; open: (thread: string) => WsAttempt | undefined;
+}): { attempt?: WsAttempt; wsReason?: string } {
+  if (gate.recovering()) return { wsReason: "recovery" };
+  const { threadId: thread, parentThreadId, forkedFrom, subagentKind } = identity;
+  if (!thread) return { wsReason: "missing-identity" };
+  if (!gate.official) return { wsReason: "unsupported-route" };
+  const { headers } = req;
+  if (req.method !== "GET" || headers["sec-websocket-version"] !== "13" ||
+      headers.upgrade?.toLowerCase() !== "websocket" || typeof headers["sec-websocket-key"] !== "string")
+    return { wsReason: "unsupported-upgrade" };
+  if (parentThreadId) return { wsReason: "parent-thread" };
+  if (forkedFrom) return { wsReason: "metadata-fork" };
+  if (subagentKind) return { wsReason: "subagent" };
+  try {
+    const meta = JSON.parse(String(headers["x-codex-turn-metadata"]));
+    if (![meta.session_id, headers["thread-id"]].every(v => v == null || v === thread))
+      return { wsReason: "conflicting-identity" };
+    const status = threadStatus(gate.sessionsDir, thread);
+    if (status && status !== "main") return { wsReason: status };
+    if (effectiveSelection(thread, gate.sessionsDir, gate.dir).auto !== true) return { wsReason: "auto-off" };
+    const attempt = gate.open(thread);
+    return attempt ? { attempt } : { wsReason: "retry-blocked" };
+  } catch { return { wsReason: "unverified" }; }
 }
 
 function previewEnabled(history: Parsed[], through: number, turnId: string) {
@@ -430,9 +471,9 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
     (previous.turnId !== turnId && (!previous.text?.answer || ctx.calls?.length !== 0)) ||
     typeof json.previous_response_id !== "string" || !json.previous_response_id))) return reject("unverified prefix");
   try {
-    const main = managedThread(sessionsDir, threadId);
+    const main = threadStatus(sessionsDir, threadId);
     if (main === undefined) return pending();
-    if (!main) return reject("unsupported thread");
+    if (main !== "main") return { ...reject("unsupported thread"), wsReason: main };
     const saved = effectiveSelection(threadId, sessionsDir, dir);
     if (saved.threadId !== threadId || saved.auto !== true) return reject("automatic selection required");
     const selection = fingerprint(saved);

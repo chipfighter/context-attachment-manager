@@ -15,7 +15,7 @@ type Owner = { slot: Slot; requests: number; holdUntil: number };
 const WINDOW = 1024 ** 2;
 const THREADS = 2;
 const IDLE_MS = 120_000;
-type Completion = { value: Prepared; status: (rejectedBytes?: number) => void };
+type Completion = { value: Prepared; status: (rejectedBytes?: number) => void; timing: Record<string, number> };
 
 export class WorkerUnavailable extends Error {
   constructor() { super("Codex request worker unavailable"); }
@@ -177,9 +177,18 @@ export class HttpRewriters {
     try {
       return await new Promise<Completion>((resolve, reject) => {
         let pending = 0, settled = false, reading = false;
+        let pausedAt: number | undefined, pausedMs = 0, pauses = 0, eofAt = 0;
+        const endPause = () => {
+          if (pausedAt === undefined) return;
+          pausedMs += performance.now() - pausedAt;
+          pausedAt = undefined;
+        };
         const post = (bytes: Uint8Array<ArrayBuffer>) => {
           pending += bytes.length;
-          if (pending >= WINDOW) req.pause();
+          if (pending >= WINDOW) {
+            if (pausedAt === undefined) { pausedAt = performance.now(); pauses++; }
+            req.pause();
+          }
           try { port.postMessage(bytes, [bytes.buffer]); }
           catch { unavailable(); }
         };
@@ -190,6 +199,8 @@ export class HttpRewriters {
           post(new Uint8Array(part));
         };
         const end = () => {
+          endPause();
+          eofAt = performance.now();
           try { port.postMessage(null); }
           catch { unavailable(); }
         };
@@ -230,14 +241,24 @@ export class HttpRewriters {
         const receive = (reply: Reply) => {
           if (reply.type === "credit") {
             pending -= reply.bytes;
-            if (pending < WINDOW / 2) pump();
+            if (pending < WINDOW / 2) { endPause(); pump(); }
             return;
           }
           if (reply.type === "selection") return fail(new SelectionUnavailable());
           if (reply.type === "error") return fail(reply.large ? new BodyTooLarge(reply.limit) : new Error("Codex body processing failed"));
           clean();
           if (work.replayLimit === undefined) port.close();
-          resolve({ value: reply.value, status: statusHandler(port, owner) });
+          // All intervals describe the successful exchange. Worker startup,
+          // window pauses and reading can overlap, including on a retry.
+          const timing: Record<string, number> = { pauses, pausedMs };
+          if (reply.timing) {
+            const { startedAt, eofAt: receivedAt, readAt, inflateMs, parseMs } = reply.timing;
+            Object.assign(timing, {
+              dispatchMs: startedAt - postedAt, eofDeliveryMs: receivedAt - eofAt,
+              readMs: readAt - startedAt, readTailMs: readAt - receivedAt, inflateMs, parseMs,
+            });
+          }
+          resolve({ value: reply.value, status: statusHandler(port, owner), timing });
         };
         signal.addEventListener("abort", interrupted, { once: true });
         req.once("error", interrupted);
@@ -246,6 +267,7 @@ export class HttpRewriters {
         port.once("messageerror", unavailable);
         port.on("message", receive);
         const start: Start = { work, port: port2 };
+        const postedAt = performance.now();
         try { slot.worker.postMessage(start, [port2]); }
         catch { port2.close(); unavailable(); return; }
         pump();

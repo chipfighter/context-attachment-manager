@@ -11,6 +11,7 @@ import { BodyTooLarge } from "../../core/engine/request-body.ts";
 type Deferred = { digest: ImageDigest; read: () => string; stored:boolean; urlBytes: number };
 type Json = Record<string, any>;
 const deferredBytes = new WeakMap<object,number>();
+const SCAN_BYTES = 64 * 1024;
 
 // Node 24 supplies the original numeric token to the JSON reviver.
 // An opaque seed or numeric identifier must survive the rewrite exactly.
@@ -48,8 +49,8 @@ export class InsufficientOmissions extends BodyTooLarge {}
 // For ordinary uploads yield the input bytes back on demand. They are already
 // on hand, and the selection pass will read a fresh, verified history. Keep
 // base64 off the JS heap without decoding or changing its spelling.
-function keepUrl(url: string) {
-  const encoding = Buffer.byteLength(url, "utf8") === url.length ? "latin1" : "utf16le";
+function keepUrl(url: string, plainAscii: boolean) {
+  const encoding = (plainAscii || Buffer.byteLength(url, "utf8") === url.length) ? "latin1" : "utf16le";
   const bytes = Buffer.from(url, encoding);
   return () => bytes.toString(encoding);
 }
@@ -89,7 +90,11 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
 
   function defer(raw: string): string {
     if (raw.length < 4096) return raw;
-    const url: string = JSON.parse(raw);
+    // scan has isolated a quoted literal. Only printable ASCII without escapes
+    // needs no further JSON decoding. Leave control characters to JSON.parse.
+    const escapedUrl = raw.includes("\\");
+    const plainAscii = !escapedUrl && !/[^\x20-\x7e]/.test(raw);
+    const url: string = plainAscii ? raw.slice(1, -1) : JSON.parse(raw);
     const match = /^data:([^;,]+);base64,/.exec(url);
     if (!match) return raw;
     // A short V8 slice can otherwise keep the whole base64 string alive.
@@ -109,15 +114,29 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
     const found = stored?.get(digest.contentId);
     const key = nonce + images.size;
     if (trackHistory && found) historyBytes+=digest.base64Chars;
-    const urlBytes = raw.includes("\\") ? Buffer.byteLength(JSON.stringify(url)) - 2 : Buffer.byteLength(url);
-    images.set(key, { digest, read: found ? fromRollout(found, mime) : keepUrl(url), stored:!!found, urlBytes });
+    const urlBytes = plainAscii ? url.length : escapedUrl ? Buffer.byteLength(JSON.stringify(url)) - 2 : Buffer.byteLength(url);
+    images.set(key, { digest, read: found ? fromRollout(found, mime) : keepUrl(url, plainAscii), stored:!!found, urlBytes });
     return JSON.stringify(key);
   }
 
   // Scan only JSON string boundaries. Keep escapes (including a backslash at a chunk boundary)
   // verbatim. JSON.parse below still validates the complete structure and the reviver
   // still sees the original numeric tokens. A quoted example inside a tool result is just text.
-  function scan(chunk: string) {
+  function scan(chunk: string, bytes = 0) {
+    // Interior chunks of large strings have no boundaries to scan. Colons
+    // inside strings never count as members, even when tracking history.
+    if (literal && !escaped && !chunk.includes('"') && !chunk.includes("\\")) {
+      literal += chunk;
+      return;
+    }
+    // A URL's first/last fragment may share a two-byte V8 string with
+    // surrounding Unicode text. Detach just that ASCII fragment so joining
+    // the URL need not widen megabytes of base64. Byte count is only a hint.
+    function piece(part: string) {
+      if (inUrl && bytes !== chunk.length && part.length && !/[^\x00-\x7f]/.test(part))
+        return Buffer.from(part, "latin1").toString("latin1");
+      return part;
+    }
     const delimiters = trackHistory ? /["\\:]/g : /["\\]/g;
     let start = 0;
     if (escaped && chunk.length) { delimiters.lastIndex = 1; escaped = false; }
@@ -132,7 +151,7 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
         continue;
       }
       if (literal) {
-        literal += chunk.slice(start, m.index + 1);
+        literal += piece(chunk.slice(start, m.index + 1));
         text += inUrl ? defer(literal) : literal;
         afterKey = literal === '"image_url"';
         literal = "";
@@ -145,7 +164,7 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
       start = m.index + 1;
     }
     const rest = chunk.slice(start);
-    if (literal) literal += rest;
+    if (literal) literal += piece(rest);
     else {
       text += rest;
       if (afterKey && !/^[\t\r\n :]*$/.test(rest)) afterKey = false;
@@ -205,7 +224,14 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
       };
       return {verify,assertApproved(){if(!approved)throw new BodyTooLarge();}};
     },
-    write(chunk: Buffer) { scan(decoder.decode(chunk,{stream:true})); },
+    write(chunk: Buffer) {
+      // Limit how much base64 a single Unicode character can widen during decoding.
+      while (chunk.length > SCAN_BYTES) {
+        scan(decoder.decode(chunk.subarray(0, SCAN_BYTES), { stream: true }), SCAN_BYTES);
+        chunk = chunk.subarray(SCAN_BYTES);
+      }
+      scan(decoder.decode(chunk, { stream: true }), chunk.length);
+    },
     finish() {
       scan(decoder.decode());
       if (literal) throw new Error("incomplete JSON string");
@@ -237,7 +263,7 @@ export function readLargeReplay(data: Buffer, sessionsDir: string, threadId: str
   if (data.length <= base || data.length > 2 * base) throw new BodyTooLarge(base);
   const reader = codexRequestReader(sessionsDir, threadId, null, true, true);
   for (let offset = 0; offset < data.length;) {
-    const end = Math.min(offset + 64 * 1024, base + reader.historyBytes, data.length);
+    const end = Math.min(offset + SCAN_BYTES, base + reader.historyBytes, data.length);
     if (end <= offset) throw new BodyTooLarge(base);
     reader.write(data.subarray(offset,end));
     offset = end;
