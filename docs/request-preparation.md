@@ -26,9 +26,13 @@ WebSocket 记录用 `engineId` 和 `id` 关联同一连接。`managed` 表示 CA
 node --test --test-concurrency=1 test/*.test.mjs
 node scripts/measure-http-preparation.mjs <baseline-directory> 7
 node scripts/measure-http-preparation.mjs <baseline-directory> 7 --small
+node scripts/measure-http-preparation.mjs <baseline-directory> --history
+node scripts/measure-http-preparation.mjs <baseline-directory> --history --baseline-first
 ```
 
 基准目录需包含可信版本的 `plugin/src` 与 `plugin/package.json`。脚本会执行两个目录的代码，交替输入同一批合成请求，预热一对后开始统计。参数为大请求重复次数，小请求重复十倍再加一。`--small` 只运行纯文本、本轮小图和单张历史小图。`ratio` 为基准中位数除以候选中位数，`pairedDeltaMs` 为逐对候选减基准的中位数。生成的随机字节仅模拟内联数据体积。脚本核对改写数量、完整输出摘要、本轮文字和图片数据。
+
+`--history` 单独运行一个逐轮追加的合成会话，每轮比较一对请求，含冷启动。48 轮中穿插文字、新图片、工具返回图片及再次提供早期图片。在第 25、41 轮之前插入预设的压缩替换记录。检查压缩标记、本轮图文、历史图片移除数量及完整结果是否一致。`--baseline-first` 反转每轮执行顺序。不同次运行重新生成数据，只有同一对内输入完全相同。压缩和重新提供旧图由脚本安排，不能用于评判模型能否自主找回素材。
 
 计时边界是内存流进入 `HttpRewriters.prepare` 到其返回，包含工作线程处理，不含实际客户端、网络、最终重编码和模型推理。结果只适于比较这段实现。单机耗时会随系统负载变化。语义选对率、原生缓存、完成同一任务的总消耗和真实等待需要独立的宿主对照。
 
@@ -44,5 +48,7 @@ Managed HTTP requests that reach their first upstream dispatch may log a numeric
 Group WebSocket events by `engineId` and `id`. The `managed` flag identifies frame handling. When available, `wsReason` names the first blocking condition. For example, `metadata-fork`, `rollout-fork` and `frame-fork` identify fork evidence from the upgrade, history or frame. Time proximity alone cannot link a later HTTP request to a declined upgrade.
 
 Use the commands above with Node.js 24.14 or compatible. Tests use temporary data and a loopback fake upstream. The comparison executes trusted source from both trees. Supply a baseline containing `plugin/src` and `plugin/package.json`. Each case alternates identical synthetic inputs, skips a warm-up pair and checks replacement counts, decoded output digests, current text and current image data. Small cases use ten times the requested repetition count plus one. Use `--small` to run only those cases. The ratio divides the baseline median by the candidate median. The paired delta is the median of candidate minus baseline per pair.
+
+The separate `--history` mode starts cold, appends to one synthetic session for 48 turns and compares one pair per turn. It interleaves text, current images, simulated tool images and explicit reuse of an early image. It inserts predefined compaction markers before turns 25 and 41 and checks them on subsequent requests. Use `--baseline-first` to reverse the order within each pair. Only paired inputs are identical. Scripted reuse cannot measure autonomous retrieval.
 
 Only the in-memory stream through `HttpRewriters.prepare` is timed. Synthetic bytes stand in for inline media. Final encoding, real host transport, model behavior, prompt caching, task cost and user wait require separate evaluation.
