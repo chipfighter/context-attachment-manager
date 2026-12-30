@@ -70,8 +70,12 @@ const parentOf = (root: Json, path: string[], create: boolean): Json | null => {
   return node;
 };
 
+function managedComment(line: string, assignment: string): string | undefined {
+  return line.startsWith(assignment) ? /^\s*(#.*)$/.exec(line.slice(assignment.length))?.[1] : undefined;
+}
+
 // One file's edits, in order; returns what each found before.
-function applyTo(file: string, edits: ConfigEdit[]): Recorded[] {
+function applyTo(file: string, edits: ConfigEdit[], earlier: Recorded[]): Recorded[] {
   const recorded: Recorded[] = [];
   if (edits.every((edit) => "env" in edit)) {
     const eol = existsSync(file) && readFileSync(file, "utf8").includes("\r\n") ? "\r\n" : "\n";
@@ -81,8 +85,11 @@ function applyTo(file: string, edits: ConfigEdit[]): Recorded[] {
       const before = at < 0 ? undefined : unquote(ENV_LINE(edit.env).exec(lines[at])![1]);
       recorded.push({ ...edit, had: at >= 0, ...(at >= 0 ? { before, line: lines[at] } : {}) });
       if (at >= 0) {
-        // A second connect to the same route must leave later annotations alone.
-        if (before !== edit.value) lines[at] = `${edit.env}=${edit.value}`;
+        // Reconnecting on another port replaces the managed URL. Keep notes
+        // added since the first connect, separate from the original line.
+        const old = earlier.find(e => e.file === file && "env" in e && e.env === edit.env);
+        const comment = old && managedComment(lines[at], `${edit.env}=${old.value}`);
+        if (before !== edit.value) lines[at] = `${edit.env}=${edit.value}` + (comment ? " " + comment : "");
       } else {
         if (lines.length && lines[lines.length - 1] === "") lines.pop();
         lines.push(`${edit.env}=${edit.value}`, "");
@@ -119,10 +126,10 @@ export function applyEdits(platform: string, edits: ConfigEdit[], root: string, 
   const files = [...new Set(edits.map((edit) => edit.file))];
   // Everything is read and checked before the first file is written.
   for (const file of files) if (!edits.some((edit) => edit.file === file && "env" in edit)) readJson(file);
-  const recorded: Recorded[] = [];
-  for (const file of files) recorded.push(...applyTo(file, edits.filter((edit) => edit.file === file)));
-  // A second connect keeps what was there before the first one.
   const earlier = readRecord(platform, root);
+  const recorded: Recorded[] = [];
+  for (const file of files) recorded.push(...applyTo(file, edits.filter((edit) => edit.file === file), earlier));
+  // A second connect keeps what was there before the first one.
   const kept = recorded.map((entry) => {
     const first = earlier.find((old) => old.file === entry.file && same(pathOf(old), pathOf(entry)) && kind(old) === kind(entry));
     return first ? { ...entry, had: first.had, before: first.had ? first.before : undefined, line: first.line } : entry;
@@ -157,7 +164,7 @@ export function undoEdits(platform: string, root: string): { files: string[]; ke
         // CAM writes a plain assignment. Preserve a comment added to that
         // assignment without leaving the client pointed at the local route.
         const written = `${edit.env}=${edit.value}`;
-        const comment = lines[at].startsWith(written) ? /^\s*(#.*)$/.exec(lines[at].slice(written.length))?.[1] : undefined;
+        const comment = managedComment(lines[at], written);
         if (lines[at] !== written && !comment) { kept.push(`${file}: ${edit.env}`); continue; }
         const restored = edit.had ? [edit.line ?? `${edit.env}=${edit.before}`] : [];
         if (comment) restored.unshift(comment);

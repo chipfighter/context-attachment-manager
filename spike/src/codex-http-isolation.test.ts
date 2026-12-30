@@ -53,6 +53,7 @@ test("a blocked rollout leaves health and another managed thread live, then 413 
     unchecked: { "msg_1#0": { id: "IMG-001", at: "2026-09-24T10:00:00Z" } } }, ctx.dir);
   const streamed = zstdCompressSync(JSON.stringify({ input, instructions: "x".repeat(4 * 1024 ** 2) }));
   const buffered = zstdCompressSync(JSON.stringify({ input: [JSON.parse(image).payload] }));
+  const large = zstdCompressSync(JSON.stringify({ input: [JSON.parse(image).payload], padding: "x".repeat(4 * 1024 ** 2) }));
   const port = await engineTestPort("perf");
   const seen: Buffer[] = [];
   const upstream = http2.createServer((req, res) => {
@@ -84,7 +85,9 @@ test("a blocked rollout leaves health and another managed thread live, then 413 
   try {
     await t.waitFor(async () => assert.equal((await engineHealth(port, 500))?.pid, child.pid), { timeout: 12_000 });
     writeFileSync(join(root, "no-worker"), "");
-    assert.equal(await post(port, sibling, buffered), 503);
+    // A small single-image opening can run inline. Use a decoded body
+    // above the probe limit to exercise worker loss during the exchange.
+    assert.equal(await post(port, sibling, large), 503);
     assert.equal(seen.length, 0);
     unlinkSync(join(root, "no-worker"));
     const send = () => post(port, ctx.threadId, streamed, ctx.turnId);
@@ -113,7 +116,6 @@ test("a blocked rollout leaves health and another managed thread live, then 413 
     assert.equal(seen.length, 4);
     assert(seen[3].equals(seen[2]));
     writeFileSync(join(root, "no-compression"), "");
-    const large = zstdCompressSync(JSON.stringify({ input: [JSON.parse(image).payload], padding: "x".repeat(4 * 1024 ** 2) }));
     for (const wire of [buffered, large]) {
       assert.equal(await post(port, sibling, wire), 200);
       const selected = seen.at(-1)!;

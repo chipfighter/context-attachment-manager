@@ -71,6 +71,9 @@ test("a later comment survives reconnect and disconnect without retaining CAM's 
     applyEdits("gemini-cli", edits, data);
     writeFileSync(file, `OTHER=1\r\nBASE=${url} # keep this note\r\n`);
     applyEdits("gemini-cli", edits, data);
+    const moved = url.replace(":17892/", ":18892/");
+    applyEdits("gemini-cli", [{ ...edits[0], value: moved }], data);
+    assert.equal(readFileSync(file, "utf8"), `OTHER=1\r\nBASE=${moved} # keep this note\r\n`);
     assert.deepEqual(undoEdits("gemini-cli", data).kept, []);
     assert.equal(readFileSync(file, "utf8"), `OTHER=1\r\n# keep this note\r\n${original}`);
   }

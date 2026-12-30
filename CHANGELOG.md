@@ -15,6 +15,7 @@ CAM can reuse more of a long Codex conversation when you return to earlier image
 
 - **Large requests.** Codex can recover some oversized fork requests when CAM can verify which historical images it can safely omit. Required originals stay in the request. Explicit body limits still apply.
 - **Image identity.** CAM rechecks selected versions and permissions before delivery. Claude Code keeps late uploads distinct from images in an earlier compacted history.
+- **Disabled turns and retries.** When CAM is disabled for a Codex turn, it no longer restores media removed by compaction. Claude can retry its original request after a handoff is revoked without sending the withdrawn attachment.
 - **Gemini CLI and Qwen Code.** CAM reads quoted URLs with trailing comments in single-line `.env` assignments. Disconnect restores the original line, including `export`, and preserves a comment added to CAM's assignment. Thanks to [@mdabydeen](https://github.com/mdabydeen) for [#45](https://github.com/chipfighter/context-attachment-manager/pull/45).
 
 ### After updating

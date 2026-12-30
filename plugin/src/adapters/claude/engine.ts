@@ -427,7 +427,10 @@ export function rewriteClaudeBody(original: Buffer, encoding: string | undefined
   const add = (list: () => Json[], extra: Json, sent: string, sure: boolean) => attempts.push(makeLazy((skipCompress) => encode(list(), extra, skipCompress), true, sent, sure));
   const asBuilt = (extra: Json, sure: boolean) => {
     const initial = !attempts.length;
-    attempts.push(makeLazy(() => ({ body: original, report: { ...summary, ...extra },
+    // The unchanged host body has no CAM handoff. Its retry must not request
+    // the grant belonging to a rejected rewrite or count it as delivered.
+    const { handoff: _handoff, ...nativeSummary } = summary;
+    attempts.push(makeLazy(() => ({ body: original, report: { ...nativeSummary, ...extra },
       ...prefixOf(json.messages, decoded.length, initial), edited: false }), false, history, sure));
   };
   if (!thinking?.strict) {

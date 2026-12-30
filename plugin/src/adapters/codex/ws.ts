@@ -343,7 +343,7 @@ export class WsTurn {
     flight.prefix = out.prefix;
     // A new user prompt must still go through the ordinary handoff check.
     // If it needs a transfer, leave the server prefix alone and retry full.
-    const offer = !direct || large || price || control ? null : await this.ctx.handoff?.(turnId, j, delta && !nextTurn, base - data.length);
+    const offer = !direct || large || price || control || out.prefix.disabled ? null : await this.ctx.handoff?.(turnId, j, delta && !nextTurn, base - data.length);
     if (offer && nextTurn) throw new Refusal("handoff needs full input");
     const transfer = offer && applyHandoff("codex", out.json.input, offer, delta ? prev!.calls : undefined);
     const sent = transfer ? { ...out.json, input: transfer.list } : out.json;
@@ -354,7 +354,7 @@ export class WsTurn {
     if (transfer && !delta) flight.delivered = offer?.delivered;
     if (warm) sent.previous_response_id = j.previous_response_id;
     const previous = delta ? prev?.lastImage : undefined;
-    const preview = generated && out.report.images ? await this.ctx.preview!(sent, generated, previous) : false;
+    const preview = !out.prefix.disabled && generated && out.report.images ? await this.ctx.preview!(sent, generated, previous) : false;
     const ends = typeof preview === "object" ? preview.ends : undefined;
     const refs = findImages(sent.input);
     if (opening && (refs.length || !out.changed)) throw new Refusal("fork media requires HTTP");
@@ -363,6 +363,8 @@ export class WsTurn {
       const plan = groupOriginals(sent.input, refs);
       if ("reason" in plan) throw new Refusal(plan.reason);
       grouped = plan.input !== sent.input;
+      // Empty transport separators preserve the original image groups even
+      // when this turn cannot use CAM's tools or add any attachment labels.
       sent.input = plan.input;
     } else if (this.ctx.guardToolImages) {
       // A reconnect replays the selected input from scratch. A text-only
@@ -390,7 +392,7 @@ export class WsTurn {
       if (confirmedOnly && !transfer) return this.prepareInput(data,true);
       throw new Refusal("full replay exceeds limit");
     }
-    if (direct && production && this.ctx.audioWs && !control) {
+    if (direct && production && this.ctx.audioWs && !control && !out.prefix.disabled) {
       // Refuse before writing a changed frame. Existing native media and
       // verified-history loans never pass through the experimental path.
       if (large && await this.ctx.audioHttp?.(turnId,j)) throw new Refusal("audio requires HTTP");

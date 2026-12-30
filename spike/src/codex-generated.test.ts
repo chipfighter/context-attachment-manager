@@ -154,7 +154,12 @@ test("an unknown, internal, automated or disabled task never qualifies", t => {
   for (const disabled of [null, ["codex-attachment-manager@codex-attachment-manager"]]) {
     const s = task(t, trace, {}, disabled);
     s.compact();
-    assert.deepEqual(s.send([user, marker]).report.compacted?.resent, ["IMG-001"]);
+    const result = s.send([user, marker]);
+    if (disabled === null) assert.deepEqual(result.report.compacted?.resent, ["IMG-001"]);
+    else {
+      assert.equal(result.report.disabled, true);
+      assert.deepEqual(result.output, [user, marker]);
+    }
   }
 });
 

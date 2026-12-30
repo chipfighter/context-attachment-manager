@@ -47,6 +47,32 @@ const version = (id: string, value: number, height = 32) => ({
   ...result, call_id: id, output: [{ type: "input_image",
     image_url: "data:image/png;base64," + png(64, height, () => [value,0,0]).toString("base64") }],
 });
+test("disabled full input and its tool delta preserve originals without activating CAM", async t => {
+  const { ctx, file } = fixture(t);
+  appendFileSync(file, line("turn_context", { turn_id:"t", disabled_plugin_ids:["codex-attachment-manager@local"] }));
+  const claims = { client_metadata: { thread_id:THREAD, turn_id:"t",
+    "x-codex-turn-metadata":JSON.stringify({agent_path:"/root",turn_trigger:"composer"}) } };
+  const flow = new WsTurn({ ...ctx,
+    handoff: async () => assert.fail("no project handoff when disabled"),
+    audioWs: async () => assert.fail("no audio replay when disabled"),
+  });
+  const first = request([user], undefined, claims);
+  const prepared = await flow.prepare(first);
+  assert.equal(prepared.stats.rewrite.disabled, true);
+  assert.deepEqual(prepared.data, first);
+  flow.checkSelection();
+  flow.observe(done("first", [call]));
+  appendFileSync(file, line("response_item",call)+line("response_item",result));
+  const delta = request([result], "first", claims);
+  const receipt = await flow.prepare(delta);
+  // The empty WS separator is the only permitted addition after the image group.
+  const separator = { type:"message", role:"developer", content:[{type:"input_text",text:""}] };
+  assert.deepEqual(receipt.data, request([result, separator], "first", claims));
+  assert.equal(receipt.stats.wireImages, 1);
+  flow.checkSelection();
+  flow.close();
+});
+
 test("only an ordinary main frame reaches native handoff and media after a verified handshake", async t => {
   const { ctx } = fixture(t);
   for (const claim of [{ agent_path: "/root", turn_trigger: "composer" },

@@ -118,10 +118,14 @@ test("ordinary, manually selected and disabled tasks do not enter batch mode",t=
   assert.ok([autoFeatureNote("en"),autoFeatureNote("zh")].includes(cycle().items[0].content[0].text));
   for (const opts of [{auto:false}, {disabled:true}]) {
     // Each variation has its own immutable rollout, including turn_context.
-    const before = setup(t,3).cycle("Continue", opts);
+    const sample = setup(t,3);
+    const before = sample.cycle("Continue", opts);
     assert.equal(before.report.historyUnavailable,undefined);
     assert.equal(before.report.replaced.length,0);
-    assert.ok([featureNote("en"),featureNote("zh")].includes(before.items[0].content[0].text));
+    if (opts.disabled) {
+      assert.equal(before.report.disabled, true);
+      assert.deepEqual(before.items, [sample.first, sample.reply, user("Continue")]);
+    } else assert.ok([featureNote("en"),featureNote("zh")].includes(before.items[0].content[0].text));
     assert.equal(before.report.uploadBatch,undefined);
   }
   assert.equal(cycle("What is the PIN for order AB-76543?",{auto:false}).report.revisionConflict,undefined);

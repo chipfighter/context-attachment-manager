@@ -59,6 +59,8 @@ export type WsContext = {
 };
 export type WsPrefix = {
   controlEnd?: number;
+  // A disabled turn may carry the host's original content only.
+  disabled?: true;
   // A complete worker replay may authorize only text tool receipts in
   // this turn. Never promote it to cross-turn or compaction permission.
   forkTextOnly?: true;
@@ -914,7 +916,8 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
         featureAfterTools: fork ? undefined : ctx.featureAfterTools, checkOmissions: ctx.checkOmissions, budget: !fork && ctx.fullLimit && ctx.stageReplay
           ? { dir, limit: ctx.fullLimit, group: "ws", stage: ctx.stageReplay, confirmedOnly: ctx.confirmedOnly } : undefined });
       if (report.skipped === "full replay exceeds limit") return reject(report.skipped);
-      if (report.skipped || report.historyUnavailable || !report.auto) return reject("full rewrite failed");
+      if (report.disabled && index.compaction) return reject("disabled compacted turn");
+      if (report.skipped || report.historyUnavailable || !(report.auto || report.disabled)) return reject("full rewrite failed");
       if (report.images !== imageCount(input)) return reject("unsupported image");
       if (report.unknown) return pending();
       const stableUploads = !textOnly && selectionBound && (rebuilt || (changed && !index.compaction && through<=2048)) && end===input.length &&
@@ -937,7 +940,7 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
         omitted = new Set(index.images.filter(im => im.turn === index.turns && im.kind === "tool" && ids.has(im.id))
           .map(im => im.key));
       }
-      if (ctx.generated && report.images && previewEnabled(history, through, turnId))
+      if (!report.disabled && ctx.generated && report.images && previewEnabled(history, through, turnId))
         markGenerated(ctx.generated, index, input, pinned, false);
       const attemptedImage = index.items!.slice(index.requestTurn.start).some(mayDisplayImage);
       let text:WsPrefix["text"];
@@ -956,6 +959,7 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
       }
       return { ok: true, changed, json: next, report,
         prefix: { ...prefix, through, attemptedImage, features: report.featureAt !== undefined, ...(text?{text}:{}),
+          ...(report.disabled ? { disabled: true as const } : {}),
           ...(textOnly ? { forkTextOnly:true } : index.compaction ? { crossTurn:true } : {}),
           ...((fork || ctx.native) && text?.omittedLanguage ?
             { toolContinuation: { ...text, omittedLanguage:text.omittedLanguage } } : {}),
@@ -1008,10 +1012,10 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
     if (!through) return pending();
     if (through < 0) return reject("unverified tool group");
     const extension = history.slice(prior.through, through);
+    if (readerChanged(prior, json, end, extension) || !stillReadable(ctx, prior, history)) return reject("image reader changed");
     if (extension.some(r=>r.type==="turn_context" && (!Array.isArray(r.payload.disabled_plugin_ids) ||
         r.payload.disabled_plugin_ids.some((v:unknown)=>typeof v !== "string" ||
-          v.split("@")[0]==="codex-attachment-manager")))) return reject("disabled tool group");
-    if (readerChanged(prior, json, end, extension) || !stillReadable(ctx, prior, history)) return reject("image reader changed");
+          (!prior.disabled && v.split("@")[0]==="codex-attachment-manager"))))) return reject("disabled tool group");
     const pages = pagesThrough(history, through, prior);
     const refs = findImages(input);
     const results = extension.flatMap(r => r.type === "response_item" && output(r.payload) ? [r.payload] : []);
@@ -1030,6 +1034,11 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
     const recorded = findImages(results);
     if (recorded.length !== refs.length || refs.length !== imageCount(input) ||
       refs.some((ref, i) => ref.item !== recorded[i].item || !same(ref, recorded[i]))) return reject("image mismatch");
+    if (prior.disabled) return { ok: true, changed: false, json,
+      report: { disabled: true, images: refs.length, replaced: [], locked: [],
+        sentImageHashes: refs.map(ref => ref.contentId.slice(0, 16)) },
+      prefix: { ...prior, through, pages, replayBytes: prior.replayBytes + replayFloor(input),
+        fixedBytes: prior.fixedBytes + toolFloor(input) } };
     const toolContinuation = prior.toolContinuation && proof && prior.toolContinuation.request === requestSettings(json,turnId) &&
       !extension.some(r=>r.type==="turn_context" && textSettings(r.payload,turnId)!==prior.toolContinuation!.settings)
       ? prior.toolContinuation : undefined;

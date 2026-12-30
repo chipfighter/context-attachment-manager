@@ -18,13 +18,14 @@ type Json = Record<string, any>;
 test("proxy restart, Codex → Claude → Codex, scoped controls and revocation during a thinking retry",
     { timeout: Math.max(30_000,2 * engineStartupMs() + 10_000) }, async t => {
   const w = workspace(t);
-  const calls: {host:string; body:Json}[] = [];
+  const calls: {host:string; body:Json; raw:Buffer}[] = [];
   let rejectNext = false;
   const upstream = createServer(async (req, res) => {
     const buffers = [];
     for await (const part of req) buffers.push(part);
-    const body = JSON.parse(Buffer.concat(buffers).toString());
-    calls.push({ host: req.headers.host!, body });
+    const raw = Buffer.concat(buffers);
+    const body = JSON.parse(raw.toString());
+    calls.push({ host: req.headers.host!, body, raw });
     if (rejectNext) {
       rejectNext = false;
       setHandoff(w.root,false,w.project);
@@ -131,10 +132,12 @@ test("proxy restart, Codex → Claude → Codex, scoped controls and revocation 
     await event("prompt");
     rejectNext=true;
     const count=calls.length;
+    const native = Buffer.from(JSON.stringify(b.json));
     const retried=await send(b);
     assert.equal(calls.length,count+2);
     assert.match(JSON.stringify(calls[count].body),/改用第一版/);
     assert.doesNotMatch(retried,/CAM 同项目|极光工作台|红色按钮/);
+    assert.deepEqual(calls[count+1].raw,native);
     const logs=join(w.root,"proxy");
     for(const file of readdirSync(logs)) {
       const contents=readFileSync(join(logs,file),"utf8");
