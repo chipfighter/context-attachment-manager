@@ -9,6 +9,7 @@ import { SelectionUnavailable } from "./selection.ts";
 
 type Slot = {
   worker: Worker; active: number; touched: number; idle?: NodeJS.Timeout;
+  ready: boolean;
   ports: Set<MessagePort>;
 };
 type Owner = { slot: Slot; requests: number; holdUntil: number };
@@ -73,6 +74,8 @@ export class HttpRewriters {
   private clock = 0;
   private closed = false;
 
+  get cold() { return !this.closed && ![...this.slots].some(slot=>slot.ready || slot.active); }
+
   private retire(slot: Slot) {
     if (!this.slots.delete(slot)) return;
     clearTimeout(slot.idle);
@@ -86,6 +89,36 @@ export class HttpRewriters {
     for (const slot of this.slots) this.retire(slot);
   }
 
+  private createSlot(): Slot | undefined {
+    // Let Node filter process-only options (the installed engine uses
+    // --report-*). Explicitly replaying those flags invalidates Worker().
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL("./http-worker.ts", import.meta.url),
+        process.execArgv.some(arg => arg.startsWith("--input-type")) ? { execArgv: [] } : {});
+    } catch { return; }
+    const slot: Slot = { worker, active: 0, touched: 0, ports: new Set(), ready:false };
+    worker.once("message",()=>{ slot.ready=true; });
+    worker.once("error", () => this.retire(slot));
+    worker.once("exit", () => this.retire(slot));
+    worker.unref();
+    this.slots.add(slot);
+    return slot;
+  }
+
+  private expireIdle(slot: Slot) {
+    if (!slot.ports.size && this.slots.has(slot))
+      slot.idle = setTimeout(() => this.retire(slot), IDLE_MS).unref();
+  }
+
+  // A declined upgrade can precede HTTP. Load the worker without reserving
+  // a thread or extending its lifetime if the client never follows up.
+  warm() {
+    if (this.closed || this.slots.size) return;
+    const slot = this.createSlot();
+    if (slot) this.expireIdle(slot);
+  }
+
   private pick(thread: string, avoid?: Slot) {
     let owner = this.owners.get(thread);
     if (avoid && owner?.slot === avoid) owner = undefined;
@@ -95,25 +128,11 @@ export class HttpRewriters {
         (this.slots.size < THREADS || [...this.slots].some(s => !s.active))) owner = undefined;
     if (!owner) {
       let slot = [...this.slots].filter(s => s !== avoid).sort((a, b) => a.active - b.active || a.touched - b.touched)[0];
-      // Prefer a surviving peer on retry. Failure to grow the pool should
-      // never discard a usable slot or send the request back to its failed one.
-      if (this.slots.size < THREADS && !(avoid && slot)) {
-        // Let Node filter process-only options (the installed engine uses
-        // --report-*). Explicitly replaying those flags invalidates Worker().
-        let worker: Worker | undefined;
-        try {
-          worker = new Worker(new URL("./http-worker.ts", import.meta.url),
-            process.execArgv.some(arg => arg.startsWith("--input-type")) ? { execArgv: [] } : {});
-        } catch { if (!slot) throw new WorkerUnavailable(); }
-        if (worker) {
-          const created: Slot = { worker, active: 0, touched: 0, ports: new Set() };
-          worker.once("error", () => this.retire(created));
-          worker.once("exit", () => this.retire(created));
-          worker.unref();
-          this.slots.add(created);
-          slot = created;
-        }
-      }
+      // Reuse idle workers across chats. Only grow for concurrent work;
+      // retries still prefer any surviving peer, even a busy one.
+      if (this.slots.size < THREADS && (!slot || (!avoid && slot.active > 0)))
+        slot = this.createSlot() ?? slot;
+      if (!slot) throw new WorkerUnavailable();
       owner = { slot, requests: 0, holdUntil: 0 };
     }
     this.owners.delete(thread);

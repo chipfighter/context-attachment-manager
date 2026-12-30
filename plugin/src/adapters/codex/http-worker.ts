@@ -13,8 +13,10 @@ import { ReplayPressure, type ReplayBudget, type ReplayReceipt } from "./replay.
 import { codexRequestReader } from "./request-reader.ts";
 import { SelectionUnavailable } from "./selection.ts";
 import { withHistoryCache } from "./thread-index.ts";
+import { ActiveRollout } from "./active-rollout.ts";
 
 const pressure = new ReplayPressure();
+const page = new ActiveRollout();
 function deliver(port: MessagePort, message: Reply) {
   // A pooled Buffer can share its slab with other requests. Transfer only
   // exact-size allocations.
@@ -37,7 +39,9 @@ function deliver(port: MessagePort, message: Reply) {
 }
 
 async function read(port: MessagePort, work: Work, timing: WorkerTiming) {
-  const stream = new PassThrough();
+  // Let the reader consume several already queued zstd packets in one
+  // decoder call. No timer, no minimum input and no change to sender credit.
+  const stream = new PassThrough(work.encoding==="zstd" ? {readableHighWaterMark:256*1024} : undefined);
   let reader: ReturnType<typeof codexRequestReader> | undefined;
   let bytes = 0;
   const receive = (value: Input) => {
@@ -120,7 +124,7 @@ async function run({ port, work }: Start) {
     dir: work.dir, limit: work.replayLimit, ingressLimit: work.limit, pressure: hint, stage: (_, value) => { receipt = value; },
   };
   try {
-    const value = await withHistoryCache(() => prepare(port, work, timing, budget));
+    const value = await withHistoryCache(() => prepare(port, work, timing, budget),page);
     if (value.edited) value.receipt = receipt;
     deliver(port, { type: "prepared", value, timing });
     // Do not retain the request or the index while waiting for headers.
@@ -143,4 +147,5 @@ function waitForStatus(port: MessagePort, hint: ReturnType<ReplayPressure["open"
 if (parentPort) {
   setPixelCache(pixelCacheDirOf());
   parentPort.on("message", (start: Start) => { void run(start); });
+  parentPort.postMessage("ready");
 }

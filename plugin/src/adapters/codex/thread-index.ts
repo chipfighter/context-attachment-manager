@@ -16,6 +16,7 @@
 // Input: the sessions directory and a thread id. Output: ThreadIndex (in memory; files are parsed incrementally).
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { ActiveRollout } from "./active-rollout.ts";
 import { isAscii, isUtf8 } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
@@ -31,6 +32,7 @@ import { imageDigest, rememberImageDigest } from "../../core/images.ts";
 import { CACHE_BUDGET_BYTES, LruCache } from "../../core/memory.ts";
 import { addNotes, copyNotes, type Notes } from "../../core/notes.ts";
 import { pixelHashOfData } from "../../core/pixels.ts";
+import { smallPng } from "../../core/png.ts";
 import type { FetchedCopy, IndexedImage as SessionImage, SessionIndex } from "../../core/session.ts";
 
 type Json = Record<string, any>;
@@ -77,11 +79,11 @@ const prefixBudget = CACHE_BUDGET_BYTES * 3 / 4;
 // Input parsing, image selection and audio alignment may all need the same
 // page, even if it didn't fit in the LRU. Share only the parsed file, never
 // the chosen head, inherited range or result of strict verification.
-type RequestHistory = { pages?: Map<string, FileCache | WeakRef<FileCache>>; bytes: number };
+type RequestHistory = { pages?: Map<string, FileCache | WeakRef<FileCache>>; bytes: number; active?: ActiveRollout };
 const requests = new AsyncLocalStorage<RequestHistory>();
 
-export function withHistoryCache<T>(run: () => T): T {
-  const request: RequestHistory = { pages: new Map(), bytes: 0 };
+export function withHistoryCache<T>(run: () => T, active?: ActiveRollout): T {
+  const request: RequestHistory = { pages: new Map(), bytes: 0, active };
   let pending = false;
   try {
     const result = requests.run(request, run);
@@ -318,33 +320,38 @@ function existing(plain: string): string | null {
 // Codex appends to the active file. Sample the header and last complete line
 // before extending it in case the same inode was truncated and regrew.
 // Individual fetches still verify the original bytes independently.
-function sameBoundary(file: string, cache: FileCache) {
+function sameBoundary(file: string | number, cache: FileCache) {
   const { header, boundary: tail } = cache;
   if (!tail) return cache.parsedTo === 0;
-  const fd = openSync(file, "r");
+  const fd = typeof file === "number" ? file : openSync(file, "r");
   try {
     const matches = (part: Buffer, offset: number) => {
       const bytes = Buffer.allocUnsafe(part.length);
       return readSync(fd, bytes, 0, bytes.length, offset) === bytes.length && bytes.equals(part);
     };
     return (!header || matches(header, 0)) && matches(tail, cache.parsedTo - tail.length);
-  } finally { closeSync(fd); }
+  } finally { if (typeof file !== "number") closeSync(fd); }
 }
 
 function records(plain: string, until = Infinity): FileCache {
   return retryRead(() => scanPage(plain, until));
 }
 
-function scanPage(plain: string, until: number): FileCache {
+function scanPage(plain: string, until: number, plainLimit?: number): FileCache {
   const file = existing(plain);
   if (!file) throw missing(plain);
   const stat = statSync(file);
+  if (plainLimit !== undefined && (file !== plain || !stat.isFile() || stat.size > plainLimit))
+    throw new Error("fork page outside transport budget");
   const request = requests.getStore();
   const local = request?.pages?.get(file);
   let cache = (local instanceof WeakRef ? local.deref() : local) ?? files.get(file);
   const compressed = file.endsWith(".zst");
+  const source = request?.pages && request.active && until === Infinity && !compressed &&
+    cache && stat.ino === cache.ino && stat.size > cache.size
+    ? request.active.borrow(file,stat) ?? file : file;
   if (!cache || (!sameFile(cache, stat) &&
-      (cache.ino !== stat.ino || compressed || stat.size <= cache.size || !sameBoundary(file, cache)))) {
+      (cache.ino !== stat.ino || compressed || stat.size <= cache.size || !sameBoundary(source, cache)))) {
     cache = { ino: stat.ino, size: 0, mtimeMs: 0, ctimeMs: 0, parsedTo: 0, weight: 0, records: [] };
   }
   // Index only complete lines through the inherited boundary. A later read of
@@ -357,6 +364,7 @@ function scanPage(plain: string, until: number): FileCache {
       size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs };
     let prefix: FileCache | undefined;
     const visit = (line: Buffer, offset: number) => {
+      if (plainLimit !== undefined && next.records.length >= 16_384) throw new Error("too many fork records");
       const { weight, firstInvalid } = next;
       const count = next.records.length;
       parseRecord(line, offset, file, next);
@@ -382,7 +390,7 @@ function scanPage(plain: string, until: number): FileCache {
       next.parsedTo = offset;
       next.scannedTo = data.length === raw.length ? Infinity : data.length;
     } else {
-      next.parsedTo = readLines(file, cache.parsedTo, end, visit);
+      next.parsedTo = readLines(source, cache.parsedTo, end, visit);
       next.scannedTo = end;
     }
     cache = next;
@@ -1186,6 +1194,80 @@ export function readThreadHistory(sessionsDir: string, threadId: string, missing
 
 export function readVerifiedThreadHistory(sessionsDir: string, threadId: string): Parsed[] {
   return readHistory(sessionsDir, threadId, null);
+}
+
+// Scheduling only. Even eligible requests run normal selection and rewrite.
+// Never move a compressed archive, fork or long history onto the event loop
+// just because a new user prompt happened to be short.
+export function smallOpening(dir:string, thread:string, turn:string, input:unknown) {
+  let url: string | undefined;
+  const prefix = "data:image/png;base64,";
+  const plain = (v:Json, i:number) => v?.type === "message" && ["developer","user","assistant"].includes(v.role) &&
+    Array.isArray(v.content) && v.content.every((p:Json)=>{
+      if (p && typeof p.text==="string" && (p.type==="input_text" || p.type==="output_text")) return true;
+      if (url || !Array.isArray(input) || i!==input.length-1 || p?.type!=="input_image" ||
+          typeof p.image_url!=="string" || !p.image_url.startsWith(prefix) || p.image_url.length>160*1024) return false;
+      url=p.image_url;
+      return smallPng(Buffer.from(p.image_url.slice(prefix.length),"base64"));
+    });
+  if (!Array.isArray(input) || !input.length || input.length>16 || input.at(-1)?.role!=="user" ||
+      !input.every(plain)) return false;
+  try {
+    const tree = allSegments(dir);
+    for (const [id,owner] of tree.threadOf) if (owner === thread && id !== owner) return false;
+    const file = uniqueSegmentFile(tree,thread,thread);
+    const stat = statSync(file);
+    if (!stat.isFile() || stat.size > 256*1024) return false;
+    let active = false, first = true, valid = true, messages=0, seen=false;
+    const end = readLines(file,0,stat.size,line=>{
+      if (!valid) return;
+      const {type,payload:p} = JSON.parse(line.toString("utf8"),(key,value)=>{
+        if (key==="type" && (value==="image_generation_call" || value==="output_image")) valid=false;
+        if (key==="image_url") {
+          if (!url || seen || value!==url) valid=false;
+          seen=true;
+        }
+        return value;
+      });
+      if (!valid) return;
+      if (first) {
+        valid = type==="session_meta" && p.id===thread && !p.history_base && !p.forked_from_id &&
+          !p.parent_thread_id && ["cli","vscode","desktop","appServer","app_server"].includes(p.source);
+        first = false;
+      } else if (type==="event_msg") {
+        if (p.type==="task_started") active = p.turn_id === turn;
+        if (p.type==="task_complete" || p.type==="turn_aborted") active = false;
+      } else if (type==="response_item") {
+        const item=input[messages++];
+        valid = p.type==="message" && p.role===item?.role && JSON.stringify(p.content)===JSON.stringify(item?.content);
+      } else if (type!=="turn_context") valid = false;
+    });
+    return valid && active && end===stat.size && seen===!!url && messages===input.length;
+  } catch { return false; }
+}
+
+// Never discover a general inheritance graph or decompress an archive
+// synchronously for a speculative socket. Bound both pages before parsing.
+export function readSocketFork(sessions: string, thread: string, parent: string) {
+  const tree = allSegments(sessions);
+  for (const [id,owner] of tree.threadOf) {
+    if ((owner === thread || owner === parent) && id !== owner) throw Error("paginated fork");
+  }
+  const childFile = uniqueSegmentFile(tree,thread,thread);
+  const parentFile = uniqueSegmentFile(tree,parent,parent);
+  const cap = 24 * 1024 ** 2;
+  const childSize = statSync(childFile).size;
+  const parentSize = statSync(parentFile).size;
+  if (childSize + parentSize > cap) throw Error("large fork");
+  const child = scanPage(childFile,Infinity,childSize);
+  const base = baseOf(child.records[0]);
+  if (!base || base.thread_id !== parent || child.records[0].payload.forked_from_id !== parent ||
+      child.records.length > 16_384 || child.parsedTo !== childSize) throw Error("unverified child");
+  verifyPage(child,thread,thread,Infinity,base,tree);
+  const from = scanPage(parentFile,base.end_byte_offset,parentSize);
+  if (baseOf(from.records[0]) || from.records.length > 16_384) throw Error("unverified parent");
+  verifyPage(from,parent,parent,base.end_byte_offset,null,tree);
+  return [...from.records.filter(r=>r.offset < base.end_byte_offset), ...child.records];
 }
 
 export function loadVerifiedThreadIndex(sessionsDir: string, threadId: string): ThreadIndex {

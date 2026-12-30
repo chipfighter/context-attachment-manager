@@ -18,9 +18,11 @@ import { imageSizesOf } from "./engine.ts";
 import { directOwner, nativeOwner } from "./native-boundary.ts";
 import { batchFingerprint, mayDisplayImage, rewriteWsPayload, stillReadable, stillSelected, textAnswer, type WsContext, type WsPrefix } from "./ws-input.ts";
 import type { WsAttempt } from "./ws-recovery.ts";
+import { forkItem, type ForkDigest } from "./ws-fork.ts";
 import { replayTarget, WS_INPUT_LIMIT as INPUT_LIMIT } from "./replay.ts";
 import { readLargeReplay } from "./request-reader.ts";
 import { withHistoryCache } from "./thread-index.ts";
+import { ActiveRollout } from "./active-rollout.ts";
 
 type Json = Record<string, any>;
 // The synthetic test launcher may supply a transform for its own fixtures.
@@ -31,7 +33,7 @@ type Json = Record<string, any>;
 // one verified tool output. It never separates parallel calls or frames.
 type TrialResult = boolean | { ends?: WeakSet<object>; batches?: WeakSet<object> };
 export type WsPreview = (body: Json, generated: WeakSet<object>, previous?: ToolImage) => TrialResult | Promise<TrialResult>;
-type Context = Omit<WsContext, "turnId" | "calls" | "generated" | "featureAfterTools"> & Omit<WsAttempt, "fallback"> & {
+type Context = Omit<WsContext, "turnId" | "calls" | "forkOutput" | "generated" | "featureAfterTools"> & Omit<WsAttempt, "fallback"> & {
   // Only isolated benchmarks override the normal grouping policy.
   transportTrial?: boolean;
   recovering?: () => boolean;
@@ -45,9 +47,10 @@ type Context = Omit<WsContext, "turnId" | "calls" | "generated" | "featureAfterT
   rebaseFirstImage?: boolean; guardToolImages?: boolean; preview?: WsPreview;
 };
 type ToolImage = { width: number; height: number; contentId: string };
-type Completion = { id: string; calls: string[]; prefix?: WsPrefix; lastImage?: ToolImage; audio?: AudioPrefix };
+type Completion = { id: string; calls: string[]; prefix?: WsPrefix; lastImage?: ToolImage; audio?: AudioPrefix; forkOutput?: ForkDigest };
 type Flight = { warmup: boolean; prefix?: WsPrefix; calls: Set<string>; message: boolean; id?: string; visual?: boolean; lastImage?: ToolImage; delivered?: () => void; usage?: RequestUsage; answer?:string;
   meter?: { inputSeq?: number; created?: boolean };
+  forkDone?: ForkDigest;
   audio?:Omit<WsAudioEdit,"raw"|"counts"|"commit"> & {commit?:()=>boolean; pending?:boolean; created?:boolean; doneCall?:string} };
 const id = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length < 512;
 
@@ -81,12 +84,15 @@ function historyCeiling(limit: number, trial?: boolean) {
 }
 
 export class WsTurn {
+  private readonly page = new ActiveRollout();
+  close() { this.page.close(); }
   private streamId?: string;
   private sentImages = false;
   private completed?: Completion;
   private flight?: Flight;
   private audioFailed = false;
   private audioIds = new Set<string>();
+  private forkIds?: Set<string>;
   private ctx: Context;
   constructor(ctx: Context) { this.ctx = ctx; }
 
@@ -118,25 +124,28 @@ export class WsTurn {
   }
 
   async prepare(data: Buffer) {
-    return withHistoryCache(() => this.prepareInput(data,false));
+    return withHistoryCache(() => this.prepareInput(data,false),this.page);
   }
 
   private async prepareInput(data: Buffer, price: boolean): Promise<{data:Buffer;stats:Json}> {
     if (this.audioFailed) throw new Refusal("audio requires HTTP");
     if (this.flight) throw Error("concurrent request");
     const base = Math.min(INPUT_LIMIT, requestLimit(true));
+    const fork = this.ctx.verifiedFork;
+    if (fork && (data.length > base || this.ctx.transportTrial)) throw new Refusal("fork requires HTTP");
     if (data.length > historyCeiling(base,this.ctx.transportTrial)) throw new Refusal("client request too large");
     const large = data.length > base ? readLargeReplay(data,this.ctx.sessionsDir,this.ctx.threadId,base) : undefined;
     const text = large?.text ?? data.toString("utf8");
-    const j = large?.json ?? JSON.parse(text);
+    const j = large?.json ?? (fork ? parseResponseObject(text) : JSON.parse(text));
     const meta = j?.client_metadata;
     if (j?.type !== "response.create" || !Array.isArray(j.input)) throw Error("unsupported request");
     if (meta?.thread_id !== this.ctx.threadId) throw new WsFailure("unsupported request", "frame-identity");
     if (hasUnsafeInteger(text)) throw Error("unsupported request");
-    const turn = meta["x-codex-turn-metadata"] ? JSON.parse(meta["x-codex-turn-metadata"]) : {};
+    const details = meta["x-codex-turn-metadata"];
+    const turn = details ? (fork ? parseResponseObject(details) : JSON.parse(details)) : {};
     if ([turn.thread_id, meta.session_id, turn.session_id].some(v => v != null && v !== this.ctx.threadId))
       throw new WsFailure("thread changed", "frame-identity");
-    if (turn.forked_from_thread_id || turn.parent_thread_id || turn.subagent_kind)
+    if (fork ? !fork.frame(meta, turn) : turn.forked_from_thread_id || turn.parent_thread_id || turn.subagent_kind)
       throw new WsFailure("thread changed", turn.forked_from_thread_id ? "frame-fork" : "frame-identity");
     this.checkStream(j.stream_id);
     const prev = this.completed;
@@ -151,12 +160,13 @@ export class WsTurn {
     if (!id(turnId) || !/^[\w.-]{1,128}$/.test(turnId) || (turn.turn_id && turn.turn_id !== turnId)) throw Error("missing turn");
     const delta = !!(j.previous_response_id && prev?.prefix);
     const nextTurn = delta && prev!.prefix!.turnId !== turnId;
+    if (fork && prev?.prefix && (!delta || nextTurn)) throw new Refusal("fork requires HTTP");
     if (large && delta) throw new Refusal("incremental request too large");
     // The CLI can link its first full input to the empty prewarm response.
     const warm = !!j.previous_response_id && !delta;
     const source = warm ? { ...j, previous_response_id: undefined } : j;
     const production = !this.ctx.transportTrial;
-    const direct = directOwner(this.ctx.threadId, meta, turnId) && directOwner(this.ctx.threadId, turn, turnId);
+    const direct = !fork && directOwner(this.ctx.threadId, meta, turnId) && directOwner(this.ctx.threadId, turn, turnId);
     if (!direct && delta && prev?.audio) throw new Refusal("audio requires HTTP");
     if (production && needsFullMedia(j.input)) throw new Refusal("media requires HTTP");
     // A tool receipt can look like ordinary text. Decide on the original
@@ -172,11 +182,12 @@ export class WsTurn {
     const warmBytes = warm ? Buffer.byteLength(JSON.stringify({ previous_response_id: j.previous_response_id })) - 1 : 0;
     let confirm: (() => void) | undefined;
     const ctx = { ...this.ctx, featureAfterTools: !this.ctx.rebaseFirstImage, generated, turnId, calls: delta ? prev?.calls : undefined,
-      native: this.ctx.native !== false && nativeOwner(this.ctx.threadId, meta, turnId) && nativeOwner(this.ctx.threadId, turn, turnId),
+      forkOutput: delta ? prev?.forkOutput : undefined,
+      native: !fork && this.ctx.native !== false && nativeOwner(this.ctx.threadId, meta, turnId) && nativeOwner(this.ctx.threadId, turn, turnId),
       fullLimit: fullLimit === undefined ? undefined : fullLimit - warmBytes,
       stageReplay: (save: () => void) => { confirm = save; },
       confirmedOnly, checkOmissions: large?.check.verify, replayLimit: production ? base : undefined };
-    if (!price && nativeOwner(this.ctx.threadId,meta,turnId) && nativeOwner(this.ctx.threadId,turn,turnId))
+    if (!fork && !price && nativeOwner(this.ctx.threadId,meta,turnId) && nativeOwner(this.ctx.threadId,turn,turnId))
       this.ctx.projectTurn?.(turnId);
     const rewrite = () => rewriteWsPayload(source, ctx, delta ? prev?.prefix : undefined);
     let out = rewrite();
@@ -314,7 +325,11 @@ export class WsTurn {
 
   private observeFrame(data: Buffer, defer?: (publish: () => void) => void): boolean {
     const f = this.flight;
-    const e = f?.audio ? parseResponseObject(data.toString("utf8")) : JSON.parse(data.toString("utf8"));
+    const fork = this.ctx.verifiedFork;
+    const e = f?.audio || fork ? parseResponseObject(data.toString("utf8")) : JSON.parse(data.toString("utf8"));
+    if (fork && (invalidResponseEvent(e) || (!f && e.type === "response.output_item.done") ||
+        (e.type === "response.completed" && (!f || !completedResponse(e.response) || !Array.isArray(e.response.output)))))
+      throw Error("unverified fork response");
     if (this.audioFailed || (!f && this.completed?.audio && e.type === "response.completed"))
       throw Error("stale audio response");
     if (!f) return false;
@@ -366,7 +381,13 @@ export class WsTurn {
       } else if ((e.type === "response.output_item.added" && (e.item?.type !== "message" || e.item.role !== "assistant")) ||
           e.type === "response.failed" || e.type === "response.incomplete" || e.type === "error") delete f.prefix.text;
     }
-    if (e.type === "response.output_item.done") item(e.item);
+    if (e.type === "response.output_item.done") {
+      if (fork) {
+        if (e.output_index != null && e.output_index !== (f.forkDone?.count ?? 0)) throw Error("out of order fork output");
+        f.forkDone = forkItem(f.forkDone, e.item);
+      }
+      item(e.item);
+    }
     if (e.type === "response.completed") {
       const r = e.response;
       if (!id(r?.id) || (f.id && f.id !== r.id) || (r.status && r.status !== "completed")) throw Error("invalid completion");
@@ -381,6 +402,19 @@ export class WsTurn {
         f.audio.pending = true;
       }
       if (Array.isArray(r.output)) r.output.forEach(item);
+      let forkOutput: ForkDigest | undefined;
+      if (fork) {
+        const seen = this.forkIds ??= new Set<string>();
+        const key = createHash("sha256").update(r.id).digest("hex");
+        if (seen.has(key) || seen.size >= 512) throw Error("stale fork response");
+        seen.add(key);
+        for (const value of r.output) forkOutput = forkItem(forkOutput, value);
+        if (f.forkDone && (f.forkDone.count !== forkOutput?.count || f.forkDone.digest !== forkOutput.digest))
+          throw Error("changed fork output");
+        const calls = r.output.filter((v: Json) => v.type === "function_call" || v.type === "custom_tool_call");
+        if (calls.length !== f.calls.size || new Set(calls.map((v: Json) => v.call_id)).size !== calls.length)
+          throw Error("unverified fork calls");
+      }
       if (f.prefix?.text && !f.calls.size && f.message && r.status === "completed" && Array.isArray(r.output) &&
           r.output.length === 1) {
         const answer = textAnswer(r.output[0]);
@@ -399,7 +433,7 @@ export class WsTurn {
         }
         f.delivered?.();
         if (f.prefix && !this.completed?.prefix) this.ctx.recovered?.();
-        this.completed = { id: responseId, calls: [...f.calls], prefix: f.prefix, lastImage: f.lastImage, audio: f.audio?.next };
+        this.completed = { id: responseId, calls: [...f.calls], prefix: f.prefix, lastImage: f.lastImage, audio: f.audio?.next, forkOutput };
         this.flight = undefined;
         if (f.usage) this.ctx.onUsage?.(f.usage);
       };
@@ -487,7 +521,7 @@ export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: 
   };
   const start = (negotiated: ReturnType<typeof negotiation>) => {
     const decoder = new WsDecoder({ ...negotiated.client,
-      maxBytes: historyCeiling(negotiated.client.maxBytes,ctx.transportTrial) });
+      maxBytes: ctx.verifiedFork ? negotiated.client.maxBytes : historyCeiling(negotiated.client.maxBytes,ctx.transportTrial) });
     down = new WsDecoder(negotiated.server);
     const forward = async (stream: Transform, chunk: Buffer) => {
       const messages = await decoder.pushAsync(chunk);
@@ -562,7 +596,10 @@ export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: 
         for (const m of down!.push(chunk)) {
           if (m.opcode === 8) { passthrough = true; cannotExtend = true; break; }
           if (m.opcode === 1 && turn.observe(m.data, pending && (publish => pending.set(chunk,publish)))) closePending = true;
-          if (m.opcode === 2) turn.invalidateAudio();
+          if (m.opcode === 2) {
+            if (ctx.verifiedFork) throw Error("binary fork response");
+            turn.invalidateAudio();
+          }
         }
       } catch {
         ctx.fallback();
@@ -583,7 +620,8 @@ export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: 
     } catch (e) { done(e as Error); }
   }});
   response.on("error", stop);
-  client.once("close", () => { turn.invalidateAudio(); up?.destroy(); response.destroy(); });
+  client.once("close", () => { turn.close(); turn.invalidateAudio(); up?.destroy(); response.destroy(); });
+  socket.once("close", () => turn.close());
   if (pending) {
     const sink = new Writable({
       write(chunk: Buffer, _, done) {

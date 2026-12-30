@@ -10,11 +10,12 @@ import { after, test } from "node:test";
 const home = mkdtempSync(join(tmpdir(), "cam-ws-"));
 after(() => rmSync(home, { recursive: true, force: true }));
 Object.assign(process.env, { HOME: home, USERPROFILE: home, CAM_DATA_DIR: join(home, "data"), CODEX_HOME: join(home, "codex") });
-const { requestIdentity } = await import("../plugin/src/adapters/codex/engine.ts");
+const { requestIdentity, rewriteBody } = await import("../plugin/src/adapters/codex/engine.ts");
 const { managedThread, wsUpgrade } = await import("../plugin/src/adapters/codex/ws-input.ts");
 const { WsRecovery } = await import("../plugin/src/adapters/codex/ws-recovery.ts");
-const { manageSocket } = await import("../plugin/src/adapters/codex/ws.ts");
-const { wsFrame } = await import("../plugin/src/core/engine/ws-frames.ts");
+const { manageSocket, WsTurn } = await import("../plugin/src/adapters/codex/ws.ts");
+const { wsFrame, WsDecoder } = await import("../plugin/src/core/engine/ws-frames.ts");
+const { encodePngRgba } = await import("../plugin/src/core/thumbnail.ts");
 const { writeSelection } = await import("../plugin/src/core/selection.ts");
 
 const threadId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
@@ -46,7 +47,7 @@ function fixture() {
       sessionsDir, dir, official: true, recovering: () => false, open: thread => recovery.open(thread), ...options,
     });
   }
-  return { threadId, sessionsDir, dir, history, append, upgrade, select };
+  return { threadId, sessionsDir, dir, history, append, upgrade, select, file };
 }
 
 test("the upgrade reports only the blocking gate, without consuming a later one-shot retry", () => {
@@ -178,4 +179,230 @@ test("unrecognized response is preserved and reported separately from a rejected
   assert.deepEqual(await forwarded, [raw]);
   assert.deepEqual(await fallback, [{ frame: "observe-fallback", reason: "unsupported response" }]);
   assert.deepEqual(f.upgrade(), { wsReason: "retry-blocked" });
+});
+
+const parent = "11111111-2222-3333-4444-555555555555";
+const forkMeta = { forked_from_thread_id: parent };
+const metaKey = "x-codex-turn-metadata";
+const forkRequest = { ...request, client_metadata: { ...request.client_metadata, [metaKey]: JSON.stringify(forkMeta) } };
+function syntheticImage() {
+  const pixels = Buffer.alloc(256 * 256 * 4);
+  let value = 8;
+  for (let i = 0; i < pixels.length; i++) {
+    value = (Math.imul(value, 1664525) + 1013904223) >>> 0;
+    pixels[i] = i % 4 === 3 ? 255 : value >>> 24;
+  }
+  return { type: "input_image", image_url: "data:image/png;base64," + encodePngRgba(256, 256, pixels).toString("base64") };
+}
+const photo = syntheticImage();
+const first = { ...user, id: "private-upload", content: [{ type: "input_text", text: "draft" }, photo] };
+const firstRequest = { ...forkRequest, input: [first, user] };
+
+function forkFixture({ child, cutoff = 0, current = user, priorTurn = "parent-turn", permissions = [], task } = {}) {
+  const f = fixture();
+  const record = (type, payload) => JSON.stringify({ type, payload }) + "\n";
+  const inherited = record("session_meta", { id: parent, source: "cli" }) +
+    record("event_msg", { type: "task_started", turn_id: priorTurn }) +
+    record("response_item", first);
+  writeFileSync(f.file.replace(threadId, parent), inherited + record("response_item",
+    { ...user, content: [{ type: "input_text", text: "outside-cutoff" }] }));
+  f.append("session_meta", { id: threadId, source: "vscode", forked_from_id: parent,
+    history_base: { thread_id: parent, end_byte_offset: Buffer.byteLength(inherited) + cutoff, end_ordinal_exclusive: 3 },
+    ...child });
+  f.append("event_msg", { type: "task_started", turn_id: turnId, ...task });
+  f.append("turn_context", { turn_id: turnId, disabled_plugin_ids: permissions });
+  f.append("response_item", current);
+  return { ...f, upgrade: (meta = forkMeta, headers, options = { allowFork: true }) => f.upgrade(meta, headers, options) };
+}
+
+test("fork discovery is opt-in, with a real inherited cut and an independent automatic selection", () => {
+  const f = forkFixture();
+  assert.equal(managedThread(f.sessionsDir, threadId), false);
+  assert.equal(f.upgrade(forkMeta, {}, {}).wsReason, "metadata-fork");
+  assert.equal(f.upgrade(forkMeta, {}, { allowFork: "true" }).wsReason, "metadata-fork");
+  assert.ok(f.upgrade().attempt.verifiedFork);
+  assert.equal(f.upgrade({}).wsReason, "rollout-fork");
+  assert.ok(!fixture().upgrade(forkMeta, {}, { allowFork: true }).attempt); // no rollout, possible side chat
+  for (const [meta, headers] of [
+    [{ forked_from_thread_id: threadId }], [{ ...forkMeta, agent_path: "/child" }],
+    [forkMeta, { "x-openai-subagent": "child" }], [forkMeta, { "x-codex-parent-thread-id": parent }],
+  ]) assert.ok(!f.upgrade(meta, headers).attempt);
+  for (const child of [{ forked_from_id: threadId }, { source: "exec" }, { source: { subagent: {} } },
+    { agent_path: "/child" }, { history_base: null }]) assert.ok(!forkFixture({ child }).upgrade().attempt);
+  assert.ok(!forkFixture({ cutoff: -1 }).upgrade().attempt);
+  for (const field of ["unchecked", "pinned"]) {
+    writeSelection({ threadId, auto: true, unchecked: {}, [field]: { image: { id: "IMG-001", at: "time" } } }, f.dir);
+    assert.ok(!f.upgrade().attempt);
+  }
+  f.select(false);
+  assert.ok(!f.upgrade().attempt);
+});
+
+const tool = n => ({ type: "function_call", name: "tool", arguments: "{}", call_id: "call-" + n });
+const result = n => ({ type: "function_call_output", call_id: "call-" + n,
+  output: n % 2 ? "private-" + n : [{ type: "input_text", text: "private-" + n }] });
+
+test("fork tool chain matches every full HTTP rewrite without repeating the inherited image", { timeout: 5000 }, async t => {
+  let elevated = 0;
+  const unexpected = () => { elevated++; };
+  const f = forkFixture();
+  const b = bridge(t, { ...f, native: true, projectTurn: unexpected, audioHttp: unexpected,
+    audioWs: unexpected, handoff: unexpected });
+  const decoder = new WsDecoder({ masked: true, deflate: false, maxBytes: 1024 * 1024 });
+  const input = [...firstRequest.input], visible = [];
+  let fullBytes = 0, wsBytes = 0;
+  for (let step = 0; step <= 5; step++) {
+    if (step) {
+      const call = tool(step);
+      b.complete("r" + step, [call]);
+      for (const item of [call, result(step)]) {
+        f.append("response_item", item);
+        input.push(item);
+      }
+      visible.push(call);
+    }
+    const raw = Buffer.from(JSON.stringify({ input }));
+    fullBytes += raw.length;
+    const http = rewriteBody(raw, undefined, threadId, f.sessionsDir, f.dir, turnId, parent);
+    assert.equal(http.report.replaced.length, 1);
+    const frame = step ? { ...forkRequest, input: [result(step)], previous_response_id: "r" + step } : firstRequest;
+    const row = await b.send(frame);
+    assert.equal(row.frame, "input", JSON.stringify(row));
+    assert.equal(row.delta, !!step);
+    assert.equal(row.wireImages, 0);
+    wsBytes += row.decodedBytes;
+    const wire = decoder.push(b.writes[step])[0].data.toString();
+    assert.doesNotMatch(wire, /outside-cutoff|data:image/);
+    visible.push(...JSON.parse(wire).input);
+    assert.deepEqual(visible, JSON.parse(http.body).input);
+  }
+  assert.equal(elevated, 0);
+  // The proxy separates the occurrence-size map for local panel statistics.
+  assert.deepEqual(b.rows[0].imageSizes, { "private-upload#0": photo.image_url.split(",")[1].length });
+  assert.doesNotMatch(JSON.stringify(b.rows.map(({ imageSizes, ...log }) => log)), /private-|11111111-2222/);
+  assert.ok(wsBytes * 5 < fullBytes);
+  t.diagnostic(`6 uncompressed JSON bodies, full HTTP=${fullBytes} B, WS=${wsBytes} B including client metadata`);
+});
+
+test("fork refuses incomplete first replays, current media and conflicting identity before writing", { timeout: 5000 }, async t => {
+  const withImage = { ...first, id: "new-image" };
+  for (const [options, frame] of [
+    [{ priorTurn: turnId }, firstRequest],
+    [{ permissions: ["codex-attachment-manager"] }, firstRequest],
+    [{ task: { thread_id: parent } }, firstRequest],
+    [{ task: { turn_attribution: { subagent_kind: "child" } } }, firstRequest],
+    [{ task: { turn_attribution: { turn_id: "prior" } } }, firstRequest],
+    [{}, { ...firstRequest, input: [{ type: "additional_tools", role: "developer" }, ...firstRequest.input] }],
+    [{ current: withImage }, { ...firstRequest, input: [first, withImage] }],
+    [{}, forkRequest], [{}, request],
+    [{}, { ...firstRequest, client_metadata: { ...forkRequest.client_metadata, parent_thread_id: parent } }],
+    [{}, { ...firstRequest, client_metadata: { ...forkRequest.client_metadata,
+      [metaKey]: JSON.stringify({ forked_from_thread_id: threadId }) } }],
+  ]) {
+    const b = bridge(t, forkFixture(options));
+    assert.equal((await b.send(frame)).frame, "fallback");
+    assert.equal(b.writes.length, 0);
+  }
+});
+
+test("a fork cannot extend across a boundary, a changed selection, result, or response", { timeout: 5000 }, async t => {
+  for (const change of ["disable", "compact", "off", "turn", "new", "text", "image", "response", "repeat"]) {
+    const f = forkFixture(), b = bridge(t, f);
+    assert.equal((await b.send(firstRequest)).frame, "input");
+    b.complete("r1", [tool(1)]);
+    f.append("response_item", tool(1));
+    const output = change === "image" ? { ...result(1), output: [photo] } : result(1);
+    f.append("response_item", output);
+    if (change === "disable") f.append("turn_context", { turn_id: turnId, disabled_plugin_ids: ["codex-attachment-manager"] });
+    if (change === "compact") f.append("compacted", { replacement_history: [] });
+    if (change === "off") f.select(false);
+    if (change === "turn") f.append("event_msg", { type: "task_started", turn_id: "next" });
+    const input = change === "text" ? [{ ...output, output: "changed" }] : [output];
+    const frame = { ...forkRequest, previous_response_id: change === "response" ? "wrong" : "r1", input };
+    if (change === "new") frame.client_metadata = { ...frame.client_metadata, turn_id: "next" };
+    assert.equal((await b.send(change === "repeat" ? firstRequest : frame)).frame, "fallback", change);
+    assert.equal(b.writes.length, 1, change);
+  }
+});
+
+test("a malformed completion cannot grant a fork another tool step", { timeout: 3000 }, async t => {
+  const f = forkFixture(), b = bridge(t, f);
+  assert.equal((await b.send(firstRequest)).frame, "input");
+  const fallback = once(b.logs, "row");
+  b.complete("r1", [tool(1), tool(1)]);
+  assert.deepEqual(await fallback, [{ frame: "observe-fallback", reason: "unsupported response" }]);
+  assert.equal(b.writes.length, 1);
+  assert.equal(f.upgrade().wsReason, "retry-blocked");
+});
+
+const deltaFor = n => ({ ...forkRequest, input: [result(n)], previous_response_id: "r" + n });
+const commentary = { type: "message", role: "assistant", phase: "commentary",
+  content: [{ type: "output_text", text: "private-comment" }] };
+const reasoning = { type: "reasoning", id: "item1", summary: [] };
+const encode = value => Buffer.from(JSON.stringify(value));
+const done = (item, output_index) => ({ type: "response.output_item.done", item, output_index });
+
+test("the entire ordered fork output, including arguments, must match the rollout before a delta", { timeout: 8000 }, async t => {
+  const original = [reasoning, commentary, tool(1)];
+  const reordered = { call_id: "call-1", arguments: "{}", name: "tool", type: "function_call" };
+  for (const [description, rows] of [
+    ["key order", [reasoning, commentary, reordered]],
+    ["changed argument", [reasoning, commentary, { ...tool(1), arguments: '{"x":1}' }]],
+    ["extra commentary", [...original, commentary]],
+    ["additional reasoning", [reasoning, ...original]],
+    ["missing item", [commentary, tool(1)]],
+    ["reordered", [commentary, reasoning, tool(1)]],
+    ["changed summary", [{ ...reasoning, summary: ["other"] }, commentary, tool(1)]],
+  ]) {
+    const f = forkFixture(), b = bridge(t, f);
+    assert.equal((await b.send(firstRequest)).frame, "input");
+    original.forEach((item, i) => b.server.push(wsFrame(1, encode(done(item, i)), { masked: false })));
+    b.complete("r1", original);
+    for (const row of [...rows, result(1)]) f.append("response_item", row);
+    const valid = description === "key order";
+    assert.equal((await b.send(deltaFor(1))).frame, valid ? "input" : "fallback", description);
+    assert.equal(b.writes.length, valid ? 2 : 1, description);
+  }
+});
+
+test("a fork cannot extend contradictory done events, a reused old response ID or binary output", { timeout: 5000 }, async t => {
+  for (const mode of ["done", "reused", "binary"]) {
+    const f = forkFixture(), b = bridge(t, f);
+    assert.equal((await b.send(firstRequest)).frame, "input");
+    if (mode === "reused") for (const n of [1, 2]) {
+      b.complete("r" + n, [tool(n)]);
+      for (const row of [tool(n), result(n)]) f.append("response_item", row);
+      assert.equal((await b.send(deltaFor(n))).frame, "input");
+    }
+    const fallback = once(b.logs, "row");
+    if (mode === "done") b.server.push(wsFrame(1, encode(done({ ...tool(1), arguments: '{"x":2}' }, 0)), { masked: false }));
+    if (mode === "binary") b.server.push(wsFrame(2, Buffer.from("payload"), { masked: false }));
+    else b.complete("r1", [tool(mode === "reused" ? 3 : 1)]);
+    assert.deepEqual(await fallback, [{ frame: "observe-fallback", reason: "unsupported response" }]);
+    assert.equal(b.writes.length, mode === "reused" ? 3 : 1);
+    assert.equal(f.upgrade().wsReason, "retry-blocked");
+  }
+});
+
+test("a fork rechecks the rollout both while waiting for a result and immediately before forwarding", { timeout: 5000 }, async t => {
+  for (const duringWait of [true, false]) {
+    const f = forkFixture();
+    const turn = new WsTurn({ ...f, ...f.upgrade().attempt });
+    t.after(() => turn.close());
+    await turn.prepare(encode(firstRequest));
+    turn.checkSelection();
+    turn.observe(encode({ type: "response.completed", response: { id: "r1", status: "completed", output: [tool(1)] } }));
+    f.append("response_item", tool(1));
+    if (duringWait) {
+      const step = turn.prepare(encode(deltaFor(1)));
+      f.append("response_item", commentary);
+      f.append("response_item", result(1));
+      await assert.rejects(step, /unverified fork results/);
+    } else {
+      f.append("response_item", result(1));
+      await turn.prepare(encode(deltaFor(1)));
+      f.append("response_item", commentary);
+      assert.throws(() => turn.checkSelection(), /selection changed/);
+    }
+  }
 });

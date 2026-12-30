@@ -1,8 +1,8 @@
 // For long screenshot histories, delay reading history until the first 16 MiB of inline URL text.
 // Reuse only byte-identical base64, never a positional match or just a pixel hash.
 // An unrecorded image stays in this request. No conversation fragments are spooled to disk.
-import { randomUUID } from "node:crypto";
-import { imageDigest, rememberImageDigest, type ImageDigest } from "../../core/images.ts";
+import { createHash, randomUUID } from "node:crypto";
+import { imageDigest, imageSize, rememberImageDigest, type ImageDigest } from "../../core/images.ts";
 import { lazyImageUrls, sideChatOrigin, verifiedImages, type ThreadIndex } from "./thread-index.ts";
 import type { ImageRef } from "../protocols/openai-responses/images.ts";
 import type { Replacement } from "../../core/plan.ts";
@@ -87,6 +87,32 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
   let escaped = false;
   let afterKey = false;
   let inUrl = false;
+  // A large, plain data URL is already split by the decoder. Hash the parts
+  // without constructing a second contiguous JS string for an omitted image.
+  let pieces: string[] | undefined;
+
+  function plainUrl(parts: string[]) {
+    const match = /^"data:(image\/[\w.+-]{1,80});base64,/.exec(parts[0]);
+    if (!match || parts.some(p => /[^\x20-\x7e]|\\/.test(p))) return;
+    const mime = match[1], hash = createHash("sha256");
+    let base64Chars = 0, header = "";
+    for (let i=0; i<parts.length; i++) {
+      const body = i ? parts[i] : parts[0].slice(match[0].length);
+      base64Chars += body.length;
+      hash.update(body,"latin1");
+      if (header.length < 96*1024) header += body.slice(0,96*1024-header.length);
+    }
+    const size = imageSize(Buffer.from(header,"base64"));
+    const digest = { contentId:hash.digest("hex"), base64Chars, mime, width:size?.width ?? null, height:size?.height ?? null };
+    const length = match[0].length - 1 + base64Chars;
+    return register(digest,mime,length,length,()=>{
+      const bytes = Buffer.allocUnsafe(length);
+      let at=0;
+      for (let i=0; i<parts.length; i++) at+=bytes.write(i ? parts[i] : parts[0].slice(1),at,"latin1");
+      if (at !== length) throw Error("incomplete image URL");
+      return () => bytes.toString("latin1");
+    });
+  }
 
   function defer(raw: string): string {
     if (raw.length < 4096) return raw;
@@ -100,7 +126,12 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
     // A short V8 slice can otherwise keep the whole base64 string alive.
     const mime = Buffer.from(match[1]).toString();
     const digest = imageDigest({}, url.slice(match[0].length), mime);
-    urlChars += url.length;
+    const urlBytes = plainAscii ? url.length : escapedUrl ? Buffer.byteLength(JSON.stringify(url)) - 2 : Buffer.byteLength(url);
+    return register(digest,mime,url.length,urlBytes,()=>keepUrl(url, plainAscii));
+  }
+
+  function register(digest: ImageDigest, mime: string, chars: number, urlBytes: number, keep: () => () => string) {
+    urlChars += chars;
     if (!stored && (knownLarge || urlChars > 16 * 1024 ** 2)) {
       stored = storedUrls(sessionsDir, sideChatOrigin(threadId, forkedFrom, sessionsDir) ?? threadId);
       // Check the buffered prefix once, without replacing its in-memory
@@ -114,8 +145,7 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
     const found = stored?.get(digest.contentId);
     const key = nonce + images.size;
     if (trackHistory && found) historyBytes+=digest.base64Chars;
-    const urlBytes = plainAscii ? url.length : escapedUrl ? Buffer.byteLength(JSON.stringify(url)) - 2 : Buffer.byteLength(url);
-    images.set(key, { digest, read: found ? fromRollout(found, mime) : keepUrl(url, plainAscii), stored:!!found, urlBytes });
+    images.set(key, { digest, read: found ? fromRollout(found, mime) : keep(), stored:!!found, urlBytes });
     return JSON.stringify(key);
   }
 
@@ -126,8 +156,28 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
     // Interior chunks of large strings have no boundaries to scan. Colons
     // inside strings never count as members, even when tracking history.
     if (literal && !escaped && !chunk.includes('"') && !chunk.includes("\\")) {
-      literal += chunk;
+      if (inUrl && chunk.length >= 4096 && (pieces || literal.startsWith('"data:image/'))) {
+        (pieces ??= [literal]).push(chunk);
+      } else if (pieces) {
+        literal = pieces.join("") + chunk;
+        pieces = undefined;
+      } else literal += chunk;
       return;
+    }
+    if (pieces) {
+      const parts = pieces;
+      pieces = undefined;
+      const quote = chunk.indexOf('"');
+      if (quote >= 0 && !chunk.slice(0,quote).includes("\\")) {
+        parts.push(chunk.slice(0,quote));
+        const key = plainUrl(parts);
+        if (key) {
+          text += key;
+          literal = "";
+          afterKey = inUrl = false;
+          chunk = chunk.slice(quote+1);
+        } else { parts.pop(); literal = parts.join(""); }
+      } else literal = parts.join("");
     }
     // A URL's first/last fragment may share a two-byte V8 string with
     // surrounding Unicode text. Detach just that ASCII fragment so joining

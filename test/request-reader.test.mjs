@@ -79,6 +79,25 @@ test("raw controls, broken escapes, invalid UTF-8 and malformed structure stay i
   assert.throws(() => read(invalid, head.length + 1), { code: "ERR_ENCODING_INVALID_ENCODED_DATA" });
 });
 
+test("segmented data URLs preserve mixed scripts, escaped tails and byte-exact image identities",()=>{
+  const base = "/A+Q".repeat(68*1024);
+  for (const tail of ["", "字", "🍵", '"', "\\", "\u001f", "\\é", "end"]) {
+    const url=prefix+base+tail;
+    const part={type:"input_image",image_url:url,detail:"high"};
+    const json=JSON.stringify({input:[{...message,content:[part,{type:"input_text",text:"下一张"},image]}]});
+    for (const step of [4096,8101,32768,65536,250000]) {
+      const parsed=read(json,step);
+      assert.equal(replayItemBytes(parsed.json),Buffer.byteLength(json));
+      assert.equal(JSON.stringify(parsed.json),json);
+      assert.equal(knownImageDigest(parsed.json.input[0].content[0]).contentId,
+        createHash("sha256").update(base+tail).digest("hex"));
+    }
+  }
+  const start='{"type":"input_image","image_url":"'+prefix+base;
+  for (const malformed of ["\u0000","\u000b","\\q","\\u0Z00"]) assert.throws(()=>read(start+malformed+'"}',8192),SyntaxError);
+  assert.throws(()=>read(start,8192),/incomplete/);
+});
+
 test("history credit still requires a unique, verified omitted occurrence in the same thread", t => {
   const dir = mkdtempSync(join(tmpdir(), "cam-reader-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

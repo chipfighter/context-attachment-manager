@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { hasUnsafeInteger } from "../../core/engine/transport.ts";
+import { parseResponseObject } from "../../core/engine/response-usage.ts";
 import { knownImageDigest } from "../../core/images.ts";
 import type { CheckOmissions } from "./request-reader.ts";
 import { inTurnOut, KEEP_IN_TURN } from "../../core/session.ts";
@@ -13,6 +14,7 @@ import { rewriteItems } from "../protocols/openai-responses/rewrite.ts";
 import { isUserThread } from "./binding.ts";
 import { currentAlias, rewriteIndexedInput, type RequestIdentity } from "./engine.ts";
 import type { WsAttempt } from "./ws-recovery.ts";
+import { forkInput, forkMatches, forkResults, forkSelection, verifyFork, type ForkDigest, type VerifiedFork } from "./ws-fork.ts";
 import { pureGeneration } from "./generated.ts";
 import { changesReaderTools, liveReader } from "./history-readers.ts";
 import { currentLang } from "./language.ts";
@@ -25,6 +27,8 @@ import { buildIndex, readVerifiedThreadHistory, sessionMetaOf, type Parsed, type
 type Json = Record<string, any>;
 export type WsContext = {
   threadId: string; turnId: string; sessionsDir: string; dir: string;
+  verifiedFork?: VerifiedFork;
+  forkOutput?: ForkDigest;
   // A conflicting socket or frame identity disables native reader policies.
   native?: boolean;
   calls?: readonly string[];
@@ -43,6 +47,7 @@ export type WsContext = {
   generated?: WeakSet<object>;
 };
 export type WsPrefix = {
+  forkRange?: { start: number; proof: ForkDigest };
   threadId: string; turnId: string; selection: string; features: boolean; sharedInstructions: boolean;
   through: number; attemptedImage: boolean; screenshots: string[][]; retired: number; imageChain: string;
   replayBytes: number; fixedBytes: number;
@@ -72,7 +77,13 @@ export function batchFingerprint({ threadId, turnId, selection, through, screens
 function sameHistory(prefix: WsPrefix, history: Parsed[]) {
   return history.length >= prefix.through && prefix.pages.every(({ at, record }) => record.deref() === history[at]);
 }
-export function stillSelected(ctx: Pick<WsContext, "threadId" | "sessionsDir" | "dir">, prefix: WsPrefix) {
+export function stillSelected(ctx: Pick<WsContext, "threadId" | "sessionsDir" | "dir" | "verifiedFork">, prefix: WsPrefix) {
+  if (ctx.verifiedFork) {
+    const history = ctx.verifiedFork.read();
+    if (!sameHistory(prefix, history) || !ctx.verifiedFork.history(history, prefix.turnId, prefix.through)) return false;
+    const range = prefix.forkRange;
+    if (range && !forkMatches(history.slice(range.start, prefix.through), range.proof)) return false;
+  }
   return prefix.selection === fingerprint(effectiveSelection(ctx.threadId, ctx.sessionsDir, ctx.dir));
 }
 const call = (item: Json) => item.type === "function_call" || item.type === "custom_tool_call";
@@ -302,8 +313,9 @@ export function managedThread(sessionsDir: string, threadId: string): boolean | 
 // and must still be verified before forwarding the first non-empty input.
 export function wsUpgrade(req: Pick<IncomingMessage, "method" | "headers">, identity: RequestIdentity, gate: {
   official: boolean; sessionsDir: string; dir: string;
+  allowFork?: boolean;
   recovering: () => boolean; open: (thread: string) => WsAttempt | undefined;
-}): { attempt?: WsAttempt; wsReason?: string } {
+}): { attempt?: WsAttempt & { verifiedFork?: VerifiedFork }; wsReason?: string } {
   if (gate.recovering()) return { wsReason: "recovery" };
   const { threadId: thread, parentThreadId, forkedFrom, subagentKind } = identity;
   if (!thread) return { wsReason: "missing-identity" };
@@ -313,16 +325,27 @@ export function wsUpgrade(req: Pick<IncomingMessage, "method" | "headers">, iden
       headers.upgrade?.toLowerCase() !== "websocket" || typeof headers["sec-websocket-key"] !== "string")
     return { wsReason: "unsupported-upgrade" };
   if (parentThreadId) return { wsReason: "parent-thread" };
-  if (forkedFrom) return { wsReason: "metadata-fork" };
+  if (forkedFrom && gate.allowFork !== true) return { wsReason: "metadata-fork" };
   if (subagentKind) return { wsReason: "subagent" };
   try {
-    const meta = JSON.parse(String(headers["x-codex-turn-metadata"]));
+    const raw = String(headers["x-codex-turn-metadata"]);
+    const meta = forkedFrom ? parseResponseObject(raw) : JSON.parse(raw);
     if (![meta.session_id, headers["thread-id"]].every(v => v == null || v === thread))
       return { wsReason: "conflicting-identity" };
-    const status = threadStatus(gate.sessionsDir, thread);
-    if (status && status !== "main") return { wsReason: status };
-    if (effectiveSelection(thread, gate.sessionsDir, gate.dir).auto !== true) return { wsReason: "auto-off" };
+    let verifiedFork: VerifiedFork | undefined;
+    if (forkedFrom) {
+      if (headers["x-openai-subagent"] != null || headers["x-codex-parent-thread-id"] != null)
+        return { wsReason: "metadata-fork" };
+      verifiedFork = verifyFork(gate.sessionsDir, thread, forkedFrom, meta);
+      if (!verifiedFork) return { wsReason: "rollout-fork" };
+    } else {
+      const status = threadStatus(gate.sessionsDir, thread);
+      if (status && status !== "main") return { wsReason: status };
+    }
+    const saved = effectiveSelection(thread, gate.sessionsDir, gate.dir);
+    if (saved.auto !== true || (verifiedFork && !forkSelection(saved, thread))) return { wsReason: "auto-off" };
     const attempt = gate.open(thread);
+    if (attempt && verifiedFork) return { attempt: { ...attempt, verifiedFork } };
     return attempt ? { attempt } : { wsReason: "retry-blocked" };
   } catch { return { wsReason: "unverified" }; }
 }
@@ -471,14 +494,20 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
     (previous.turnId !== turnId && (!previous.text?.answer || ctx.calls?.length !== 0)) ||
     typeof json.previous_response_id !== "string" || !json.previous_response_id))) return reject("unverified prefix");
   try {
-    const main = threadStatus(sessionsDir, threadId);
-    if (main === undefined) return pending();
-    if (main !== "main") return { ...reject("unsupported thread"), wsReason: main };
+    const fork = ctx.verifiedFork;
+    if (!fork) {
+      const main = threadStatus(sessionsDir, threadId);
+      if (main === undefined) return pending();
+      if (main !== "main") return { ...reject("unsupported thread"), wsReason: main };
+    }
     const saved = effectiveSelection(threadId, sessionsDir, dir);
-    if (saved.threadId !== threadId || saved.auto !== true) return reject("automatic selection required");
+    if (saved.threadId !== threadId || saved.auto !== true || (fork && !forkSelection(saved, threadId)))
+      return reject("automatic selection required");
     const selection = fingerprint(saved);
     if (delta && previous?.selection !== selection) return reject("selection changed");
-    const history = readVerifiedThreadHistory(sessionsDir, threadId);
+    const history = fork ? fork.read() : readVerifiedThreadHistory(sessionsDir, threadId);
+    if (fork && (!fork.history(history, turnId) || (delta && previous?.turnId !== turnId)))
+      return reject("unverified fork history");
     const prefix = { threadId, turnId, selection };
     if (!delta) {
       const index = requestIndex(threadId, history, input, turnId);
@@ -493,15 +522,19 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
       const through = suffixEnd(history, anchor, input, end, turnId);
       if (through < 0) return reject("unverified request suffix");
       if (!through || index.turnNumbers.get(turnId) !== index.turns) return pending();
+      if (fork && (input.some(item => item.type === "additional_tools") ||
+          !fork.history(history, turnId, through) || !forkInput(input, index.items!) ||
+          index.requestTurn.disabled == null || index.readerDisabled)) return reject("unverified fork input");
       const next = { ...json };
       const { changed, report } = rewriteIndexedInput(next, index, saved, sessionsDir, turnId, null, {
-        nativeDir: ctx.native === false ? undefined : dir, readerDir: dir,
-        featureAfterTools: ctx.featureAfterTools, checkOmissions: ctx.checkOmissions, budget: ctx.fullLimit && ctx.stageReplay
+        nativeDir: fork || ctx.native === false ? undefined : dir, readerDir: fork ? undefined : dir,
+        featureAfterTools: fork ? undefined : ctx.featureAfterTools, checkOmissions: ctx.checkOmissions, budget: !fork && ctx.fullLimit && ctx.stageReplay
           ? { dir, limit: ctx.fullLimit, group: "ws", stage: ctx.stageReplay, confirmedOnly: ctx.confirmedOnly } : undefined });
       if (report.skipped === "full replay exceeds limit") return reject(report.skipped);
       if (report.skipped || report.historyUnavailable || !report.auto) return reject("full rewrite failed");
       if (report.images !== imageCount(input)) return reject("unsupported image");
       if (report.unknown) return pending();
+      if (fork && (imageCount(next.input) || report.compacted)) return reject("fork media requires HTTP");
       const pinned = canonicalSelection(index, saved).pinned ?? {};
       const refs=findImages(input);
       const {batch} = screens(index, input, pinned, refs);
@@ -523,7 +556,7 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
       const attemptedImage = index.items!.slice(index.requestTurn.start).some(mayDisplayImage);
       let text:WsPrefix["text"];
       const initial=(v:Json,i:number)=>plainMessage(v) || (i===0 && v.type==="additional_tools" && v.role==="developer");
-      if (!changed && !report.images && !index.compaction && !index.images.length && !index.copies.size &&
+      if (!fork && !changed && !report.images && !index.compaction && !index.images.length && !index.copies.size &&
           !saved.inheritedFrom && index.turns===1 && through<=128 && end>0 &&
           input.slice(0,end).every(initial) && index.items!.every(initial)) {
         const context=history.slice(0,through).findLast(r=>r.type==="turn_context");
@@ -559,11 +592,15 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
     const pages = pagesThrough(history, through, prior);
     const refs = findImages(input);
     const results = extension.flatMap(r => r.type === "response_item" && output(r.payload) ? [r.payload] : []);
+    const proof = fork && forkResults(input, ctx.forkOutput);
+    if (fork && (!proof || !fork.history(history, turnId, through) || !forkMatches(extension, proof)))
+      return reject("unverified fork results");
     const recorded = findImages(results);
     if (recorded.length !== refs.length || refs.length !== imageCount(input) ||
       refs.some((ref, i) => ref.item !== recorded[i].item || !same(ref, recorded[i]))) return reject("image mismatch");
     if (!refs.length) return { ok: true, changed: false, json, report: { auto: true, images: 0, replaced: [], locked: [], sentImageHashes: [] },
-      prefix: { ...prior, through, pages, replayBytes: prior.replayBytes + replayFloor(input),
+      prefix: { ...prior, through, pages, ...(proof ? { forkRange: { start: prior.through, proof } } : {}),
+        replayBytes: prior.replayBytes + replayFloor(input),
         fixedBytes: prior.fixedBytes + toolFloor(input) } };
     const index = buildIndex(threadId, history.slice(0, through), { strict: true, chronologicalNames: true });
     if (index.turnNumbers.get(turnId) !== index.turns) return reject("turn changed");
