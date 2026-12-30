@@ -8,13 +8,14 @@ import type { rewriteWsPayload, WsContext, WsPrefix } from "./ws-input.ts";
 type Json = Record<string, any>;
 export type WorkerFork = {
   threadId:string; parent:string; sessionsDir:string; dir:string; header:Json; multiTurn:boolean;
+  baseInstructionDigest?:string;
 };
 type Rewrite = ReturnType<typeof rewriteWsPayload>;
 export type ForkCommand =
   | { op:"open"; target:WorkerFork }
   | { op:"warm"; meta:Json; turn:Json }
   | { op:"prepare"; json:Json; turn:Json; previous?:WsPrefix; turnId:string;
-      calls?:readonly string[]; forkOutput?:WsContext["forkOutput"] }
+      calls?:readonly string[]; forkOutput?:WsContext["forkOutput"]; openingBase?:boolean }
   | { op:"check" }
   | { op:"reset" };
 
@@ -72,6 +73,8 @@ export class ForkChannel {
   private opening?: Promise<void>;
 
   get multiTurn() { return this.target.multiTurn; }
+  get parent() { return this.target.parent; }
+  get firstTurn() { return this.target.header.request_kind==="turn" ? this.target.header.turn_id : undefined; }
   takeWork() {
     const work=this.work;
     this.work=undefined;
@@ -142,7 +145,7 @@ export class ForkChannel {
 
   prepare(json:Json,turn:Json,ctx:WsContext,previous?:WsPrefix) {
     return this.run<Rewrite>({op:"prepare",json,turn,turnId:ctx.turnId,calls:ctx.calls,
-      forkOutput:ctx.forkOutput,previous});
+      forkOutput:ctx.forkOutput,previous,openingBase:ctx.openingBase});
   }
 
   async check() { this.confirm(await this.run<ForkWitness>({op:"check"})); }

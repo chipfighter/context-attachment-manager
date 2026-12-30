@@ -15,7 +15,7 @@ import { imageDigest, type ImageDigest, type ImageKind } from "../../../core/ima
 import type { Lang } from "../../../core/lang.ts";
 import { planRewrite, type PlanOptions, type RewriteReport } from "../../../core/plan.ts";
 import { BATCH_IN_TURN } from "../../../core/session.ts";
-import { awaitingNote, claudeNote, compactedNote, compactList, featureNote, hereNote, includedLabel, type Described } from "../../../core/words.ts";
+import { awaitingNote, claudeNote, compactedNote, compactList, featureNote, hereNote, restoredLabel, type Described } from "../../../core/words.ts";
 
 type Json = Record<string, any>;
 // msg: the message; part: the block in its content; sub: for an image in a tool result, its position in that result.
@@ -211,7 +211,7 @@ export function addCompacted(messages: Json[], summary: string, listed: Describe
   // apiece.
   const resent = listed.flatMap((image): Json[] => {
     const block = sent.get(image.id);
-    return block ? [{ type: "text", text: includedLabel(image, lang) }, block] : [];
+    return block ? [{ type: "text", text: restoredLabel(image, lang) }, block] : [];
   });
   const missing = listed.filter((image) => !sent.has(image.id));
   const added: Json[] = [...resent, ...(missing.length ? [{ type: "text", text: compactList(missing, lang) }] : [])];

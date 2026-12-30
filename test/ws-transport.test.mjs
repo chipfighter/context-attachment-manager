@@ -11,7 +11,7 @@ const home = mkdtempSync(join(tmpdir(), "cam-ws-"));
 after(() => rmSync(home, { recursive: true, force: true }));
 Object.assign(process.env, { HOME: home, USERPROFILE: home, CAM_DATA_DIR: join(home, "data"), CODEX_HOME: join(home, "codex") });
 const { requestIdentity, rewriteBody } = await import("../plugin/src/adapters/codex/engine.ts");
-const { managedThread, wsUpgrade } = await import("../plugin/src/adapters/codex/ws-input.ts");
+const { managedThread, wsUpgrade, retryForkOpening } = await import("../plugin/src/adapters/codex/ws-input.ts");
 const { WsRecovery } = await import("../plugin/src/adapters/codex/ws-recovery.ts");
 const { manageSocket, WsTurn } = await import("../plugin/src/adapters/codex/ws.ts");
 const { wsFrame, WsDecoder } = await import("../plugin/src/core/engine/ws-frames.ts");
@@ -216,6 +216,92 @@ test("warm the worker on a same-size refusal before any retry, never send the re
 
 const metaField = "internal_chat_message_metadata_passthrough";
 const pack = value => Buffer.from(JSON.stringify(value));
+
+test("HTTP checks the current grant for each actual transfer, including secondary sends", async () => {
+  const { beforeMediaSend } = await import("../plugin/src/proxy.ts");
+  const { SelectionUnavailable } = await import("../plugin/src/adapters/codex/selection.ts");
+  for (const media of ["handoff","projectAudio"]) {
+    let live = true, allowed = true, checks = 0;
+    const verify = () => { checks++; return allowed; };
+    const unrelated = () => assert.fail("wrong source");
+    const guard = beforeMediaSend({[media]:true}, () => live,
+      media === "handoff" ? verify : unrelated, media === "projectAudio" ? verify : unrelated);
+    guard();
+    assert.equal(checks, 1);
+    allowed = false;
+    assert.throws(guard, SelectionUnavailable);
+    assert.equal(checks, 2);
+    live = false;
+    allowed = true;
+    assert.throws(guard, SelectionUnavailable);
+    assert.equal(checks, 2);
+    assert.throws(beforeMediaSend({[media]:true}, () => true), SelectionUnavailable);
+    assert.throws(beforeMediaSend({[media]:true}, () => true, unrelated, unrelated), SelectionUnavailable);
+    assert.equal(beforeMediaSend({}, unrelated, verify, verify), undefined);
+    assert.equal(beforeMediaSend({}, unrelated, verify, verify, unrelated), unrelated);
+  }
+});
+
+test("a withdrawn brief cannot reach the wire or be confirmed, even with an unchanged target", {timeout:5000}, async t => {
+  for (const change of ["revoked","missing","retired","throws","valid","unused"]) {
+    const f = fixture();
+    f.history();
+    let delivered = 0, checks = 0;
+    const offer = {
+      prompt: change === "unused" ? "different" : "private-text", brief: "shared decision", take: () => null,
+      delivered: () => { delivered++; },
+      valid: change === "missing" ? undefined : () => {
+        checks++;
+        if (change === "throws") throw Error("unavailable");
+        return change !== "revoked";
+      },
+    };
+    const b = bridge(t, {...f, handoff: async () => offer, handoffLive: () => change !== "retired"});
+    const result = await b.send(request);
+    if (change === "valid" || change === "unused") {
+      assert.equal(result.frame, "input");
+      assert.equal(delivered, 0);
+      assert.equal(b.writes.length, 1);
+      const end = once(b.logs, "row");
+      b.complete("end", [{type:"message",role:"assistant"}]);
+      await end;
+      assert.equal(checks, change === "valid" ? 1 : 0);
+      assert.equal(delivered, change === "valid" ? 1 : 0);
+    } else {
+      assert.equal(result.frame, "fallback", change);
+      assert.equal(b.writes.length, 0);
+      assert.equal(delivered, 0);
+    }
+  }
+});
+
+test("a source changing after preparing a PNG delta vetoes that exact frame without re-consuming its receipt", async t => {
+  const f = fixture();
+  f.history();
+  let live = true, reads = 0, delivered = 0;
+  const ws = new WsTurn({...f, handoff: async (_turn, _body, delta) => delta ? {
+    brief: "existing", prompt: "private-text", valid: () => live, delivered: () => { delivered++; },
+    take: () => {
+      reads++;
+      return [{ref:"REF-"+"a".repeat(24),data:photo.image_url.split(",")[1]}];
+    },
+  } : null });
+  t.after(() => ws.close());
+  await ws.prepare(pack(request));
+  ws.checkSelection();
+  const call = { type:"function_call", call_id:"c1", name:"cam_view_image", arguments:"{}" };
+  const result = { type:"function_call_output", call_id:"c1", output:"[CAM_REF_V1 synthetic]" };
+  ws.observe(pack({type:"response.completed",response:{id:"initial",status:"completed",output:[call]}}));
+  f.append("response_item",call);
+  f.append("response_item",result);
+  const frame = await ws.prepare(pack({...request,previous_response_id:"initial",input:[result]}));
+  assert.equal(frame.stats.wireImages,1);
+  live = false;
+  assert.throws(() => ws.checkSelection(), /handoff changed/);
+  assert.throws(() => ws.observe(pack({type:"response.completed",response:{id:"late",output:[]}})),/unconfirmed/);
+  assert.equal(reads,1);
+  assert.equal(delivered,0);
+});
 const primer = {
   ...user, id: "base", role: "developer", [metaField]: { content_item_kinds: ["model.base_instructions"] },
 };
@@ -259,18 +345,53 @@ function textChain() {
     return { type: "response.create", model: "local", input: [message],
       client_metadata: { thread_id: threadId, turn_id, [metaKey]: JSON.stringify(turn) } };
   }
-  function answer(i, text = "done", extra = {}, observe = true) {
+  function answer(i, text = "done", extra = {}, observe = true, failure = false) {
     const turn_id = "turn-" + i;
     const msg = { type: "message", id: "answer-" + i, role: "assistant", content: [{ type: "output_text", text }] };
     items.push(msg);
     const close = observe && ws.observe(pack({ type: "response.completed",
       response: { id: "r" + i, status: "completed", output: [msg], ...extra } }));
     f.append("response_item", msg);
-    f.append("event_msg", { type: "task_complete", turn_id });
+    f.append("event_msg", { type: "task_complete", turn_id, ...(failure && {error:"failed"}) });
     return close;
   }
   return { f, ws, items, ask, answer };
 }
+
+test("a standalone manual compaction can retire an exact completed text prefix only", async () => {
+  for (const change of ["ok","early context","failed","wrong owner","changed model","extra input","changed answer","disabled","revoked","late cut"]) {
+    const { f, ws, ask, answer } = textChain();
+    try {
+      const input=ask(1);
+      const meta=JSON.parse(input.client_metadata[metaKey]);
+      input.client_metadata[metaKey]=JSON.stringify({...meta,request_kind:"turn",model:"local"});
+      await ws.prepare(pack(input));
+      ws.checkSelection();
+      answer(1,"done",{},change!=="changed answer",change==="failed");
+      if (change==="changed answer")
+        ws.observe(pack({type:"response.completed",response:{id:"r1",status:"completed",
+          output:[{type:"message",id:"answer-1",role:"assistant",content:[{type:"output_text",text:"different"}]}]}}));
+      const turn_id="manual";
+      f.append("event_msg",{type:"task_started",turn_id});
+      if (change==="disabled") f.append("turn_context",{turn_id,disabled_plugin_ids:["codex-attachment-manager"]});
+      if (change==="early context") f.append("turn_context",{turn_id,disabled_plugin_ids:[]});
+      const details={...meta,turn_id,request_kind:"compaction",compaction:{
+        phase:"standalone_turn",trigger:"manual",reason:"user_requested"}};
+      if (change==="wrong owner") details.parent_thread_id="unrelated";
+      const frame=pack({...input,model:change==="changed model"?"other":"local",previous_response_id:"r1",
+        input:[{type:"compaction_trigger"},...(change==="extra input"?[user]:[])],
+        client_metadata:{thread_id:threadId,turn_id,[metaKey]:JSON.stringify(details)}});
+      if (!["ok","early context","late cut","revoked"].includes(change)) {await assert.rejects(ws.prepare(frame),undefined,change);continue;}
+      const sent=await ws.prepare(frame);
+      assert.deepEqual(sent.data,frame);
+      if(change==="late cut")f.append("compacted",{replacement_history:[]});
+      if(change==="revoked")f.select(false);
+      if(change!=="ok" && change!=="early context"){assert.throws(()=>ws.checkSelection());continue;}
+      ws.checkSelection();
+      assert.equal(ws.observe(pack({type:"response.completed",response:{id:"c",status:"completed",output:[{type:"compaction"}]}})),true);
+    } finally {ws.close();}
+  }
+});
 
 test("first image after text keeps the original and contributes to the replay proof", async () => {
   const { ws, ask, answer } = textChain();
@@ -528,7 +649,26 @@ test("a verified main-thread tool chain can end in a text delta after a rebuild"
   }
 });
 
-function multiFork({ mismatch = false, alter = false, recall } = {}) {
+test("a cold prewarm can wait for its child page without granting a conflicting or cancelled fork", async () => {
+  for(const change of ["ok","wrong cut","cancel","foreign"]){
+    const f=fixture(), first=JSON.stringify({type:"session_meta",payload:{id:parent,source:"cli"}})+"\n";
+    writeFileSync(f.file.replace(threadId,parent),first);
+    const header={...forkMeta,turn_id:"",request_kind:"prewarm",history_initialization:"cold_fork",
+      forked_from_ordinal_exclusive:1};
+    let checks=0;
+    const probe=()=>{checks++;return f.upgrade(header,{}, {allowForkPrewarm:true,allowLargeFork:true});};
+    assert.equal(probe().wsReason,"fork-pending");
+    const waiting=retryForkOpening(probe,()=>change==="cancel");
+    if(change!=="cancel") f.append("session_meta",{id:change==="foreign"?parent:threadId,source:"cli",
+      forked_from_id:parent,history_base:{thread_id:parent,end_ordinal_exclusive:change==="wrong cut"?2:1,
+        end_byte_offset:Buffer.byteLength(first)}});
+    const gate=await waiting;
+    assert.equal(!!gate.attempt,change==="ok");
+    assert.equal(checks,change==="cancel"?1:2);
+  }
+});
+
+function multiFork({ mismatch = false, alter = false, recall, family="warm_fork" } = {}) {
   const f = fixture();
   const p2 = "33333333-4444-5555-6666-777777777777", c2 = "44444444-5555-6666-7777-888888888888";
   const source = f.file.replace(threadId, parent);
@@ -551,7 +691,7 @@ function multiFork({ mismatch = false, alter = false, recall } = {}) {
   writeFileSync(file,header(threadId,{history_base:base(threadId,child,8),creator_account_id:mismatch?"other":"same"}));
   const append = (type,payload) => appendFileSync(file,line(type,payload));
   writeSelection({threadId,unchecked:{},auto:true,inheritedFrom:parent,autoSince:"2026-01-01T00:00:00Z"},f.dir);
-  const info = turn_id => ({ thread_id:threadId,...forkMeta,turn_id,history_initialization:"warm_fork",
+  const info = turn_id => ({ thread_id:threadId,...forkMeta,turn_id,history_initialization:family,
     request_kind:turn_id?"turn":"prewarm",forked_from_ordinal_exclusive:7 });
   if (recall) {
     const old = (turn_id, ...items) => {
@@ -598,9 +738,81 @@ function multiFork({ mismatch = false, alter = false, recall } = {}) {
     return q;
   };
   const question = prompt("one");
-  return { ws, append, payload, prompt,
+  const reconnect = turn => {
+    const resumed=f.upgrade(info(turn),{}, {allowForkPrewarm:true,allowForkResume:true});
+    assert.equal(resumed.attempt?.verifiedFork?.firstTurn,turn);
+    return new WsTurn({...f,...resumed.attempt});
+  };
+  return { ws, append, payload, prompt, reconnect,
     initial: payload("one", [alter ? {...cut(2), other:true} : cut(recall?3:2),question]) };
 }
+
+test("a combined cold prewarm keeps exactly one host instruction and validates the full rebuild", async()=>{
+  for (const change of ["ok","twice","untagged","wrong family","bad cut","image"]) {
+    const {ws,initial}=multiFork({family:"cold_fork"});
+    const base={type:"message",role:"developer",id:"first",content:[{type:"input_text",text:"stable"}],
+      [metaField]:{content_item_kinds:["model.base_instructions"]}};
+    try {
+      if (change==="bad cut") initial.input[0]=cut(4);
+      if (change==="image") base.content.push(photo);
+      if (change==="untagged") delete base[metaField];
+      if (change==="wrong family") initial.client_metadata[metaKey]=initial.client_metadata[metaKey].replace("cold_fork","warm_fork");
+      initial.input.unshift(base);
+      if(change==="twice")initial.input.unshift(base);
+      if(change!=="ok"){await assert.rejects(ws.prepare(pack(initial)),undefined,change);continue;}
+      const sent=await ws.prepare(pack(initial));
+      ws.checkSelection();
+      assert.deepEqual(JSON.parse(sent.data).input[0],base);
+      assert.equal(sent.stats.wireImages,0);
+    }finally{ws.close();}
+  }
+});
+
+test("a reconnect can replay the original base instruction and exact closed text tool pairs",async()=>{
+  const stamp="internal_chat_message_metadata_passthrough";
+  for (const change of ["none","no prewarm","wrong id","wrong text","wrong result","wrong call","wrong turn",
+    "disabled","late revocation","unclosed","orphan","duplicate","binary","order","extra field"]) {
+    const {ws,append,payload,prompt,initial,reconnect}=multiFork();
+    const base={type:"message",role:"developer",id:"base",content:[{type:"input_text",text:"instructions"}],
+      [stamp]:{content_item_kinds:["model.base_instructions"]}};
+    try {
+      if (change!=="no prewarm") {
+        await ws.prepare(pack({...payload("",[base]),generate:false}));
+        ws.observe(pack({type:"response.completed",response:{id:"warm",status:"completed",output:[]}}));
+      }
+    } finally { ws.close(); }
+    const call={...tool(1),id:"fc",status:"completed",[stamp]:{turn_id:"one"}};
+    const receipt={...result(1),id:"result",[stamp]:{turn_id:change==="wrong turn"?"two":"one",create_time:12.345}};
+    if (change==="orphan") receipt.call_id="other";
+    if (change==="binary") receipt.output=[photo];
+    if (change==="extra field") receipt.unverified=true;
+    const answer={type:"message",role:"assistant",id:"reply",content:[{type:"output_text",text:"done"}]};
+    const suffix=[call,receipt,...(change==="duplicate"?[call,receipt]:[]),answer];
+    if (change==="disabled") append("turn_context",{turn_id:"one",disabled_plugin_ids:["codex-attachment-manager"]});
+    for(const item of suffix) append("response_item",item);
+    if(change!=="unclosed") append("event_msg",{type:"task_complete",turn_id:"one"});
+    if(change==="late revocation") append("turn_context",{turn_id:"one",disabled_plugin_ids:["codex-attachment-manager"]});
+    const next=prompt("two"), resumed=reconnect("two");
+    try {
+      if (change==="wrong id") base.id="another";
+      if (change==="wrong text") base.content[0].text="replacement";
+      if (change==="wrong result") receipt.output="modified";
+      if (change==="wrong call") call.arguments='{"file":"other"}';
+      if (change==="order") [suffix[0],suffix[1]]=[suffix[1],suffix[0]];
+      const body=pack(payload("two",[base,...initial.input,...suffix,next]));
+      if (change!=="none") { await assert.rejects(resumed.prepare(body),undefined,change); continue; }
+      const full=await resumed.prepare(body);
+      assert.equal(full.stats.delta,false);
+      const input=JSON.parse(full.data).input;
+      assert.deepEqual(input[0],base);
+      assert.deepEqual(input.filter(item=>item.call_id),[call,receipt]);
+      assert.match(full.data.toString(),/IMG-001/);
+      resumed.checkSelection();
+      append("turn_context",{turn_id:"two",disabled_plugin_ids:["codex-attachment-manager"]});
+      assert.throws(()=>resumed.checkSelection(),/changed/);
+    } finally {resumed.close();}
+  }
+});
 
 test("a warm fork can retire only fully compacted, explicit and byte-identical CAM reads", async () => {
   for (const recall of ["exact","id","mime","bytes","alias","tool","duplicate","revoked"]) {

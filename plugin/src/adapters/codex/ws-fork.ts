@@ -1,6 +1,7 @@
 // A narrowly scoped transport proof. It grants no reader, project, audio
 // or handoff access. Never persist it or take it from client JSON.
 import { createHash } from "node:crypto";
+import { LruCache } from "../../core/memory.ts";
 import { THREAD_ID, type Selection } from "../../core/selection.ts";
 import { imageDigest, knownImageDigest } from "../../core/images.ts";
 import { nativeOwner } from "./native-boundary.ts";
@@ -11,12 +12,25 @@ export type VerifiedFork = {
   readonly parent: string;
   readonly compactedThrough?: number;
   readonly multiTurn?: boolean;
+  readonly firstTurn?: string;
+  readonly baseInstructionDigest?: string;
   read: () => Parsed[];
-  frame: (meta: Json, turn: Json) => boolean;
+  frame: (meta: Json, turn: Json, control?: boolean) => boolean;
   // Only true authorizes use. Undefined is a missing start/context on a
   // multi-turn prewarm, never a permission, and never returned for a commit.
   history: (records: Parsed[], turnId: string, through?: number) => boolean | undefined;
 };
+
+// Reconnect can repeat the exact host instruction from the completed
+// prewarm, including its original message ID. This only checks equality.
+const bases = new LruCache<string>(128);
+const baseKey=(sessions:string,dir:string,thread:string,parent:string)=>JSON.stringify([sessions,dir,thread,parent]);
+export function rememberForkBase(sessions:string,dir:string,thread:string,parent:string,digest:string) {
+  bases.set(baseKey(sessions,dir,thread,parent),digest);
+}
+export function forkBase(sessions:string,dir:string,thread:string,parent:string) {
+  return bases.get(baseKey(sessions,dir,thread,parent));
+}
 
 export function forkSelection(saved: Selection, thread: string) {
   return saved.auto === true && saved.threadId === thread &&
@@ -25,7 +39,7 @@ export function forkSelection(saved: Selection, thread: string) {
 
 // The bounded reader checks page order, absolute cuts and owner IDs. Bind
 // every page and compaction by identity for the lifetime of this socket.
-export function verifyFork(dir: string, thread: string, parent: string, header: Json, mode?: "worker"): VerifiedFork | undefined {
+export function verifyFork(dir: string, thread: string, parent: string, header: Json, mode?: "worker", reconnect=false): VerifiedFork | undefined {
   if (typeof thread !== "string" || typeof parent !== "string" || !THREAD_ID.test(thread) ||
       !THREAD_ID.test(parent) || parent === thread) return;
   const identity = (row: Json, turn?: string) => {
@@ -35,7 +49,11 @@ export function verifyFork(dir: string, thread: string, parent: string, header: 
     return (forked_from_thread_id == null || forked_from_thread_id === parent) &&
       (row.agent_name == null || row.agent_name === "/root") && row.history_base == null && nativeOwner(thread, rest, turn);
   };
-  const warm = header.request_kind === "prewarm" && header.history_initialization === "warm_fork";
+  const family=header.history_initialization;
+  const recognized=family==="warm_fork" || family==="cold_fork";
+  const warm = header.request_kind === "prewarm" && recognized;
+  if (reconnect && (!recognized || header.request_kind!=="turn" || typeof header.turn_id!=="string" ||
+      !header.turn_id || !Number.isSafeInteger(header.forked_from_ordinal_exclusive))) return;
   if (header.turn_id === "" && !warm) return;
   if (header.thread_id !== thread || header.forked_from_thread_id !== parent ||
       !identity(header, header.turn_id)) return;
@@ -69,16 +87,19 @@ export function verifyFork(dir: string, thread: string, parent: string, header: 
     } else continue;
     anchors.set(i, new WeakRef(row));
   }
-  if (compactedThrough && expectedTurn && history.findIndex(r => r.type === "event_msg" &&
+  if (reconnect && !compactedThrough) return;
+  if (!reconnect && compactedThrough && expectedTurn && history.findIndex(r => r.type === "event_msg" &&
       r.payload.type === "task_started" && r.payload.turn_id === expectedTurn) < compactedThrough) return;
   return {
-    read, parent, compactedThrough, multiTurn: warm && header.turn_id === "",
-    frame(meta, turn) {
+    read, parent, compactedThrough, multiTurn: reconnect || (warm && header.turn_id === ""),
+    ...(reconnect ? {firstTurn:header.turn_id} : {}),
+    frame(meta, turn, control=false) {
       if (!ordinal(turn) || !ordinal(meta)) return false;
-      if (warm && (typeof meta.turn_id !== "string" || turn.history_initialization !== "warm_fork" || turn.turn_id !== meta.turn_id ||
-          turn.request_kind !== (meta.turn_id === "" ? "prewarm" : "turn"))) return false;
+      if ((warm || reconnect) && (typeof meta.turn_id !== "string" || (reconnect && !meta.turn_id) ||
+          turn.history_initialization !== family || turn.turn_id !== meta.turn_id ||
+          turn.request_kind !== (meta.turn_id === "" ? "prewarm" : control ? "compaction" : "turn"))) return false;
       return turn.forked_from_thread_id === parent && identity(turn, meta.turn_id) &&
-        identity(meta, meta.turn_id) && (expectedTurn == null || meta.turn_id === expectedTurn);
+        identity(meta, meta.turn_id) && (reconnect || expectedTurn == null || meta.turn_id === expectedTurn);
     },
     history(rows, turnId, through) {
       let start = -1, enabled = false, matched = 0;
@@ -103,7 +124,7 @@ export function verifyFork(dir: string, thread: string, parent: string, header: 
         }
       }
       if (matched !== anchors.size) return false;
-      if (!enabled && warm && header.turn_id === "" && through == null) return undefined;
+      if (!enabled && (reconnect || (warm && header.turn_id === "")) && through == null) return undefined;
       return enabled && (through == null || through > start + 1);
     },
   };

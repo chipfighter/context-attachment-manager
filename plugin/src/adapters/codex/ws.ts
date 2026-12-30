@@ -19,7 +19,7 @@ import { directOwner, nativeOwner } from "./native-boundary.ts";
 import { batchFingerprint, mayDisplayImage, rewriteWsPayload, sameSelection, stillReadable, stillSelected, textAnswer, type WsContext, type WsPrefix } from "./ws-input.ts";
 import type { ForkChannel } from "./fork-channel.ts";
 import type { WsAttempt } from "./ws-recovery.ts";
-import { forkItem, type ForkDigest } from "./ws-fork.ts";
+import { forkBase, forkItem, rememberForkBase, type ForkDigest } from "./ws-fork.ts";
 import { replayTarget, WS_INPUT_LIMIT as INPUT_LIMIT } from "./replay.ts";
 import { readLargeReplay } from "./request-reader.ts";
 import { withHistoryCache } from "./thread-index.ts";
@@ -46,13 +46,16 @@ type Context = Omit<WsContext, "turnId" | "calls" | "forkOutput" | "generated" |
   audioUsage?: (counts: { inputTokens: number | null; cachedTokens: number | null }) => void;
   projectTurn?: (turnId: string) => void;
   handoff?: (turnId: string, json: Json, delta: boolean, available: number) => Promise<Offer | null>;
+  handoffLive?: () => boolean;
   rebaseFirstImage?: boolean; guardToolImages?: boolean; preview?: WsPreview;
 };
 type ToolImage = { width: number; height: number; contentId: string };
 type Completion = { id: string; calls: string[]; prefix?: WsPrefix; lastImage?: ToolImage; audio?: AudioPrefix; forkOutput?: ForkDigest };
 type Flight = { warmup: boolean; prefix?: WsPrefix; calls: Set<string>; message: boolean; id?: string; visual?: boolean; lastImage?: ToolImage; delivered?: () => void; usage?: RequestUsage; answer?:string;
+  handoff?: Pick<Offer, "valid">;
   meter?: { inputSeq?: number; created?: boolean };
   forkDone?: ForkDigest;
+  baseInstructionDigest?: string;
   audio?:Omit<WsAudioEdit,"raw"|"counts"|"commit"> & {commit?:()=>boolean; pending?:boolean; created?:boolean; doneCall?:string} };
 const id = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length < 512;
 
@@ -61,7 +64,11 @@ const id = (value: unknown): value is string => typeof value === "string" && val
 // bypass the full request checks through a generate:false prewarm.
 function baseInstructions(input: Json[], turn: Json, meta: Json) {
   if (input.length !== 1 || turn.request_kind !== "prewarm" || turn.turn_id !== "" || meta.turn_id !== "") return false;
-  const item=input[0], tag=item?.internal_chat_message_metadata_passthrough;
+  return baseInstruction(input[0]);
+}
+
+function baseInstruction(item: Json) {
+  const tag=item?.internal_chat_message_metadata_passthrough;
   const part=item?.content?.[0];
   return item?.type==="message" && item.role==="developer" && id(item.id) &&
     Object.keys(item).length===5 && Array.isArray(item.content) && item.content.length===1 &&
@@ -145,6 +152,14 @@ export class WsTurn {
     const prefix = this.flight?.prefix;
     if (prefix && !stillSelected(this.ctx, prefix)) throw new Refusal("selection changed");
     if (prefix && !stillReadable(this.ctx, prefix)) throw new Refusal("image reader changed");
+    const flight = this.flight;
+    if (flight?.handoff) {
+      // A source decision can change while the compressor is busy even
+      // though the receiving session and its local selection are unchanged.
+      if (this.ctx.handoffLive?.() === false || flight.handoff.valid?.() !== true)
+        throw new Refusal("handoff changed");
+      delete flight.handoff;
+    }
     const audio = this.flight?.audio;
     if (audio?.commit) {
       if (!audio.commit()) throw new Refusal("audio permission changed");
@@ -180,7 +195,9 @@ export class WsTurn {
     const turn = details ? (fork || j.generate === false ? parseResponseObject(details) : JSON.parse(details)) : {};
     if ([turn.thread_id, meta.session_id, turn.session_id].some(v => v != null && v !== this.ctx.threadId))
       throw new WsFailure("thread changed", "frame-identity");
-    if (fork ? (this.ctx.verifiedFork && !this.ctx.verifiedFork.frame(meta, turn)) : turn.forked_from_thread_id || turn.parent_thread_id || turn.subagent_kind)
+    const control=j.input[0]?.type==="compaction_trigger";
+    if (control && !fork) parseResponseObject(text);
+    if (fork ? (this.ctx.verifiedFork && !this.ctx.verifiedFork.frame(meta, turn,control)) : turn.forked_from_thread_id || turn.parent_thread_id || turn.subagent_kind)
       throw new WsFailure("thread changed", turn.forked_from_thread_id ? "frame-fork" : "frame-identity");
     this.checkStream(j.stream_id);
     const prev = this.completed;
@@ -194,6 +211,7 @@ export class WsTurn {
         await this.channel.open();
         await this.channel.warm(meta,turn);
       }
+      if (j.input.length) flight.baseInstructionDigest=forkItem(undefined,j.input[0]).digest;
       this.flight = flight;
       return { data, stats: { frame: "warmup" } as Json };
     }
@@ -209,6 +227,11 @@ export class WsTurn {
     const source = warm ? { ...j, previous_response_id: undefined } : j;
     const production = !this.ctx.transportTrial;
     const direct = !fork && directOwner(this.ctx.threadId, meta, turnId) && directOwner(this.ctx.threadId, turn, turnId);
+    const openingBase=!!(fork?.multiTurn && !fork.firstTurn && !prev && !delta && j.input.length>1 && baseInstruction(j.input[0]));
+    if (openingBase) flight.baseInstructionDigest=forkItem(undefined,j.input[0]).digest;
+    if (control && (prev?.audio || !nextTurn || this.sentImages || price)) throw new Refusal("compression requires full input");
+    const matchedBase = direct && !prev && !delta && j.input.length>1 && baseInstruction(j.input[0]) &&
+      forkBase(this.ctx.sessionsDir,this.ctx.dir,this.ctx.threadId,"")===forkItem(undefined,j.input[0]).digest;
     if (!direct && delta && prev?.audio) throw new Refusal("audio requires HTTP");
     if (production && needsFullMedia(j.input)) throw new Refusal("media requires HTTP");
     // A tool receipt can look like ordinary text. Decide on the original
@@ -224,6 +247,7 @@ export class WsTurn {
     const warmBytes = warm ? Buffer.byteLength(JSON.stringify({ previous_response_id: j.previous_response_id })) - 1 : 0;
     let confirm: (() => void) | undefined;
     const ctx = { ...this.ctx, featureAfterTools: !this.ctx.rebaseFirstImage, generated, turnId, calls: delta ? prev?.calls : undefined,
+      openingBase, matchedBase, directControl:control && direct,
       forkOutput: delta ? prev?.forkOutput : undefined,
       native: !fork && this.ctx.native !== false && nativeOwner(this.ctx.threadId, meta, turnId) && nativeOwner(this.ctx.threadId, turn, turnId),
       fullLimit: fullLimit === undefined ? undefined : fullLimit - warmBytes,
@@ -265,11 +289,12 @@ export class WsTurn {
     flight.prefix = out.prefix;
     // A new user prompt must still go through the ordinary handoff check.
     // If it needs a transfer, leave the server prefix alone and retry full.
-    const offer = !direct || large || price ? null : await this.ctx.handoff?.(turnId, j, delta && !nextTurn, base - data.length);
+    const offer = !direct || large || price || control ? null : await this.ctx.handoff?.(turnId, j, delta && !nextTurn, base - data.length);
     if (offer && nextTurn) throw new Refusal("handoff needs full input");
     const transfer = offer && applyHandoff("codex", out.json.input, offer, delta ? prev!.calls : undefined);
     const sent = transfer ? { ...out.json, input: transfer.list } : out.json;
     if (transfer) out.report.handoff = { images: transfer.images };
+    if (transfer) flight.handoff = { valid: offer?.valid };
     if (transfer && !delta) flight.delivered = offer?.delivered;
     if (warm) sent.previous_response_id = j.previous_response_id;
     const previous = delta ? prev?.lastImage : undefined;
@@ -308,7 +333,7 @@ export class WsTurn {
       if (confirmedOnly && !transfer) return this.prepareInput(data,true);
       throw new Refusal("full replay exceeds limit");
     }
-    if (direct && production && this.ctx.audioWs) {
+    if (direct && production && this.ctx.audioWs && !control) {
       // Refuse before writing a changed frame. Existing native media and
       // verified-history loans never pass through the experimental path.
       if (large && await this.ctx.audioHttp?.(turnId,j)) throw new Refusal("audio requires HTTP");
@@ -383,6 +408,7 @@ export class WsTurn {
     if (this.audioFailed || (!f && this.completed?.audio && e.type === "response.completed"))
       throw Error("stale audio response");
     if (!f) return false;
+    if (f.handoff && e.type === "response.completed") throw Error("unconfirmed handoff response");
     if (f.meter) {
       if (!f.meter.inputSeq || invalidResponseEvent(e)) delete f.meter;
       else if (e.type === "response.created") {
@@ -506,6 +532,8 @@ export class WsTurn {
           this.ctx.audioUsage?.({inputTokens:counts?.inputTokens??null,cachedTokens:counts?.cachedTokens??null});
         }
         f.delivered?.();
+        if (f.baseInstructionDigest && completedResponse(r))
+          rememberForkBase(this.ctx.sessionsDir,this.ctx.dir,this.ctx.threadId,fork?.parent ?? "",f.baseInstructionDigest);
         if (f.prefix && !this.completed?.prefix) this.ctx.recovered?.();
         this.completed = { id: responseId, calls: [...f.calls], prefix: f.prefix, lastImage: f.lastImage, audio: f.audio?.next, forkOutput };
         this.flight = undefined;
@@ -517,7 +545,7 @@ export class WsTurn {
         const usage = frameUsage(data);
         if (usage) this.ctx.onResponseUsage?.(inputSeq, usage);
       } catch { /* A lost diagnostic must not force HTTP fallback. */ }
-      return !f.warmup && !f.prefix?.text?.answer && ((!f.calls.size && f.message) || !!f.visual);
+      return !!f.prefix?.controlEnd || (!f.warmup && !f.prefix?.text?.answer && ((!f.calls.size && f.message) || !!f.visual));
     }
     return false;
   }

@@ -49,7 +49,7 @@ import { smallOpening, withHistoryCache } from "./adapters/codex/thread-index.ts
 import { codexSession } from "./adapters/codex/session-chain.ts";
 import { reviewReadBytes } from "./core/handoff/native.ts";
 import { manageSocket, type WsPreview } from "./adapters/codex/ws.ts";
-import { wsUpgrade } from "./adapters/codex/ws-input.ts";
+import { retryForkOpening, wsUpgrade } from "./adapters/codex/ws-input.ts";
 import { ForkReplayHints } from "./adapters/codex/fork-replay.ts";
 import { WsRecovery } from "./adapters/codex/ws-recovery.ts";
 import { CodexRecovery } from "./adapters/codex/recovery.ts";
@@ -92,6 +92,22 @@ import { pruneHandoffs } from "./core/handoff/store.ts";
 type Json = Record<string, any>;
 
 export { routeOf, forwardHeaders, type ForwardRoute } from "./proxy-routing.ts";
+
+// A connection or transport retry can outlive an already encoded grant.
+// Recheck only the additions present in this particular outgoing body.
+// Never re-consume a receipt, commit an audio edit or acknowledge delivery.
+export function beforeMediaSend(report: Json | null, live: () => boolean,
+    handoff?: () => boolean, audio?: () => boolean, confirmFork?: () => void) {
+  const transfer = !!report?.handoff, projectAudio = !!report?.projectAudio;
+  if (!transfer && !projectAudio) return confirmFork;
+  return () => {
+    confirmFork?.();
+    try {
+      if (live() && (!transfer || handoff?.() === true) && (!projectAudio || audio?.() === true)) return;
+    } catch { /* An unreadable source cannot authorize a send. */ }
+    throw new SelectionUnavailable();
+  };
+}
 
 // Lab launcher only. No command-line, environment or network setting can
 // supply a callback to the ordinary engine.
@@ -705,8 +721,9 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       // Encoding a large request or retrying Claude's signed thinking may take
       // long enough for /clear, opt-out or another edit. Rebuild the ordinary
       // single-session request, including all manual exclusions, in that case.
+      const liveWriter = () => retiredAt === null && !previousWriterAlive();
       const transferStillAllowed = () => {
-        try { return retiredAt === null && !previousWriterAlive() && !!validTransfer?.(); }
+        try { return liveWriter() && !!validTransfer?.(); }
         catch { return false; }
       };
       if (edited && report?.handoff && withoutTransfer &&
@@ -719,13 +736,15 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       if (uncompressed && body && body.length > limit) throw new BodyTooLarge(limit);
       if (rewrite && !edited && report?.skipped)
         assertOriginalAllowed(identity.threadId!, sessionsDir, selectionDir, identity.forkedFrom);
+      let validProjectAudio: (() => boolean) | undefined;
       if (!uncompressed && projectAudio && (raw || appDecoded) && !report?.skipped && !report?.imagesSkipped && !report?.handoff) {
         try {
           const delivery = await projectAudio((raw ?? appDecoded)!,limit);
           if (delivery) {
             const encoded = await encode(delivery.raw);
             if (res.destroyed) return;
-            if (encoded.length <= limit && retiredAt === null && !previousWriterAlive() && delivery.valid()) {
+            if (encoded.length <= limit && liveWriter() && delivery.valid()) {
+              validProjectAudio = delivery.valid;
               raw = delivery.raw;
               body = encoded;
               edited = true;
@@ -781,7 +800,8 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       const remember = prefix && cacheKeys ? sentPrefixes.stage(cacheKeys.prefix, prefix) : undefined;
       if (preparation) preparation.readyMs ??= performance.now() - startedAtMs;
       sendUpstream(target, { method: req.method ?? "GET", path: route.url, headers: outgoing, body,
-        beforeSend: confirmForkPost }, connecting.signal, transport = {}).then((answer) => {
+        beforeSend: beforeMediaSend(report, liveWriter, validTransfer, validProjectAudio, confirmForkPost) },
+        connecting.signal, transport = {}).then((answer) => {
         if(feedback&&(answer.status!==200||answer.retries||res.destroyed))feedback();
         // The client can cancel while the request is on its way.
         if (res.destroyed) { attempts.length = 0; answer.cancel(); return; }
@@ -921,7 +941,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       }, (error) => {
         feedback?.();
         attempts.length = 0;
-        if (confirmForkPost && error instanceof BodyTooLarge) {
+        if (error instanceof SelectionUnavailable || (confirmForkPost && error instanceof BodyTooLarge)) {
           link?.finish("cancel", transport);
           return block(error);
         }
@@ -1247,7 +1267,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     }).catch(block);
   };
 
-  const onUpgrade = (req: http.IncomingMessage, client: Duplex, head: Buffer) => {
+  const onUpgrade = async (req: http.IncomingMessage, client: Duplex, head: Buffer) => {
     const id = ++sequence;
     const started = Date.now();
     const route = routeOf(req.url ?? "/", req.headers);
@@ -1274,14 +1294,24 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     const recovering = () => !!thread && route.host === UPSTREAM_HOST && !route.platform &&
       path === CODEX_BASE + "responses" && !!recovery.active(thread);
     const required = /\/responses$/.test(path) && needsRewrite(thread, selectionDir, sessionsDir, identity.forkedFrom);
-    const { attempt, wsReason } = required && !forceHttp ? wsUpgrade(req, identity, {
+    const probe = ():ReturnType<typeof wsUpgrade> => required && !forceHttp ? wsUpgrade(req, identity, {
       sessionsDir, dir: selectionDir, recovering,
       allowFork: !trial && !dumpDir && !process.env.CAM_MAX_BODY_MIB?.trim() && forkReplays.eligible(identity),
       allowForkPrewarm: !trial && !dumpDir && !process.env.CAM_MAX_BODY_MIB?.trim(),
       allowLargeFork: !trial && !dumpDir && !process.env.CAM_MAX_BODY_MIB?.trim(),
+      allowForkResume: !trial && !dumpDir && !process.env.CAM_MAX_BODY_MIB?.trim(),
       official: route.host === UPSTREAM_HOST && !route.platform && path === CODEX_BASE + "responses",
       open: thread => wsRecovery.open(thread, started),
     }) : {};
+    let opened=probe();
+    if (opened.wsReason==="fork-pending") {
+      upgrading++;
+      const cancelled=()=>client.destroyed || client.readableEnded || retiredAt!==null;
+      try { opened=await retryForkOpening(probe,cancelled); }
+      finally { upgrading--; }
+      if (cancelled()) { client.destroy(); return; }
+    }
+    const {attempt,wsReason}=opened;
     const managed = !!attempt;
     const projectFallback = !managed && !required && thread && projectPeer(route,req.headers,true) && projectHttp(thread);
     const decline = (wsReason: string, reason: string, error?: unknown) => {
@@ -1366,6 +1396,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
             event: "codex-usage", transport: "websocket", inputSeq, ...counts }),
           handoff: peer ? async (turn, json, delta, available) => retiredAt === null && !previousWriterAlive()
             ? handoff.prepare({ ...peer, turn }, json, delta, available) : null : undefined,
+          handoffLive: () => retiredAt === null && !previousWriterAlive(),
           ...trial, observeInput, ...attempt,
           log({ imageSizes, inputSeq, ...stats }) {
             up += stats.upBytes ?? 0;
@@ -1422,7 +1453,10 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       req.resume(); res.writeHead(421, { "content-type": "text/plain; charset=utf-8" }); res.end(say(currentLang(), "proxy.isolatedRoute"));
     });
     server.on("upgrade", (req, client, head) => {
-      if (allowed(req.url ?? "/") && req.url !== "/__cam/health") { onUpgrade(req, client, head); return; }
+      if (allowed(req.url ?? "/") && req.url !== "/__cam/health") {
+        void onUpgrade(req, client, head).catch(()=>client.destroy());
+        return;
+      }
       client.on("error", () => {});
       client.end("HTTP/1.1 421 Misdirected Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
     });

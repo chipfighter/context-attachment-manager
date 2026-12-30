@@ -389,7 +389,19 @@ export function clip(text: string, max: number): string {
 function notesLine(words: Words, image: Described): string | null {
   const { line = null, ratings = [] } = image.notes ?? {};
   if (!line && !ratings.length) return null;
-  return words.notes(line ? clip(line, CAPS.line) : null, ratings.slice(-3).map((rating) => ({ ...rating, text: clip(rating.text, CAPS.rating) })));
+  return recordedNotes(words,line ? clip(line,CAPS.line) : null,ratings);
+}
+
+// Clipping "keep ... except ... rejected" can reverse a decision. Only
+// show complete recent entries, never skip a gap to promote an older one.
+function recordedNotes(words: Words, line: string | null, ratings: Rating[]) {
+  const recent=ratings.slice(-COMPACT_RATINGS);
+  const gap=recent.findLastIndex(r=>r.text.length>200 || !r.text.trim() ||
+    clip(r.text,CAPS.rating)!==r.text.trim() || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(r.text));
+  const text=words.notes(line,recent.slice(gap+1));
+  if (gap<0) return text;
+  return [text,words===WORDS.zh ? "[部分评价未显示，须核对原话]" : "[Some ratings omitted. Check the original feedback.]"]
+    .filter(Boolean).join(" ");
 }
 
 export function plainPlaceholder(image: Described, lang: Lang = "zh"): string {
@@ -407,6 +419,20 @@ export function duplicatePlaceholder(image: Described, same: Described, lang: La
 // start again in every message.
 export function includedLabel(image: Described, lang: Lang = "zh"): string {
   return heading(WORDS[lang], image, image.awaiting ? WORDS[lang].includedAwaiting : WORDS[lang].included);
+}
+
+// A restored original no longer has a missing-image manifest row. Keep
+// just its own last unverified rating at the cut, next to the same image.
+export function restoredLabel(image:Described, lang:Lang) {
+  const label=includedLabel(image,lang);
+  const rating=image.notes?.ratings.at(-1);
+  if (!rating) return label;
+  const text=rating.text;
+  if (text.length>200 || !text.trim() || clip(text,CAPS.rating)!==text.trim() ||
+      /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}<>|｜“”"]|IMG-\d{3,}/iu.test(text))
+    return label+(lang==="zh" ? "\n[旧评价未显示，须核对原话]" : "\n[Earlier rating omitted. Check the original feedback.]");
+  return label+"\n"+(lang==="zh" ? "模型记录的旧评价，仅供参考 " : "Earlier model note, unverified ")+
+    WORDS[lang].notes(null,[rating]);
 }
 
 // v0.3: automatic selection.
@@ -454,7 +480,7 @@ export function compactLine(image: Described, lang: Lang = "zh", same: string | 
   const { line = null, ratings = [] } = image.notes ?? {};
   if (same) fields.push(words.sameShort(same));
   else if (line) fields.push(clip(line, CAPS.line));
-  if (ratings.length) fields.push(words.notes(null, ratings.slice(-COMPACT_RATINGS).map((rating) => ({ ...rating, text: clip(rating.text, CAPS.rating) }))));
+  if (ratings.length) fields.push(recordedNotes(words,null,ratings));
   return fields.join(lang === "zh" ? "｜" : " | ");
 }
 
@@ -469,7 +495,9 @@ export function compactRows(images: Listed[], lang: Lang): string[] {
       pixel ? pixels.get(pixel) ?? at : at);
     if (image.contentId && !bytes.has(image.contentId)) bytes.set(image.contentId, at);
     if (pixel && !pixels.has(pixel)) pixels.set(pixel, at);
-    return compactLine(image, lang, first < at ? images[first].id : null);
+    // Identical pixels can have different uses or later corrections.
+    const share=first<at && (!image.notes?.line || image.notes.line===images[first].notes?.line);
+    return compactLine(image, lang, share ? images[first].id : null);
   });
   return [WORDS[lang].compactHeader(images.length), ...rows];
 }
@@ -542,7 +570,7 @@ export function screenshotPlaceholder(image: Described, lang: Lang, featuresAt?:
   const notes = notesLine(words, image);
   if (!notes) return title;
   const line = image.notes?.line;
-  if (!featuresAt || !line || clip(line, CAPS.line) !== line) return title + "\n" + notes;
+  if (!featuresAt || !line || image.notes?.ratings.length || clip(line, CAPS.line) !== line) return title + "\n" + notes;
   const link = lang === "zh" ? `原特征见 ${featuresAt}` : `Initial note: ${featuresAt}`;
   return title + "\n" + (link.length < notes.length ? link : notes);
 }

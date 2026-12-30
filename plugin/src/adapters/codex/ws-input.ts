@@ -2,6 +2,7 @@
 // binds a prefix to the exact completed response_id. Never retain the wire
 // input, tool text or inline image data between requests.
 import { createHash } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { IncomingMessage } from "node:http";
 import { hasUnsafeInteger } from "../../core/engine/transport.ts";
 import { parseResponseObject } from "../../core/engine/response-usage.ts";
@@ -17,7 +18,7 @@ import { rewriteItems } from "../protocols/openai-responses/rewrite.ts";
 import { isUserThread } from "./binding.ts";
 import { currentAlias, disabledTurn, rewriteIndexedInput, type RequestIdentity } from "./engine.ts";
 import type { WsAttempt } from "./ws-recovery.ts";
-import { forkAnswer, forkInput, forkMatches, forkResults, forkSelection, verifyFork, type ForkDigest, type VerifiedFork } from "./ws-fork.ts";
+import { forkAnswer, forkBase, forkInput, forkItem, forkMatches, forkResults, forkSelection, verifyFork, type ForkDigest, type VerifiedFork } from "./ws-fork.ts";
 import { pureGeneration } from "./generated.ts";
 import { changesReaderTools, liveReader } from "./history-readers.ts";
 import { currentLang } from "./language.ts";
@@ -25,7 +26,7 @@ import { canonicalSelection } from "./recalled.ts";
 import { requestIndex } from "./request-index.ts";
 import { rolloverIndex } from "./screenshot-groups.ts";
 import { effectiveSelection } from "./selection.ts";
-import { buildIndex, ForkNeedsWorker, readVerifiedThreadHistory, sessionMetaOf, verifiedTurnContext, withHistoryCache, type Parsed, type ThreadIndex } from "./thread-index.ts";
+import { buildIndex, ForkNeedsWorker, ForkPagePending, readVerifiedThreadHistory, sessionMetaOf, verifiedTurnContext, withHistoryCache, type Parsed, type ThreadIndex } from "./thread-index.ts";
 import { ActiveRollout } from "./active-rollout.ts";
 import { ForkChannel } from "./fork-channel.ts";
 
@@ -33,6 +34,10 @@ type Json = Record<string, any>;
 export type WsContext = {
   threadId: string; turnId: string; sessionsDir: string; dir: string;
   verifiedFork?: VerifiedFork;
+  // Internal frame checks only, never fields from the client JSON object.
+  openingBase?: boolean;
+  matchedBase?: boolean;
+  directControl?: boolean;
   forkOutput?: ForkDigest;
   // A conflicting socket or frame identity disables native reader policies.
   native?: boolean;
@@ -52,6 +57,7 @@ export type WsContext = {
   generated?: WeakSet<object>;
 };
 export type WsPrefix = {
+  controlEnd?: number;
   forkRange?: { start: number; proof: ForkDigest };
   crossTurn?: boolean;
   threadId: string; turnId: string; selection: string; features: boolean; sharedInstructions: boolean;
@@ -86,6 +92,15 @@ function sameHistory(prefix: WsPrefix, history: Parsed[]) {
   return history.length >= prefix.through && prefix.pages.every(({ at, record }) => record.deref() === history[at]);
 }
 export function stillSelected(ctx: Pick<WsContext, "threadId" | "sessionsDir" | "dir" | "verifiedFork">, prefix: WsPrefix) {
+  if (prefix.controlEnd) {
+    const fork=ctx.verifiedFork;
+    const rows=fork ? fork.read() : readVerifiedThreadHistory(ctx.sessionsDir,ctx.threadId);
+    if (rows.length<prefix.controlEnd || !sameHistory(prefix,rows) ||
+        rows.slice(prefix.controlEnd).some(row=>!incidental(row))) return false;
+    const prior=rows.slice(0,prefix.through);
+    return !!(fork ? fork.history(prior,prefix.turnId,prefix.through) :
+      verifiedTurnContext(prior,prefix.turnId,prefix.through)) && sameSelection(ctx,prefix);
+  }
   if (ctx.verifiedFork) {
     const history = ctx.verifiedFork.read();
     if (!sameHistory(prefix, history) || !ctx.verifiedFork.history(history, prefix.turnId, prefix.through)) return false;
@@ -333,6 +348,7 @@ export function wsUpgrade(req: Pick<IncomingMessage, "method" | "headers">, iden
   allowFork?: boolean;
   allowForkPrewarm?: boolean;
   allowLargeFork?: boolean;
+  allowForkResume?: boolean;
   recovering: () => boolean; open: (thread: string) => WsAttempt | undefined;
 }): { attempt?: WsAttempt & { verifiedFork?: VerifiedFork; workerFork?: ForkChannel }; wsReason?: string } {
   if (gate.recovering()) return { wsReason: "recovery" };
@@ -354,21 +370,32 @@ export function wsUpgrade(req: Pick<IncomingMessage, "method" | "headers">, iden
     let verifiedFork: VerifiedFork | undefined;
     let workerFork: ForkChannel | undefined;
     if (forkedFrom) {
-      if (gate.allowFork !== true && (meta.request_kind !== "prewarm" ||
-          meta.history_initialization !== "warm_fork" || meta.turn_id !== "")) return { wsReason: "metadata-fork" };
+      const recognized=meta.history_initialization==="warm_fork" || meta.history_initialization==="cold_fork";
+      const prewarm=recognized && meta.request_kind==="prewarm" && meta.turn_id==="";
+      const resume=gate.allowForkResume===true && recognized && meta.request_kind==="turn" &&
+        typeof meta.turn_id==="string" && !!meta.turn_id && Number.isSafeInteger(meta.forked_from_ordinal_exclusive);
+      if (gate.allowFork !== true && !prewarm && !resume) return { wsReason: "metadata-fork" };
       if (headers["x-openai-subagent"] != null || headers["x-codex-parent-thread-id"] != null)
         return { wsReason: "metadata-fork" };
-      try { verifiedFork = verifyFork(gate.sessionsDir, thread, forkedFrom, meta); }
+      try {
+        verifiedFork = verifyFork(gate.sessionsDir, thread, forkedFrom, meta,undefined,resume);
+        if (resume && !verifiedFork && gate.allowFork===true)
+          verifiedFork = verifyFork(gate.sessionsDir, thread, forkedFrom, meta);
+      }
       catch (error) {
+        if (error instanceof ForkPagePending && gate.allowForkPrewarm && prewarm &&
+            Number.isSafeInteger(meta.forked_from_ordinal_exclusive) && meta.forked_from_ordinal_exclusive>0)
+          return {wsReason:"fork-pending"};
         // A size refusal is an invitation to check the same complete chain
         // off-thread, never permission to forward the opening input.
         if (!(error instanceof ForkNeedsWorker) || gate.allowLargeFork !== true ||
-            gate.allowForkPrewarm !== true || meta.request_kind!=="prewarm" || meta.history_initialization!=="warm_fork" ||
-            meta.turn_id!=="" || process.env.CAM_MAX_BODY_MIB?.trim()) throw error;
+            gate.allowForkPrewarm !== true || (!prewarm && !resume) || process.env.CAM_MAX_BODY_MIB?.trim()) throw error;
         workerFork=new ForkChannel({threadId:thread,parent:forkedFrom,sessionsDir:gate.sessionsDir,dir:gate.dir,
-          header:meta,multiTurn:true});
+          header:meta,multiTurn:true,baseInstructionDigest:resume ? forkBase(gate.sessionsDir,gate.dir,thread,forkedFrom) : undefined});
       }
       if (!verifiedFork && !workerFork) return { wsReason: "rollout-fork" };
+      if (verifiedFork?.firstTurn)
+        verifiedFork={...verifiedFork,baseInstructionDigest:forkBase(gate.sessionsDir,gate.dir,thread,forkedFrom)};
     } else {
       const page = ActiveRollout.forSession(gate.sessionsDir,thread);
       try {
@@ -383,6 +410,19 @@ export function wsUpgrade(req: Pick<IncomingMessage, "method" | "headers">, iden
     if (attempt && workerFork) return { attempt: { ...attempt, workerFork } };
     return attempt ? { attempt } : { wsReason: "retry-blocked" };
   } catch { return { wsReason: "unverified" }; }
+}
+
+// A disk fork can prewarm just before its child page is created. No
+// connection slot or upstream socket has been claimed at this point.
+export async function retryForkOpening(probe:()=>ReturnType<typeof wsUpgrade>, cancelled:()=>boolean) {
+  const started=performance.now();
+  for (const delay of [15,30,60,100,150]) {
+    await sleep(delay);
+    if (cancelled() || performance.now()-started>400) break;
+    const next=probe();
+    if (next.wsReason!=="fork-pending") return next;
+  }
+  return {wsReason:"fork-pending",attempt:undefined};
 }
 
 function previewEnabled(history: Parsed[], through: number, turnId: string) {
@@ -602,10 +642,78 @@ function omittedUploads(index:ThreadIndex, input:Json[], report:Json, saved:Sele
     forkInput(sent,index.items);
 }
 
+// A reconnect can repeat the prewarm instruction before the replacement.
+// A tag alone cannot authorize an extra developer message. Match the entire
+// instruction previously sent on this fork, including its ID and content.
+function replayedInstruction(item:Json, fork:VerifiedFork) {
+  const tag=item.internal_chat_message_metadata_passthrough, part=item.content?.[0];
+  return !!fork.baseInstructionDigest && item.type==="message" && item.role==="developer" &&
+    typeof item.id==="string" && !!item.id && item.id.length<512 && Object.keys(item).length===5 &&
+    Array.isArray(item.content) && item.content.length===1 && part?.type==="input_text" &&
+    typeof part.text==="string" && part.text.length<=128*1024 && Object.keys(part).length===2 &&
+    tag && Object.keys(tag).length===1 && Array.isArray(tag.content_item_kinds) &&
+    tag.content_item_kinds.length===1 && tag.content_item_kinds[0]==="model.base_instructions" &&
+    forkItem(undefined,item).digest===fork.baseInstructionDigest;
+}
+
+// Only closed exchanges before the current task. Tool results must be
+// text. Prior user uploads still require exact occurrence, full input
+// equality and confirmed omission in the normal selection pass below.
+function closedToolHistory(history:Parsed[], cut:number, start:number, through:number, thread:string) {
+  const calls=new Set<string>(), turns=new Set<string>();
+  let turn="", pending:Json|undefined, settings:string|undefined, enabled=false, answered=false;
+  for (let i=cut;i<through;i++) {
+    const {type,payload:p}=history[i];
+    if (type==="event_msg" && p.type==="task_started") {
+      if (turn || !p.turn_id || typeof p.turn_id!=="string" || turns.has(p.turn_id) ||
+          !directOwner(thread,p,p.turn_id) || (p.turn_attribution!=null && !directOwner(thread,p.turn_attribution,p.turn_id))) return false;
+      turn=p.turn_id;
+      turns.add(turn);
+      enabled=answered=false;
+    } else if (type==="event_msg" && p.type==="task_complete" && turn) {
+      if (p.turn_id!==turn || p.error || !answered || pending) return false;
+      turn="";
+    } else if (type==="turn_context" && !turn && turns.size) {
+      return false;
+    } else if (type==="turn_context" && turn) {
+      const next=textSettings(p,turn);
+      if (!next || (settings && settings!==next) || !directOwner(thread,p,turn)) return false;
+      settings=next;
+      enabled=true;
+    } else if (type==="response_item") {
+      const stamp=p.internal_chat_message_metadata_passthrough;
+      if (!turn || !enabled || answered || (stamp?.turn_id??turn)!==turn || changesReaderTools(p)) return false;
+      if (pending) {
+        if (p.type!=="function_call_output" || p.call_id!==pending.call_id || typeof p.output!=="string" ||
+            (p.status!=null && p.status!=="completed") || stamp?.turn_id!==turn ||
+            !forkResults([p],forkItem(undefined,pending),turn)) return false;
+        pending=undefined;
+      } else if (p.type==="function_call") {
+        if (i>=start || typeof p.call_id!=="string" || !p.call_id || calls.has(p.call_id) ||
+            typeof p.name!=="string" || !p.name || typeof p.arguments!=="string" || p.status!=="completed" ||
+            stamp?.turn_id!==turn || Object.keys(stamp).length!==1 ||
+            Object.keys(p).some(k=>!["type","status","id","name","arguments","call_id","internal_chat_message_metadata_passthrough"].includes(k))) return false;
+        calls.add(p.call_id);
+        pending=p;
+      } else if (i<start && p.type==="message" && p.role==="user" && p.id &&
+          Array.isArray(p.content) && p.content.some((v:Json)=>v?.type==="input_image") &&
+          p.content.every((v:Json)=>v?.type==="input_image" || (v?.type==="input_text" && typeof v.text==="string"))) {
+        if (!stamp || stamp.turn_id!==turn) return false;
+      } else if (plainMessage(p)) {
+        if (p.role==="assistant") {
+          if (!textAnswer(p)) return false;
+          answered=true;
+        }
+      } else return false;
+    } else if (type==="event_msg" && p.type==="turn_aborted") return false;
+  }
+  return enabled && turn===history[start].payload.turn_id && !pending && !answered;
+}
+
 // A compaction always requires a full input. Only that new input can grant
 // a fresh continuation. The request index also contains pre-cut items, so
 // compare the replacement plus the exact suffix rather than the whole log.
-function matchesRebuild(history: Parsed[], through: number, index: ThreadIndex, input: Json[], turn: string, fork?: VerifiedFork) {
+function matchesRebuild(history: Parsed[], through: number, index: ThreadIndex, input: Json[], turn: string, fork?: VerifiedFork, openingBase=false) {
   const cut = index.requestTurn?.compactionThrough;
   if (!cut || !index.compaction || !index.items || history.length > 16_384 ||
       (fork && fork.compactedThrough !== cut) || history.findLastIndex(r => r.type === "compacted") !== cut-1 ||
@@ -620,11 +728,19 @@ function matchesRebuild(history: Parsed[], through: number, index: ThreadIndex, 
   const task = history[start].payload;
   if (!fork && (!directOwner(index.threadId, task, turn) ||
       (task.turn_attribution != null && !directOwner(index.threadId, task.turn_attribution, turn)))) return false;
-  const visible = [...replacement, ...index.items.slice(index.compaction.before)];
-  if (!visible.every(v => isCompactionItem(v) || plainMessage(v) ||
+  const suffix=index.items.slice(index.compaction.before);
+  const visible = [...replacement, ...suffix];
+  const replay = fork?.firstTurn===turn && input.length===visible.length+1 && replayedInstruction(input[0],fork);
+  // An empty-turn upgrade can race the first user submission. The host
+  // sends its single prewarm instruction inline instead of warming twice.
+  const combined = openingBase && fork?.multiTurn && !fork.firstTurn && input.length===visible.length+1;
+  const tools = replay && suffix.some(v=>call(v) || output(v));
+  if (tools && !closedToolHistory(history,cut,start,through,index.threadId)) return false;
+  if (!visible.every((v,i) => isCompactionItem(v) || plainMessage(v) ||
+      (tools && i>=replacement.length && (call(v) || output(v))) ||
       (v.type === "message" && v.role === "user" && Array.isArray(v.content) &&
        v.content.every((p:Json) => p?.type === "input_text" || p?.type === "input_image")))) return false;
-  if (!forkInput(input, visible)) return false;
+  if (!forkInput(replay || combined ? input.slice(1) : input, visible)) return false;
   // Every surviving position must be the same occurrence as the original.
   const refs = findImages(input);
   return new Set(refs.map(r => r.key)).size === refs.length && refs.every(r => {
@@ -644,9 +760,9 @@ function incidental(row: Parsed) {
 // Require the precise committed answer, end, next start, unchanged turn
 // settings and the single user message, in that order. Never skip a result
 // to find a later matching prompt, even if its contents are identical.
-function nextText(history:Parsed[], prior:WsPrefix, turnId:string, json:Json, upload:boolean, forkOutput?:ForkDigest) {
+function nextText(history:Parsed[], prior:WsPrefix, turnId:string, json:Json, upload:boolean, forkOutput?:ForkDigest, control=false) {
   const proof=prior.text!;
-  if (json.input.length!==1 || textRequest(json,turnId,json.input[0],upload)!==proof.request) return -1;
+  if (!control && (json.input.length!==1 || textRequest(json,turnId,json.input[0],upload)!==proof.request)) return -1;
   for (let i=0;i<prior.through;i++) {
     const r=history[i];
     if (r.type==="event_msg" && r.payload.type==="task_started" && r.payload.turn_id===turnId) return -1;
@@ -668,12 +784,12 @@ function nextText(history:Parsed[], prior:WsPrefix, turnId:string, json:Json, up
       stage++;
       continue;
     }
-    if (!forkOutput && (stage === 2 || stage === 3) && (!directOwner(prior.threadId,p,turnId) ||
+    if ((!forkOutput || control) && (stage === 2 || stage === 3) && (!directOwner(prior.threadId,p,turnId) ||
         (p.turn_attribution != null && !directOwner(prior.threadId,p.turn_attribution,turnId)))) return -1;
-    if ((stage===1 && type==="event_msg" && p.type==="task_complete" && p.turn_id===prior.turnId) ||
+    if ((stage===1 && type==="event_msg" && p.type==="task_complete" && !p.error && p.turn_id===prior.turnId) ||
         (stage===2 && type==="event_msg" && p.type==="task_started" && p.turn_id===turnId) ||
         (stage===3 && type==="turn_context" && textSettings(p,turnId)===proof.settings)) { stage++; continue; }
-    if (stage===4 && type==="response_item" && sameTextMessage(p,json.input[0])) {
+    if (!control && stage===4 && type==="response_item" && sameTextMessage(p,json.input[0])) {
       stage++;
       through=i+1;
       continue;
@@ -682,7 +798,25 @@ function nextText(history:Parsed[], prior:WsPrefix, turnId:string, json:Json, up
   }
   // Only wait for the new fork turn after the exact previous answer and
   // its task_complete are both durable. A missing end cannot prove a handoff.
+  if (control) return stage===3 || stage===4 ? history.length : stage<3 ? 0 : -1;
   return forkOutput && stage < 2 ? -1 : through;
+}
+
+// Codex can submit a standalone control frame after an answer. It carries
+// no materials and must never authorize a continuation of the old prefix.
+function compactControl(json:Json, prior:WsPrefix, turnId:string) {
+  if (json.input.length!==1 || Object.keys(json.input[0]).length!==1 || !prior.text?.answer ||
+      prior.controlEnd || prior.readerTools || prior.generatedReader || !prior.sharedInstructions) return false;
+  const meta=json.client_metadata;
+  const turn=parseResponseObject(meta["x-codex-turn-metadata"]);
+  if (turn.request_kind!=="compaction" || turn.turn_id!==turnId || turn.compaction?.phase!=="standalone_turn" ||
+      turn.compaction.trigger!=="manual" || turn.compaction.reason!=="user_requested" ||
+      (turn.model!=null && turn.model!==json.model)) return false;
+  delete turn.compaction;
+  turn.request_kind="turn";
+  turn.model=json.model;
+  const normalized={...json,client_metadata:{...meta,"x-codex-turn-metadata":JSON.stringify(turn)}};
+  return requestSettings(normalized,turnId)===prior.text.request;
 }
 
 // A failure carries no payload. The caller can briefly retry "rollout pending"
@@ -709,6 +843,7 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
     typeof json.previous_response_id !== "string" || !json.previous_response_id))) return reject("unverified prefix");
   try {
     const fork = ctx.verifiedFork;
+    if (fork?.firstTurn && !previous && fork.firstTurn!==turnId) return reject("fork turn changed");
     if (!fork) {
       const main = threadStatus(sessionsDir, threadId);
       if (main === undefined) return pending();
@@ -720,6 +855,16 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
     const selection = fingerprint(saved);
     if (delta && previous?.selection !== selection) return reject("selection changed");
     const history = fork ? fork.read() : readVerifiedThreadHistory(sessionsDir, threadId);
+    if (input[0]?.type==="compaction_trigger") {
+      if (!delta || !previous || previous.turnId===turnId || !sameHistory(previous,history) ||
+          (fork ? !fork.multiTurn || !ctx.forkOutput : !ctx.directControl) || !compactControl(json,previous,turnId))
+        return reject("unverified compression");
+      const end=nextText(history,previous,turnId,json,false,fork ? ctx.forkOutput : undefined,true);
+      if (!end) return pending();
+      if (end<0) return reject("unverified compression");
+      return {ok:true,changed:false,json,report:{auto:true,images:0,replaced:[],locked:[],sentImageHashes:[]},
+        prefix:{...previous,pages:pagesThrough(history,end),controlEnd:end,text:undefined,toolContinuation:undefined}};
+    }
     const forkReady = fork ? fork.history(history, turnId) : true;
     // Only a cross-turn text delta can prove an incomplete suffix below.
     // A conflict (including a changed page, cut or explicit opt-out) is final.
@@ -739,8 +884,9 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
       const through = suffixEnd(history, anchor, input, end, turnId);
       if (through < 0) return reject("unverified request suffix");
       if (!through || index.turnNumbers.get(turnId) !== index.turns) return pending();
+      const replayText = !fork && ctx.matchedBase && !index.images.length && !index.copies.size && !imageCount(input);
       const rebuilt = !!index.compaction && end === input.length && (fork || ctx.native !== false) &&
-        matchesRebuild(history, through, index, input, turnId, fork);
+        matchesRebuild(history, through, index, replayText ? input.slice(1) : input, turnId, fork,ctx.openingBase);
       if (fork && (index.conflictingImageTurn || input.some(item => item.type === "additional_tools") ||
           !fork.history(history, turnId, through) || (fork.compactedThrough ? !rebuilt : !forkInput(input, index.items!)) ||
           index.requestTurn.disabled == null || index.readerDisabled)) return reject("unverified fork input");
@@ -784,7 +930,7 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
       if ((!fork || fork.multiTurn) && (!index.copies.size || stableUploads) && selectionBound && end>0 &&
           (rebuilt || !history.some(r=>r.type==="compacted")) &&
           !disabledTurn(index) &&
-          ((!fork && !index.compaction && firstText) || stableUploads)) {
+          ((!fork && !index.compaction && firstText) || (rebuilt && replayText && !changed) || stableUploads)) {
         const context=history.slice(0,through).findLast(r=>r.type==="turn_context");
         const settings=context && textSettings(context.payload,turnId), request=textRequest(json,turnId,input[end-1]);
         if (last && settings && request && (!rebuilt || fork || directOwner(threadId, context!.payload, turnId)) &&

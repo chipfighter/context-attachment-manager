@@ -491,7 +491,9 @@ export function buildClaudeIndex(sessionId: string, records: ClaudeRecord[], tra
   let givenThen = 0;
   let countedSince: string[] = [];
   const ownId = (numbering: Numbering | null) => (id: string) => {
-    if (!numbering) return id;
+    // The current numbering grows as we walk the chain. Never reserve a
+    // feature or rating for an upload or tool result that has not arrived.
+    if (!numbering) return images[Number(id.slice(4)) - 1]?.id === id ? id : null;
     const named = byKey.get(numbering.keys.get(id) ?? "");
     if (named) return named.id;
     const beyond = Number(/^IMG-(\d+)$/.exec(id)?.[1] ?? 0) - givenThen;

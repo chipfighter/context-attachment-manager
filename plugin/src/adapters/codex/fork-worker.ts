@@ -6,7 +6,7 @@ import type { ForkCommand, WorkerFork } from "./fork-channel.ts";
 import { verifyFork, forkSelection, type VerifiedFork } from "./ws-fork.ts";
 import { rewriteWsPayload, stillSelected, type WsPrefix } from "./ws-input.ts";
 import { effectiveSelection } from "./selection.ts";
-import { withHistoryCache, type ForkObservation } from "./thread-index.ts";
+import { ForkPageGrew, withHistoryCache, type ForkObservation } from "./thread-index.ts";
 import { ActiveRollout } from "./active-rollout.ts";
 
 setPixelCache(pixelCacheDirOf());
@@ -19,10 +19,10 @@ function processCommand(cmd:ForkCommand) {
     if (session) throw Error();
     const target=cmd.target;
     const {threadId,parent,sessionsDir,dir,header}=target;
-    const fork=verifyFork(sessionsDir,threadId,parent,header,"worker");
+    const fork=verifyFork(sessionsDir,threadId,parent,header,"worker",header.request_kind==="turn");
     if (!fork || !fork.compactedThrough || fork.multiTurn !== target.multiTurn ||
         !forkSelection(effectiveSelection(threadId,sessionsDir,dir),threadId)) throw Error();
-    session={target,fork,checked:false};
+    session={target,fork:{...fork,baseInstructionDigest:target.baseInstructionDigest},checked:false};
     return;
   }
   if (!session) throw Error();
@@ -39,11 +39,11 @@ function processCommand(cmd:ForkCommand) {
     return;
   }
   const {json,turn,previous,turnId,calls,forkOutput}=cmd;
-  if (!fork.frame(json.client_metadata,turn) || !!previous !== !!prefix ||
+  if (!fork.frame(json.client_metadata,turn,json.input[0]?.type==="compaction_trigger") || !!previous !== !!prefix ||
       (prefix && (!session.checked || previous?.through !== prefix.through ||
         previous.turnId !== prefix.turnId || previous.selection !== prefix.selection))) throw Error();
   const prior=prefix && previous ? {...previous,pages:prefix.pages} : undefined;
-  const result=rewriteWsPayload(json,{...ctx,turnId,calls,forkOutput,native:false},prior);
+  const result=rewriteWsPayload(json,{...ctx,turnId,calls,forkOutput,native:false,openingBase:cmd.openingBase},prior);
   if (!result.ok) return result;
   session.prefix=result.prefix;
   session.checked=false;
@@ -56,7 +56,15 @@ parentPort!.on("message",async (cmd:ForkCommand)=>{
     const work={scanned:0,rechecked:0,scanMs:0,verifyMs:0,openMs:0,workerMs:0};
     const observation:ForkObservation={work};
     const run=()=>withHistoryCache(()=>processCommand(cmd),active,observation);
-    let result=run();
+    let result:ReturnType<typeof run>;
+    try { result=run(); }
+    catch (error) {
+      // The first task can reach disk during a cold parent scan. Recheck
+      // the entire chain once, including the previous bytes of any page
+      // that grew. Never retry changed ownership or a failed digest.
+      if (cmd.op!=="open" || !(error instanceof ForkPageGrew)) throw error;
+      result=run();
+    }
     // The socket owns a single outstanding command. A delayed append
     // should never require copying a large frame across isolates again.
     while (result && !result.ok && result.reason==="rollout pending" && performance.now()-start<400) {

@@ -1108,7 +1108,7 @@ export function buildIndex(threadId: string, history: Parsed[], options: { chron
       if (recentReply >= 0 && summaryReply(items[recentReply], record.payload.message)) summaries.add(recentReply);
       recentReply = -1;
       if (record === latest)
-        compaction = { before: items.length, kept: new Set(findImages(record.payload.replacement_history).map((ref) => ref.key)), notes: copyNotes(notes) };
+        compaction = { before: items.length, kept: new Set(findImages(record.payload.replacement_history).map((ref) => ref.key)), notes: new Map() };
     }
     if (record.type === "event_msg" && record.payload.type === "task_started" && record.payload.turn_id) {
       current = record.payload.turn_id;
@@ -1119,13 +1119,8 @@ export function buildIndex(threadId: string, history: Parsed[], options: { chron
     if (record.type !== "response_item") continue;
     items.push(record.payload);
     activeTurn.push(current);
-    // v0.8: only the model's own replies.
     const { type, role, content } = record.payload;
-    if (type === "message" && role === "assistant" && Array.isArray(content)) {
-      recentReply = items.length - 1;
-      const turn = current ? turnNumbers.get(current) ?? null : null;
-      for (const part of content) if (part?.type === "output_text" && typeof part.text === "string") addNotes(notes, part.text, turn, undefined, items.length - 1);
-    }
+    if (type === "message" && role === "assistant" && Array.isArray(content)) recentReply = items.length - 1;
   }
   const images: IndexedImage[] = [];
   const byKey = new Map<string, IndexedImage>();
@@ -1149,7 +1144,14 @@ export function buildIndex(threadId: string, history: Parsed[], options: { chron
     }
   }
   const inferred = inferRecalled(items, refs, images, aliases);
-  const nextId = () => `IMG-${String(images.length + aliases.size + 1).padStart(3, "0")}`;
+  // A guessed number in an earlier reply must not describe a future
+  // upload. An inferred alias starts at its copy, not at its original.
+  const issued = new Map<string, number>();
+  const nextId = (item: number) => {
+    const id = `IMG-${String(issued.size + 1).padStart(3, "0")}`;
+    issued.set(id, item);
+    return id;
+  };
   for (const ref of refs) {
     if (byKey.has(ref.key) || copies.has(ref.key)) continue;
     const turnId = ref.turnId ?? activeTurn[ref.item];
@@ -1163,17 +1165,29 @@ export function buildIndex(threadId: string, history: Parsed[], options: { chron
         (ref.fetchedId && pixelSha256 !== null && original.pixelSha256 === pixelSha256))) {
       // An unlabelled copy used to receive its own number. Reserve it so every
       // following image keeps its id, including in tasks created before the fix.
-      const alias = ref.fetchedId ? null : nextId();
+      const alias = ref.fetchedId ? null : nextId(ref.item);
       if (alias) aliases.set(alias, original);
       copies.set(ref.key, { key: ref.key, of: original.id, turn,
         ...(alias ? { alias } : {}),
         ...(compaction && ref.item < compaction.before ? { compacted: !compaction.kept.has(ref.key), item: ref.item } : {}) });
       continue;
     }
-    const entry: IndexedImage = { ...ref, id: nextId(), turn, bytes: Math.floor((ref.base64Chars * 3) / 4), pixelSha256 };
+    const entry: IndexedImage = { ...ref, id: nextId(ref.item), turn, bytes: Math.floor((ref.base64Chars * 3) / 4), pixelSha256 };
     images.push(entry);
     byKey.set(ref.key, entry);
   }
+  // Replay the assistant's annotations in their original order. Keep the
+  // boundary snapshot independent of corrections after the last compaction.
+  for (let item = 0; item < items.length; item++) {
+    if (compaction?.before === item) compaction.notes = copyNotes(notes);
+    const { type, role, content } = items[item];
+    if (type !== "message" || role !== "assistant" || !Array.isArray(content)) continue;
+    const active = activeTurn[item];
+    const turn = active ? turnNumbers.get(active) ?? null : null;
+    for (const part of content) if (part?.type === "output_text" && typeof part.text === "string")
+      addNotes(notes, part.text, turn, id => (issued.get(id) ?? Infinity) < item ? id : null, item);
+  }
+  if (compaction?.before === items.length) compaction.notes = copyNotes(notes);
   // Keep the panel's name lookup across the whole timeline. A request label can
   // only inherit a name known by this occurrence, even within a multi-image item.
   const named = new Map<string, string>();
@@ -1533,6 +1547,8 @@ function forkPrefix(file: string | number, prior: FileCache) {
 export class ForkNeedsWorker extends Error {
   constructor() { super("large fork"); }
 }
+export class ForkPagePending extends Error {}
+export class ForkPageGrew extends Error {}
 const SYNC_FORK_BYTES = 24 * 1024 ** 2;
 const WORKER_FORK_BYTES = 512 * 1024 ** 2;
 
@@ -1550,6 +1566,7 @@ export function readSocketFork(sessions: string, thread: string, parent: string,
     if (childIds.length + parentIds.size > 16) throw Error("too many fork pages");
   }
   const stamps = new Map<string, FileStamp>();
+  if (!tree.threadOf.has(thread)) throw new ForkPagePending("missing fork child");
   const limit = worker ? WORKER_FORK_BYTES : SYNC_FORK_BYTES;
   if (!worker && childIds.length > 1) {
     // All child continuations must be complete. Their sizes are a lower
@@ -1566,6 +1583,7 @@ export function readSocketFork(sessions: string, thread: string, parent: string,
     if (relative(sessions,file).startsWith("..") || stamps.has(file) || !stamp.isFile() || stamp.nlink !== 1 ||
         existsSync(file + ".zst")) throw Error("unverified fork page");
     stamps.set(file, stamp);
+    if (id===thread && !stamp.size) throw new ForkPagePending("empty fork child");
     const end = inherited?.end_byte_offset ?? stamp.size;
     // A legacy two-page fork may have only a byte offset. Retain its
     // whole-file cap. Newer cuts also prove the absolute ordinal.
@@ -1632,7 +1650,13 @@ export function readSocketFork(sessions: string, thread: string, parent: string,
     for (const row of page.records) result.push(row);
     previous = page;
   }
-  for (const [file, stamp] of stamps) if (!sameFile(stamp, lstatSync(file))) throw Error("fork changed");
+  for (const [file, stamp] of stamps) {
+    const now=lstatSync(file);
+    if (sameFile(stamp,now)) continue;
+    if (worker && now.isFile() && now.nlink===1 && stamp.ino===now.ino && now.size>stamp.size)
+      throw new ForkPageGrew("fork changed");
+    throw Error("fork changed");
+  }
   const proof = worker && requests.getStore()?.fork;
   if (proof) proof.witness = Array.from(stamps, ([file, { ino, size, mtimeMs, ctimeMs }]) =>
     ({ file, stamp: { ino, size, mtimeMs, ctimeMs } }));
