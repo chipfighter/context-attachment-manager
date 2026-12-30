@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { join } from "node:path";
 import type { Lang } from "./core/lang.ts";
 import { systemLang } from "./core/language.ts";
+import { briefUsage, projectBrief } from "./project-brief.ts";
 import { ProjectStore } from "./core/project/store.ts";
 import { ProjectError } from "./core/project/types.ts";
 import { startProjectPanel } from "./project-panel.ts";
@@ -95,14 +96,20 @@ export async function projectControl(args: string[], data: string, lang: Lang) {
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   const [action="open",flag] = args;
   const usage = t("在项目目录运行 cam project [open [--no-browser] | status | off]，在面板中控制共享。",
-    "From the project directory run cam project [open [--no-browser] | status | off]. Manage access in the panel.");
+    "From the project directory run cam project [open [--no-browser] | status | off]. Manage access in the panel.")
+    + "\n" + briefUsage + t("  仅预览本机定案引用，--notes 包含备注。","  Preview local selections only. --notes includes decision notes.");
   if (action === "--help" || action === "help") { console.log(usage); return; }
+  if (action === "brief" && flag === "--help" && args.length === 2) { console.log(usage); return; }
   try {
-    if (args.length > 2 || (flag && (flag !== "--no-browser" || action !== "open")) ||
-        !["open","off","status"].includes(action)) throw new ProjectError("invalid",usage);
+    if (action !== "brief" && (args.length > 2 || (flag && (flag !== "--no-browser" || action !== "open")) ||
+        !["open","off","status"].includes(action))) throw new ProjectError("invalid",usage);
     if (action !== "status" && !ownerTerminal(process.env,!!process.stdin.isTTY,!!process.stdout.isTTY))
       throw new ProjectError("terminal",t("请在项目目录中打开独立的交互终端，再运行 cam project。",
         "Run cam project from a separate interactive terminal in the project folder."));
+    if (action === "brief") {
+      console.log(JSON.stringify(projectBrief(data,process.cwd(),args.slice(1),lang),null,2));
+      return;
+    }
     using project = new ProjectStore(data,process.cwd(),action === "open");
     if (action === "status" || action === "off") {
       const state = action === "off" ? project.manage({op:"enable",enabled:false}) : project.state();

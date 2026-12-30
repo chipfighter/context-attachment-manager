@@ -485,7 +485,7 @@ async function main(): Promise<void> {
     console.log(`Antigravity (CAM): launched via ${record.routeUrl} (engine PID ${engine.health.pid}).`);
     return;
   }
-  if (!command || !threadId) throw new Error("usage: cam.ts install [--port N] | setup [--port N] | uninstall | status | stats [--days 1..30] [--json] | doctor [--port N] | detect | connect|disconnect <platform> [--apply] [--provider NAME] [--base-url URL] | launch antigravity [--port N] [--force] | list|uncheck|check|check-all <thread id> [IMG-…] | (media|video) grant|status|revoke|clear <thread id> | project [open|status|off]");
+  if (!command || !threadId) throw new Error("usage: cam.ts install [--port N] | setup [--port N] | uninstall | status | stats [--days 1..30] [--json] | doctor [--port N] | detect | connect|disconnect <platform> [--apply] [--provider NAME] [--base-url URL] | launch antigravity [--port N] [--force] | list|uncheck|check|check-all <thread id> [IMG-…] | (media|video) grant|status|revoke|clear <thread id> | project [open|status|off|brief --slot <name> ... [--notes]]");
   const options = { sessionsDir: join(codexHome(), "sessions") };
   if (command === "list") console.log(table(loadPanelState(threadId, options)));
   else if (command === "uncheck") console.log(table(applySelection(threadId, { uncheck: ids }, options)));

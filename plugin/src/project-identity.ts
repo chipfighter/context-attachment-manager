@@ -19,16 +19,11 @@ import { nativeSession } from "./handoff-native.ts";
 import type { Homes, Peer } from "./handoff-scope.ts";
 import { identityHandler } from "./project-identity-rpc.ts";
 import { AppAudio } from "./project-app-audio.ts";
+import { projectFields } from "./project-contract.ts";
 import { ClaudeProjectPanel, type ProjectLauncher } from "./project-host-panel.ts";
 export { projectIdentity } from "./project-identity-rpc.ts";
 
 type Json = Record<string, any>;
-const fields = new Map([
-  ["cam_project_list", ["kind", "query", "offset"]],
-  ["cam_project_read", ["id", "page", "firstLine", "lastLine", "start", "end", "frames", "sound", "track"]],
-  ["cam_project_publish", ["file", "asset", "title"]],
-  ["cam_project_decide", ["slot", "id", "base", "note"]],
-]);
 const record = (v: unknown): v is Json => !!v && typeof v === "object" && !Array.isArray(v);
 const uuid = (v: unknown): v is string => typeof v === "string" && THREAD_ID.test(v);
 const hash = (...parts: string[]) => createHash("sha256").update(JSON.stringify(["cam/project/v1", ...parts])).digest("hex");
@@ -219,7 +214,7 @@ export class ProjectIdentities {
     // A changed input (even an extra identity field) also burns its binding.
     const call = meta["claudecode/toolUseId"];
     const bound = host === "claude" && this.claude.takeProject(owner, call, name, args);
-    const allowed = fields.get(name);
+    const allowed = projectFields.get(name);
     check(existsSync(this.projects) && allowed && record(args) &&
       Object.keys(args).every(key => allowed.includes(key)));
     if (host === "codex") {

@@ -107,7 +107,9 @@ async function main(): Promise<void> {
       const tools = handler.tools();
       if (projectHost && projectsEnabled()) {
         try {
-          const { projectTools } = await import("./project-tools.ts");
+          // Listing tools needs only the schema. Load storage, renderers and
+          // identity transport on the first actual project call.
+          const { projectTools } = await import("./project-contract.ts");
           tools.push(...projectTools(projectHost, handler.lang()));
           projectFailure = "";
         } catch (error) {
