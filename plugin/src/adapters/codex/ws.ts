@@ -99,7 +99,7 @@ function historyCeiling(limit: number, trial?: boolean) {
 }
 
 export class WsTurn {
-  private readonly page = new ActiveRollout();
+  private readonly page: ActiveRollout;
   close() { this.page.close(); }
   private streamId?: string;
   private sentImages = false;
@@ -109,7 +109,10 @@ export class WsTurn {
   private audioIds = new Set<string>();
   private forkIds?: Set<string>;
   private ctx: Context;
-  constructor(ctx: Context) { this.ctx = ctx; }
+  constructor(ctx: Context) {
+    this.ctx = ctx;
+    this.page = ctx.verifiedFork ? new ActiveRollout() : ActiveRollout.forSession(ctx.sessionsDir,ctx.threadId);
+  }
 
   // A prewarm has no task data. Only a previously submitted image can
   // require reconstruction of result boundaries during HTTP fallback.
@@ -183,7 +186,8 @@ export class WsTurn {
     if (!id(turnId) || !/^[\w.-]{1,128}$/.test(turnId) || (turn.turn_id && turn.turn_id !== turnId)) throw Error("missing turn");
     const delta = !!(j.previous_response_id && prev?.prefix);
     const nextTurn = delta && prev!.prefix!.turnId !== turnId;
-    if (fork && prev?.prefix && (!delta || nextTurn)) throw new Refusal("fork requires HTTP");
+    if (fork && prev?.prefix && (!delta || (nextTurn && (!fork.multiTurn || !prev.prefix.toolContinuation))))
+      throw new Refusal("fork requires HTTP");
     if (large && delta) throw new Refusal("incremental request too large");
     // The CLI can link its first full input to the empty prewarm response.
     const warm = !!j.previous_response_id && !delta;
@@ -314,8 +318,10 @@ export class WsTurn {
     const wireImages = refs.length;
     this.sentImages ||= wireImages > 0;
     if (!production || offer || (out.changed && !flight.prefix.text?.omittedLanguage) || grouped ||
-        this.sentImages || flight.audio || (delta && !nextTurn))
+        this.sentImages || flight.audio || (delta && !nextTurn && !flight.prefix.toolContinuation)) {
       delete flight.prefix.text;
+      delete flight.prefix.toolContinuation;
+    }
     flight.usage = requestUsage(out.report, data.length, encoded.length);
     if (this.ctx.onResponseUsage && production && ctx.native && !transfer && !flight.audio && !out.report.nativeAudio)
       flight.meter = {};
@@ -397,7 +403,10 @@ export class WsTurn {
     }
     if (f.warmup && (e.type === "response.output_item.added" || e.type === "response.output_item.done" ||
         e.response?.output?.length)) throw Error("nonempty warmup");
-    if (f.prefix?.text && invalidResponseEvent(e)) delete f.prefix.text;
+    if (f.prefix && invalidResponseEvent(e)) {
+      delete f.prefix.text;
+      delete f.prefix.toolContinuation;
+    }
     if (f.prefix?.text) {
       if (e.type === "response.output_item.done") {
         const answer = textAnswer(e.item);
@@ -407,9 +416,16 @@ export class WsTurn {
         delete f.prefix.text;
     }
     if (e.type === "response.output_item.done") {
-      if (fork) {
-        if (e.output_index != null && e.output_index !== (f.forkDone?.count ?? 0)) throw Error("out of order fork output");
-        f.forkDone = forkItem(f.forkDone, e.item);
+      if (fork || f.prefix?.toolContinuation) {
+        try {
+          if (e.output_index != null && e.output_index !== (f.forkDone?.count ?? 0)) throw Error("out of order fork output");
+          if (!fork && e.item?.type !== "function_call") {
+            if (!textAnswer(e.item)) delete f.prefix!.toolContinuation;
+          } else f.forkDone = forkItem(f.forkDone, e.item);
+        } catch (error) {
+          if (fork) throw error;
+          delete f.prefix!.toolContinuation;
+        }
       }
       item(e.item);
     }
@@ -428,6 +444,18 @@ export class WsTurn {
       }
       if (Array.isArray(r.output)) r.output.forEach(item);
       let forkOutput: ForkDigest | undefined;
+      if (!fork && f.prefix?.toolContinuation && f.calls.size) {
+        try {
+          if (!completedResponse(r) || !Array.isArray(r.output) || r.output.length !== f.calls.size ||
+              r.output.some((v:Json)=>v.type!=="function_call" || !f.calls.has(v.call_id)))
+            throw Error("mixed tool response");
+          for (const value of r.output) forkOutput = forkItem(forkOutput, value);
+          if (f.forkDone && f.forkDone.digest !== forkOutput?.digest) throw Error("changed tool response");
+        } catch {
+          forkOutput = undefined;
+          delete f.prefix.toolContinuation;
+        }
+      }
       if (fork) {
         const seen = this.forkIds ??= new Set<string>();
         const key = createHash("sha256").update(r.id).digest("hex");
@@ -437,6 +465,7 @@ export class WsTurn {
         if (f.forkDone && (f.forkDone.count !== forkOutput?.count || f.forkDone.digest !== forkOutput.digest))
           throw Error("changed fork output");
         const calls = r.output.filter((v: Json) => v.type === "function_call" || v.type === "custom_tool_call");
+        if (f.prefix?.toolContinuation && calls.length && calls.length !== r.output.length) delete f.prefix.toolContinuation;
         if (calls.length !== f.calls.size || new Set(calls.map((v: Json) => v.call_id)).size !== calls.length)
           throw Error("unverified fork calls");
       }

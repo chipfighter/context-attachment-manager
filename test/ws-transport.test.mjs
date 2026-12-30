@@ -1,7 +1,7 @@
 // Synthetic files and in-memory Duplex streams only. No proxy listener or provider.
 import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Duplex } from "node:stream";
@@ -290,6 +290,102 @@ test("first image after text keeps the original and contributes to the replay pr
   ws.close();
 });
 
+function cut(n) {
+  return { type: "compaction", id: "c" + n, encrypted_content: "opaque-" + n };
+}
+
+function compressedChain(keep = false, interrupted = false) {
+  const c = textChain();
+  const first = c.ask(1, true).input[0];
+  c.answer(1, "draft", {}, false);
+  c.f.append("compacted", { replacement_history: [cut(1)] });
+  c.ask(2, interrupted);
+  if (interrupted) c.f.append("event_msg", { type: "turn_aborted", turn_id: "turn-2" });
+  else c.answer(2, "edit", {}, false);
+  const replacement = keep ? [first, cut(2)] : [cut(2)];
+  c.f.append("compacted", { replacement_history: replacement });
+  const req = c.ask(3);
+  return { ...c, req: { ...req, input: [...replacement, ...req.input] } };
+}
+
+test("after two compactions only a fresh complete snapshot can resume ordinary text", async () => {
+  for (const retain of [true, false]) {
+    const { ws, f, req, ask, answer } = compressedChain(retain);
+    const first = await ws.prepare(pack(req));
+    assert.equal(first.stats.delta, false);
+    assert.equal(first.stats.wireImages, 0);
+    assert.match(first.data.toString(), /IMG-001/);
+    const full = rewriteBody(pack({ model: req.model, input: req.input }), undefined, threadId, f.sessionsDir, f.dir, "turn-3");
+    assert.deepEqual(JSON.parse(first.data).input, JSON.parse(full.body).input);
+    ws.checkSelection();
+    assert.equal(answer(3), false);
+    for (let n = 4; n <= 6; n++) {
+      const delta = { ...ask(n), previous_response_id: "r" + (n-1) };
+      const next = await ws.prepare(pack(delta));
+      assert.equal(next.stats.delta, true);
+      assert.deepEqual(next.data, pack(delta));
+      ws.checkSelection();
+      assert.equal(answer(n), false);
+    }
+    f.append("compacted", { replacement_history: [cut(3)] });
+    await assert.rejects(ws.prepare(pack({ ...ask(7), previous_response_id: "r6" })));
+    ws.close();
+  }
+});
+
+test("incomplete or superseded rebuilds cannot grant a continuation", async () => {
+  for (const mutation of ["omitted retained message", "stale", "mismatched content", "extra field", "interrupted", "disabled"]) {
+    const { ws, req, f } = compressedChain(mutation === "omitted retained message", mutation === "interrupted");
+    const body = structuredClone(req);
+    if (mutation === "omitted retained message") body.input.shift();
+    if (mutation === "mismatched content") body.input[0].encrypted_content += "x";
+    if (mutation === "extra field") body.input[0].unknown = true;
+    if (mutation === "stale") f.append("compacted", { replacement_history: [cut(3)] });
+    if (mutation === "disabled") f.append("turn_context", { turn_id: "turn-3", disabled_plugin_ids: ["codex-attachment-manager"] });
+    const first = await ws.prepare(pack(body)).catch(e => {
+      assert.match(e.message,/rollout pending|full rewrite failed|unverified/);
+      return null;
+    });
+    if (first) assert.equal(ws.flight.prefix.text, undefined, mutation);
+    ws.close();
+  }
+});
+
+test("a second compaction while the rebuilt frame is being encoded retires its proof", async () => {
+  const { ws, f, req } = compressedChain();
+  await ws.prepare(pack(req));
+  f.append("compacted", { replacement_history: [cut(3)] });
+  assert.throws(() => ws.checkSelection(), /changed/);
+  ws.close();
+});
+
+test("a rebuilt turn cannot hide a changed permission between intact append boundaries", async () => {
+  const { ws, f, req } = compressedChain();
+  const original=readFileSync(f.file,"utf8");
+  const slot='"disabled_plugin_ids":[]';
+  const blocked='"disabled_plugin_ids":["codex-attachment-manager"]';
+  const offset=original.lastIndexOf(slot);
+  const before=original.slice(0,offset), after=original.slice(offset+slot.length);
+  const padding=JSON.stringify({type:"event_msg",payload:{type:"token_count",detail:"s".repeat(600)}})+"\n";
+  writeFileSync(f.file,before+slot.padEnd(blocked.length)+after+padding);
+  await ws.prepare(pack(req));
+  ws.checkSelection();
+  writeFileSync(f.file,before+blocked+after+padding+padding);
+  assert.throws(()=>ws.checkSelection(),/changed/);
+  ws.close();
+});
+
+test("a disabled turn remains revoked if a later context re-enables the plugin", async () => {
+  const { ws, f, req }=compressedChain();
+  const original=readFileSync(f.file,"utf8").trimEnd().split("\n");
+  original.splice(-2,0,JSON.stringify({ type:"turn_context", payload: {
+    turn_id:"turn-3", disabled_plugin_ids:["codex-attachment-manager@local"]
+  }}));
+  writeFileSync(f.file,original.join("\n")+"\n");
+  await assert.rejects(ws.prepare(pack(req)),/disabled|full rewrite failed/);
+  ws.close();
+});
+
 async function resumedUpload() {
   const c = textChain();
   c.ask(1, true);
@@ -400,6 +496,123 @@ test("fork discovery is opt-in, with a real inherited cut and an independent aut
 const tool = n => ({ type: "function_call", name: "tool", arguments: "{}", call_id: "call-" + n });
 const result = n => ({ type: "function_call_output", call_id: "call-" + n,
   output: n % 2 ? "private-" + n : [{ type: "input_text", text: "private-" + n }] });
+
+test("a verified main-thread tool chain can end in a text delta after a rebuild", async () => {
+  for (const change of ["none","changed receipt","changed call","model","aborted","invalid output"]) {
+    const { ws, f, req, ask, answer }=compressedChain();
+    await ws.prepare(pack(req));
+    for (let n=1; n<=5; n++) {
+      const call=tool(n), receipt=result(n);
+      const observe = event=>ws.observe(pack(event));
+      if (change==="aborted" && n===3) observe({type:"response.cancelled"});
+      observe({type:"response.output_item.done",item:change==="invalid output" && n===3 ? {...call,name:"other"} : call});
+      observe({type:"response.completed",response:{id:"step-"+n,status:"completed",output:[call]}});
+      f.append("response_item",change==="changed call" && n===3 ? {...call,arguments:"changed"} : call);
+      f.append("response_item",change==="changed receipt" && n===3 ? {...receipt,output:"changed"} : receipt);
+      const body=pack({...req, model:change==="model" && n===3?"other":req.model,
+        previous_response_id:"step-"+n, input:[receipt]});
+      const sent=await ws.prepare(body);
+      assert.ok(sent.stats.delta);
+      assert.deepEqual(sent.data,body);
+      ws.checkSelection();
+    }
+    assert.equal(answer(3),change!=="none",change);
+    if(change==="none"){
+      const next=pack({...ask(4),previous_response_id:"r3"});
+      const accepted=await ws.prepare(next);
+      assert.ok(accepted.stats.delta);
+      assert.deepEqual(accepted.data,next);
+      ws.checkSelection();
+    }
+    ws.close();
+  }
+});
+
+function multiFork({ mismatch = false, alter = false } = {}) {
+  const f = fixture();
+  const p2 = "33333333-4444-5555-6666-777777777777", c2 = "44444444-5555-6666-7777-888888888888";
+  const source = f.file.replace(threadId, parent);
+  const page = (path, id) => path.replace(".jsonl", "_" + id + ".jsonl");
+  const line = (type, payload) => JSON.stringify({ type, payload }) + "\n";
+  const first = { ...user, id: "inherited", content: [...user.content, photo] };
+  const header = (id, extra) => line("session_meta", { id, source: "cli", creator_account_id: "same", ...extra });
+  const base = (thread_id, data, end_ordinal_exclusive) =>
+    ({ thread_id, end_byte_offset: Buffer.byteLength(data), end_ordinal_exclusive });
+  const p = header(parent) + line("event_msg", { type: "task_started", turn_id: "original" }) +
+    line("response_item", first) + line("event_msg", { type: "task_complete", turn_id: "original" });
+  writeFileSync(source,p);
+  const second = header(parent,{ history_base:base(parent,p,4) }) +
+    line("compacted",{replacement_history:[cut(1)]}) + line("compacted",{replacement_history:[cut(2)]});
+  writeFileSync(page(source,p2),second + line("response_item",{ ...user, id:"forbidden" }));
+  const child = header(threadId,{ forked_from_id:parent, history_base:base(p2,second,7),
+    creator_account_id:mismatch?"other":"same" });
+  writeFileSync(f.file,child);
+  const file = page(f.file,c2);
+  writeFileSync(file,header(threadId,{history_base:base(threadId,child,8),creator_account_id:mismatch?"other":"same"}));
+  const append = (type,payload) => appendFileSync(file,line(type,payload));
+  writeSelection({threadId,unchecked:{},auto:true,inheritedFrom:parent,autoSince:"2026-01-01T00:00:00Z"},f.dir);
+  const info = turn_id => ({ thread_id:threadId,...forkMeta,turn_id,history_initialization:"warm_fork",
+    request_kind:turn_id?"turn":"prewarm",forked_from_ordinal_exclusive:7 });
+  const bound = f.upgrade(info(""),{}, {allowForkPrewarm:true});
+  if (mismatch) { assert.ok(!bound.attempt); return; }
+  assert.ok(bound.attempt?.verifiedFork);
+  const ws = new WsTurn({...f,...bound.attempt});
+  const payload = (turn_id,input,previous_response_id) => ({ type:"response.create", model:"local", input,
+    client_metadata:{thread_id:threadId,turn_id,[metaKey]:JSON.stringify(info(turn_id))}, previous_response_id });
+  const prompt = turn_id => {
+    const q = {...user,id:"prompt-"+turn_id};
+    append("event_msg",{type:"task_started",turn_id});
+    append("turn_context",{turn_id,disabled_plugin_ids:[]});
+    append("response_item",q);
+    return q;
+  };
+  const question = prompt("one");
+  return { ws, append, payload, prompt,
+    initial: payload("one", [alter ? {...cut(2), other:true} : cut(2),question]) };
+}
+
+test("a paged fork after two cuts keeps verified tools and the next text turn on the same connection", async () => {
+  multiFork({mismatch:true});
+  const forged=multiFork({alter:true});
+  await assert.rejects(forged.ws.prepare(pack(forged.initial)),/unverified fork input/);
+  forged.ws.close();
+  for(const mutation of ["none","model","context","modified answer","late revocation"]) {
+    const {ws,append,payload,prompt,initial} = multiFork();
+    const complete=(id,output)=>ws.observe(pack({type:"response.completed",response:{id,status:"completed",output}}));
+    const full=await ws.prepare(pack(initial));
+    assert.match(full.data.toString(),/IMG-001/);
+    assert.doesNotMatch(full.data.toString(),/forbidden|data:image/);
+    ws.checkSelection();
+    const call=tool(1), receipt=result(1);
+    assert.equal(complete("r1",[call]),false);
+    append("response_item",call);
+    if(mutation==="context") append("turn_context",{turn_id:"one",disabled_plugin_ids:[],model:"different"});
+    append("response_item",receipt);
+    const tail=payload("one",[receipt],"r1");
+    if(mutation==="model") tail.model="different";
+    const step=await ws.prepare(pack(tail));
+    assert.equal(step.stats.delta,true);
+    ws.checkSelection();
+    const answer={type:"message",role:"assistant",id:"reply",content:[{type:"output_text",text:"ok"}]};
+    const close=complete("r2",[answer]);
+    if(mutation==="context"||mutation==="model") { assert.equal(close,true); ws.close(); continue; }
+    assert.equal(close,false);
+    append("response_item",mutation==="modified answer"?{...answer,phase:"final_answer"}:answer);
+    append("event_msg",{type:"task_complete",turn_id:"one"});
+    const body=pack(payload("two",[prompt("two")],"r2"));
+    if(mutation==="modified answer") await assert.rejects(ws.prepare(body),/unverified text turn/);
+    else {
+      const delta=await ws.prepare(body);
+      assert.equal(delta.stats.delta,true);
+      assert.deepEqual(delta.data,body);
+      if(mutation==="late revocation") {
+        append("turn_context",{turn_id:"two",disabled_plugin_ids:["codex-attachment-manager"]});
+        assert.throws(()=>ws.checkSelection(),/changed/);
+      } else ws.checkSelection();
+    }
+    ws.close();
+  }
+});
 
 test("fork tool chain matches every full HTTP rewrite without repeating the inherited image", { timeout: 5000 }, async t => {
   let elevated = 0;

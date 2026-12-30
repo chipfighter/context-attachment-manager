@@ -8,6 +8,9 @@ import { readSocketFork, type Parsed } from "./thread-index.ts";
 
 type Json = Record<string, any>;
 export type VerifiedFork = {
+  readonly parent: string;
+  readonly compactedThrough?: number;
+  readonly multiTurn?: boolean;
   read: () => Parsed[];
   frame: (meta: Json, turn: Json) => boolean;
   history: (records: Parsed[], turnId: string, through?: number) => boolean;
@@ -18,9 +21,8 @@ export function forkSelection(saved: Selection, thread: string) {
     !Object.keys(saved.unchecked).length && !Object.keys(saved.pinned ?? {}).length;
 }
 
-// Require the actual two-page chain, not merely a fork label. The strict
-// reader has already checked owners, complete lines and decompressed offsets.
-// Nested forks, continuations and any compaction stay with full HTTP.
+// The bounded reader checks page order, absolute cuts and owner IDs. Bind
+// every page and compaction by identity for the lifetime of this socket.
 export function verifyFork(dir: string, thread: string, parent: string, header: Json): VerifiedFork | undefined {
   if (typeof thread !== "string" || typeof parent !== "string" || !THREAD_ID.test(thread) ||
       !THREAD_ID.test(parent) || parent === thread) return;
@@ -37,21 +39,38 @@ export function verifyFork(dir: string, thread: string, parent: string, header: 
       !identity(header, header.turn_id)) return;
   const read = () => readSocketFork(dir,thread,parent);
   const history = read();
-  const pages = history.filter(r => r.type === "session_meta");
-  if (pages.length !== 2 || pages.some(p => p.offset !== 0)) return;
-  const [from, child] = pages;
-  const boundary = history.indexOf(child);
+  const boundary = history.findIndex(r => r.type === "session_meta" && r.payload.id === thread);
+  if (boundary <= 0) return;
+  for (const key of ["creator_account_id","creator_user_id"]) {
+    const a = history[0].payload[key], b = history[boundary].payload[key];
+    if (a != null && b != null && a !== b) return;
+  }
   const ordinal = (row: Json) => row.forked_from_ordinal_exclusive == null || row.forked_from_ordinal_exclusive === boundary;
-  const { history_base: base, forked_from_id, ...owner } = child.payload;
-  const user = (id: string, meta: Json) => meta.id === id && ["cli", "vscode"].includes(meta.source) &&
-    (meta.thread_source == null || meta.thread_source === "user") && nativeOwner(id, meta);
-  if (!user(parent, from.payload) || !user(thread, owner) || base?.thread_id !== parent || !ordinal(header) || !ordinal(owner) ||
-      forked_from_id !== parent || (base.end_ordinal_exclusive != null && base.end_ordinal_exclusive !== boundary) ||
-      history.some(r => r.type === "compacted")) return;
-  const firstPage = new WeakRef(from), forkPage = new WeakRef(child);
+  if (!ordinal(header)) return;
   const expectedTurn = warm && header.turn_id === "" ? undefined : header.turn_id;
+  const anchors = new Map<number, WeakRef<Parsed>>();
+  let compactedThrough: number | undefined;
+  for (const [i, row] of history.entries()) {
+    if (row.type === "session_meta") {
+      const id = i < boundary ? parent : thread;
+      const first = history[i < boundary ? 0 : boundary].payload;
+      const { history_base, forked_from_id, ...owner } = row.payload;
+      if (row.offset !== 0 || owner.id !== id || (history_base && !THREAD_ID.test(history_base.thread_id)) ||
+          !["cli", "vscode"].includes(owner.source) ||
+          (owner.thread_source != null && owner.thread_source !== "user") ||
+          (owner.agent_name != null && owner.agent_name !== "/root") || !nativeOwner(id, owner) ||
+          (id === parent ? owner.forked_from_ordinal_exclusive != null : !ordinal(owner)) ||
+          ["source", "creator_user_id", "creator_account_id", "cwd"].some(k => owner[k] !== first[k])) return;
+    } else if (row.type === "compacted") {
+      if (!Array.isArray(row.payload.replacement_history)) return;
+      compactedThrough = i + 1;
+    } else continue;
+    anchors.set(i, new WeakRef(row));
+  }
+  if (compactedThrough && expectedTurn && history.findIndex(r => r.type === "event_msg" &&
+      r.payload.type === "task_started" && r.payload.turn_id === expectedTurn) < compactedThrough) return;
   return {
-    read,
+    read, parent, compactedThrough, multiTurn: warm && header.turn_id === "",
     frame(meta, turn) {
       if (!ordinal(turn) || !ordinal(meta)) return false;
       if (warm && (typeof meta.turn_id !== "string" || turn.history_initialization !== "warm_fork" || turn.turn_id !== meta.turn_id ||
@@ -60,10 +79,12 @@ export function verifyFork(dir: string, thread: string, parent: string, header: 
         identity(meta, meta.turn_id) && (expectedTurn == null || meta.turn_id === expectedTurn);
     },
     history(rows, turnId, through) {
-      if (rows[0] !== firstPage.deref() || rows[boundary] !== forkPage.deref() || !rows[boundary]) return false;
-      let start = -1, enabled = false;
+      let start = -1, enabled = false, matched = 0;
       for (const [i, { type, payload }] of rows.entries()) {
-        if (type === "compacted" || (type === "session_meta" && i !== 0 && i !== boundary)) return false;
+        if (type === "compacted" || type === "session_meta") {
+          if (anchors.get(i)?.deref() !== rows[i] || (type === "compacted" && start >= 0)) return false;
+          matched++;
+        }
         if (type === "event_msg" && payload.type === "task_started" && payload.turn_id === turnId) {
           if (start >= 0 || i <= boundary || !identity(payload, turnId) ||
               (payload.turn_attribution != null && !identity(payload.turn_attribution, turnId))) return false;
@@ -79,7 +100,7 @@ export function verifyFork(dir: string, thread: string, parent: string, header: 
           if (through != null && i >= through && type === "response_item") return false;
         }
       }
-      return enabled && (through == null || through > start + 1);
+      return matched === anchors.size && enabled && (through == null || through > start + 1);
     },
   };
 }
@@ -194,6 +215,16 @@ export function forkMatches(extension: Parsed[], expected: ForkDigest, turnId: s
     actual = forkItem(actual, item);
   }
   return actual?.count === expected.count && actual.digest === expected.digest;
+}
+
+// Only the final, single assistant text item can close a fork turn. The
+// local rollout adds a turn stamp and one placeholder kind to this item.
+export function forkAnswer(item: Json, expected: ForkDigest, turn: string) {
+  const { [metadata]: stamp, ...wire } = item;
+  if (Object.hasOwn(item, metadata) && (stamp?.turn_id !== turn || Object.keys(stamp).length !== 2 ||
+      !Array.isArray(stamp.content_item_kinds) || stamp.content_item_kinds.length !== 1 ||
+      stamp.content_item_kinds[0] !== "unknown")) return false;
+  return expected.count === 1 && forkItem(undefined, wire).digest === expected.digest;
 }
 
 // The entire extension must equal completed.output followed immediately

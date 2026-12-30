@@ -536,6 +536,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     let extra: Json = {};
     let transport: Json = {};
     let workerStatus: ((bytes?: number) => void) | undefined;
+    let standaloneForStats = false;
     // A transport callback can run before an overdue timer fires. Include
     // the last interval when the request finishes, too.
     let tick = performance.now(), worstDelay = 0;
@@ -592,7 +593,9 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         // Image keys go to the per-thread statistics only, not to the log.
         if (/\/responses$/.test(path)) {
           recordRequest(identity.threadId, imageSizes ? { ...entry, imageSizes } : entry);
-          noteChild(identity, entry.at);
+          // Avoid synchronously reopening a known standalone rollout on
+          // the listener while the host starts its next upload.
+          if (!standaloneForStats) noteChild(identity, entry.at);
         }
         if (claudeSession && (claudeConversationRequest(details) || extra.rewrite?.blocked)) recordRequest(claudeSession, imageSizes ? { ...entry, imageSizes } : entry, claudeRequestStatsDirOf());
       } catch { /* lost: this request's log line and statistics */ }
@@ -1012,6 +1015,8 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         }, connecting.signal, received);
         if (res.destroyed || finished) { settle(); return; }
         workerStatus = settle;
+        standaloneForStats = value.standaloneForStats === true &&
+          !identity.forkedFrom && !identity.parentThreadId && !identity.subagentKind;
         extra.workerMs = Math.round(performance.now() - startedWork);
         extra.rewriteMs = value.rewriteMs;
         Object.assign(preparation!, timing);

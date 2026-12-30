@@ -18,8 +18,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { ActiveRollout } from "./active-rollout.ts";
 import { isAscii, isUtf8 } from "node:buffer";
-import { createHash, randomUUID } from "node:crypto";
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { createHash, randomUUID, type Hash } from "node:crypto";
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, toNamespacedPath } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import { sqliteHome } from "./codexconfig.ts";
@@ -27,6 +27,7 @@ import { SEGMENT_NAME, segmentHeads, validCut } from "./segments.ts";
 import { inferRecalled } from "./recalled.ts";
 import { nativeVideoImageKeys } from "./video-native.ts";
 import { findImages, type ImageRef } from "../protocols/openai-responses/images.ts";
+import { record as jsonObject, unambiguousJson } from "../protocols/json-fields.ts";
 import { readLines, readRecord } from "../../core/jsonl.ts";
 import { imageDigest, rememberImageDigest } from "../../core/images.ts";
 import { CACHE_BUDGET_BYTES, LruCache } from "../../core/memory.ts";
@@ -69,6 +70,7 @@ type FileStamp = { ino: number; size: number; mtimeMs: number; ctimeMs: number }
 type FileCache = FileStamp & {
   scannedTo?: number; parsedTo: number; firstInvalid?: number; weight: number; records: Parsed[];
   header?: Buffer; boundary?: Buffer;
+  socketDigest?: string;
 };
 const sameFile = (a: FileStamp, b: FileStamp) =>
   a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
@@ -96,6 +98,20 @@ export function withHistoryCache<T>(run: () => T, active?: ActiveRollout): T {
     // Descendant timers can outlive the request.
     if (!pending) delete request.pages;
   }
+}
+
+// A display-only hint for the proxy's child list. Do not open another
+// file just to produce it and never use this for permissions or routing.
+export function knownStandaloneForStats(thread: string) {
+  const pages = requests.getStore()?.pages;
+  if (pages?.size !== 1) return false;
+  const [value] = pages.values();
+  const page = value instanceof WeakRef ? value.deref() : value;
+  const first = page?.records[0];
+  if (!first || first.type !== "session_meta" || first.offset !== 0 || page?.firstInvalid != null) return false;
+  const meta = first.payload;
+  return meta.id === thread && ["cli","vscode"].includes(meta.source) &&
+    !meta.parent_thread_id && !meta.forked_from_id && !meta.history_base;
 }
 
 // Retry only the failed local read. A missing path already has its own
@@ -137,7 +153,8 @@ type Source = {
   audioLoaders?: Map<number, () => string>;
 };
 const sources = new WeakMap<object, Source>();
-const deferredImageUrls = new WeakMap<object, () => string>();
+const contextProofs = new WeakMap<object, { source: Source; digest: string }>();
+const deferredImageUrls = new WeakMap<object, (matchingInput?: boolean) => string>();
 
 function audioParts(item: Json): Json[] | undefined {
   if (Array.isArray(item.output)) return item.output;
@@ -183,10 +200,17 @@ export function parseLine(line: Buffer): Json {
 }
 
 type RowCache = Pick<FileCache, "weight" | "records" | "firstInvalid">;
-function parseRecord(line: Buffer, offset: number, file: string, cache: RowCache, parsed?: Json): void {
+function parseRecord(line: Buffer, offset: number, file: string, cache: RowCache, parsed?: Json, socket = false): void {
   const compactAll = parsed !== undefined;
   let record: Json;
   try { record = parsed ?? parseLine(line); } catch { cache.firstInvalid ??= offset; return; }
+  if (socket) {
+    if (!jsonObject(record) || !jsonObject(record.payload) || !unambiguousJson(line.toString("utf8"), record) ||
+        (offset === 0) !== (record.type === "session_meta")) throw Error("invalid fork record");
+    const base = offset ? baseOf(cache.records[0]) : record.payload.history_base;
+    if ("ordinal" in record && record.ordinal !== (base ? base.end_ordinal_exclusive : 0) + cache.records.length)
+      throw Error("conflicting fork ordinal");
+  }
   // The panel may skip a damaged line. A subsequent fetch from that same cache
   // must know about the gap, but a fork ending before the damage is unaffected.
   if (!record || typeof record !== "object") { cache.firstInvalid ??= offset; return; }
@@ -198,6 +222,8 @@ function parseRecord(line: Buffer, offset: number, file: string, cache: RowCache
   let strings = 0;
   let hasAudio = false;
   const source: Source = { file, offset, length: line.length };
+  if (!compactAll && record.type === "turn_context" && record.payload && typeof record.payload === "object")
+    contextProofs.set(record.payload, { source, digest:createHash("sha256").update(line).update("\n").digest("hex") });
   if (compactAll && (!record.payload || typeof record.payload !== "object")) throw new Error("missing rollout payload");
   if ((compactAll || line.length >= 4096) && record.payload && typeof record.payload === "object") {
     const deferred: { path: string[]; digest?: ReturnType<typeof imageDigest>; pixels?: string | null; check?: boolean }[] = [];
@@ -293,13 +319,19 @@ function readAt(file: string, offset: number, length: number): Json {
 }
 
 function loadField(source: Source, path: string[], contentId?: string, proof?: string) {
-  return () => {
+  return (matchingInput = false) => {
     const { file, offset, length } = source;
     const plain = file.replace(/\.zst$/, "");
     const current = existing(plain);
     if (!current) throw missing(plain);
     const expected = proof ?? (path.at(-1) === "audio_url" ? source.audioDigest : undefined);
-    let value = (expected ? checkedRecord(current, source, expected) : readAt(current, offset, length)).payload;
+    // Only the streaming request reader may resolve the exact digest of
+    // a URL already supplied by the client from the active read handle.
+    // Ordinary accessors and explicit retrieval keep their own fresh open.
+    const record = expected ? checkedRecord(current, source, expected) :
+      matchingInput && contentId && !current.endsWith(".zst")
+        ? checkedRow(current,source,false,{},true).raw! : readAt(current, offset, length);
+    let value = record.payload;
     for (const step of path) value = value[step];
     if (contentId) {
       const data = path.at(-1) === "image_url" ? value.slice(value.indexOf(",") + 1) : value;
@@ -337,20 +369,41 @@ function records(plain: string, until = Infinity): FileCache {
   return retryRead(() => scanPage(plain, until));
 }
 
-function scanPage(plain: string, until: number, plainLimit?: number): FileCache {
+function scanPage(plain: string, until: number, socket?: { stamp: FileStamp; remaining: number }): FileCache {
   const file = existing(plain);
   if (!file) throw missing(plain);
   const stat = statSync(file);
-  if (plainLimit !== undefined && (file !== plain || !stat.isFile() || stat.size > plainLimit))
-    throw new Error("fork page outside transport budget");
+  if (socket && (file !== plain || !sameFile(socket.stamp, stat))) throw Error("fork changed");
   const request = requests.getStore();
-  const local = request?.pages?.get(file);
-  let cache = (local instanceof WeakRef ? local.deref() : local) ?? files.get(file);
+  // The normal reader can advance concurrently, including beyond a
+  // parent's cut. Share one eviction budget but never mix proof domains.
+  const cacheKey = socket ? "fork\0" + file : file;
+  const local = request?.pages?.get(cacheKey);
+  let cache = (local instanceof WeakRef ? local.deref() : local) ?? files.get(cacheKey);
   const compressed = file.endsWith(".zst");
+  // Opening a large active file again on the first append can dominate
+  // parsing. Keep its existing read-only handle from the first scan.
   const source = request?.pages && request.active && until === Infinity && !compressed &&
-    cache && stat.ino === cache.ino && stat.size > cache.size
+    (cache ? stat.ino === cache.ino && stat.size > cache.size : stat.size >= 4 * 1024 ** 2)
     ? request.active.borrow(file,stat) ?? file : file;
-  if (!cache || (!sameFile(cache, stat) &&
+  let hash: Hash | undefined;
+  if (socket) {
+    // A permissively parsed page cannot become a transport proof. On
+    // growth, two boundary samples cannot rule out an edited turn_context.
+    if (!cache?.socketDigest || cache.ino !== stat.ino || cache.parsedTo > until) cache = undefined;
+    if (cache && cache.records.length > socket.remaining) throw Error("too many fork records");
+    if (cache && sameFile(cache, stat) && cache.parsedTo === until) return cache;
+    if (cache && stat.size > cache.size) {
+      hash = forkPrefix(file, cache);
+      if (hash && cache.parsedTo === until) {
+        // A parent grew outside the fork. Keep its proven visible prefix.
+        Object.assign(cache, { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs });
+        return cache;
+      }
+    }
+    if (!hash) { cache = undefined; hash = createHash("sha256"); }
+  }
+  if (!cache || (!socket && !sameFile(cache, stat) &&
       (cache.ino !== stat.ino || compressed || stat.size <= cache.size || !sameBoundary(source, cache)))) {
     cache = { ino: stat.ino, size: 0, mtimeMs: 0, ctimeMs: 0, parsedTo: 0, weight: 0, records: [] };
   }
@@ -360,14 +413,16 @@ function scanPage(plain: string, until: number, plainLimit?: number): FileCache 
   if (cache.parsedTo < end && (cache.scannedTo ?? 0) < end) {
     // Publish only after a successful scan. Keep a complete prefix if a
     // single file would otherwise evict itself on every small append.
-    const next: FileCache = { ...cache, records: cache.records.slice(),
+    const next: FileCache = { ...cache, records: cache.records.slice(), socketDigest: undefined,
       size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs };
     let prefix: FileCache | undefined;
     const visit = (line: Buffer, offset: number) => {
-      if (plainLimit !== undefined && next.records.length >= 16_384) throw new Error("too many fork records");
       const { weight, firstInvalid } = next;
       const count = next.records.length;
-      parseRecord(line, offset, file, next);
+      if (socket && count >= socket.remaining) throw Error("too many fork records");
+      parseRecord(line, offset, file, next, undefined, !!socket);
+      if (socket && next.firstInvalid !== undefined) throw Error("invalid fork record");
+      hash?.update(line).update("\n");
       if (weight <= prefixBudget && next.weight > prefixBudget) {
         prefix = { ...next, weight, firstInvalid, records: next.records.slice(0, count), parsedTo: offset, scannedTo: offset };
       }
@@ -393,20 +448,21 @@ function scanPage(plain: string, until: number, plainLimit?: number): FileCache 
       next.parsedTo = readLines(source, cache.parsedTo, end, visit);
       next.scannedTo = end;
     }
+    if (hash && next.parsedTo === end) next.socketDigest = hash.digest("hex");
     cache = next;
     // A complete page preserves the endpoint identity used by 413 feedback.
     // Keep the shorter prefix only when the entire page cannot fit.
-    if (cache.weight + file.length * 2 + 128 <= CACHE_BUDGET_BYTES) files.set(file, cache);
-    else if (prefix) files.set(file, prefix);
+    if (cache.weight + cacheKey.length * 2 + 128 <= CACHE_BUDGET_BYTES) files.set(cacheKey, cache);
+    else if (prefix && !socket) files.set(cacheKey, prefix);
   }
   if (request?.pages && local !== cache) {
     // A slow upload must not pin an unbounded chain of ancestors. Above
     // the shared budget allow GC to drop even an in-flight page.
     if (local && !(local instanceof WeakRef)) request.bytes -= local.weight;
     if (request.bytes + cache.weight <= CACHE_BUDGET_BYTES) {
-      request.pages.set(file, cache);
+      request.pages.set(cacheKey, cache);
       request.bytes += cache.weight;
-    } else request.pages.set(file, new WeakRef(cache));
+    } else request.pages.set(cacheKey, new WeakRef(cache));
   }
   return cache;
 }
@@ -693,11 +749,11 @@ const available = new WeakMap<object, { key: string; contentId: string; digest: 
 // After an append the old bytes could also have changed. Check them directly
 // without rebuilding the large JSON string or decoding all of its image URLs.
 // Native audio records also use this digest at first read.
-function checkedRow(file: string, source: Source, hashOnly: boolean, batch: ReadBatch) {
-  return retryRead(() => readRow(file, source, hashOnly, batch));
+function checkedRow(file: string, source: Source, hashOnly: boolean, batch: ReadBatch, checkInput = false) {
+  return retryRead(() => readRow(file, source, hashOnly, batch, checkInput));
 }
 
-function readRow(file: string, { offset, length }: Source, hashOnly: boolean, batch: ReadBatch) {
+function readRow(file: string, { offset, length }: Source, hashOnly: boolean, batch: ReadBatch, checkInput: boolean) {
   const hash = createHash("sha256");
   const size = length + 1;
   let bytes: Buffer;
@@ -708,7 +764,9 @@ function readRow(file: string, { offset, length }: Source, hashOnly: boolean, ba
     hash.update(bytes);
   } else {
     bytes = Buffer.allocUnsafe(hashOnly ? Math.min(size, 256 * 1024) : size);
-    const fd = openSync(file, "r");
+    const scope = checkInput ? requests.getStore() : undefined;
+    const borrowed = scope?.pages?.has(file) ? scope.active?.forCheck(file) : undefined;
+    const fd = borrowed ?? openSync(file, "r");
     try {
       for (let done = 0; done < size;) {
         const start = hashOnly ? 0 : done;
@@ -717,7 +775,7 @@ function readRow(file: string, { offset, length }: Source, hashOnly: boolean, ba
         hash.update(bytes.subarray(start, start + n));
         done += n;
       }
-    } finally { closeSync(fd); }
+    } finally { if (borrowed === undefined) closeSync(fd); }
   }
   return { digest: hash.digest("hex"), raw: hashOnly ? undefined : parseLine(bytes) };
 }
@@ -726,6 +784,28 @@ function checkedRecord(file: string, source: Source, expected: string, batch: Re
   const row = checkedRow(file, source, false, batch);
   if (row.digest !== expected) throw new Error("rollout record changed");
   return row.raw!;
+}
+
+// An append probe samples the head and tail, not every earlier byte.
+// Recheck each permission record of the affected turn before using a
+// rebuilt WS prefix. A rewritten or missing record retires the proof.
+export function verifiedTurnContext(rows: Parsed[], turn: string, through: number) {
+  let enabled = false;
+  const batch: ReadBatch = {};
+  for (let i=through-1; i>=0; --i) {
+    const {type,payload} = rows[i];
+    if (type === "event_msg" && payload.type === "task_started")
+      return enabled && payload.turn_id === turn;
+    if (type !== "turn_context") continue;
+    const proof = contextProofs.get(payload);
+    if (!proof || payload.turn_id !== turn || !Array.isArray(payload.disabled_plugin_ids) ||
+        payload.disabled_plugin_ids.some((id:unknown)=>typeof id !== "string" ||
+          id.split("@")[0] === "codex-attachment-manager")) return false;
+    const {source,digest} = proof;
+    if (checkedRow(source.file,source,true,batch,true).digest !== digest) return false;
+    enabled = true;
+  }
+  return false;
 }
 
 // Read the whole original once, even for a result containing many clips.
@@ -807,7 +887,7 @@ function verify(index: ThreadIndex, image: IndexedImage, checkOnly: boolean, bat
     const known = checkOnly && available.get(owner);
     const proof = known && known.key === image.key && known.contentId === image.contentId ? known : undefined;
     if (batch.row?.item !== item || batch.row.file !== file || (!proof && !batch.row.raw)) {
-      batch.row = { item, file, ...checkedRow(file, source, !!proof, batch) };
+      batch.row = { item, file, ...checkedRow(file, source, !!proof, batch, checkOnly) };
     }
     if (proof) return batch.row.digest === proof.digest ? true : null;
     const record = batch.row.raw!;
@@ -973,7 +1053,9 @@ function firstLine(file: string, strict = false): string {
     if (end < 0 || !isUtf8(data.subarray(0, end))) throw new Error("incomplete rollout header");
     return data.toString("utf8", 0, end);
   }
-  const fd = openSync(file, "r");
+  const scope = requests.getStore();
+  const borrowed = scope?.pages && scope.active?.forCheck(file);
+  const fd = borrowed ?? openSync(file, "r");
   try {
     const chunks: Buffer[] = [];
     const chunk = Buffer.alloc(64 * 1024);
@@ -992,7 +1074,7 @@ function firstLine(file: string, strict = false): string {
     if (strict) throw new Error("incomplete rollout header");
     return Buffer.concat(chunks).toString("utf8");
   } finally {
-    closeSync(fd);
+    if (borrowed === undefined) closeSync(fd);
   }
 }
 
@@ -1246,28 +1328,103 @@ export function smallOpening(dir:string, thread:string, turn:string, input:unkno
   } catch { return false; }
 }
 
-// Never discover a general inheritance graph or decompress an archive
-// synchronously for a speculative socket. Bound both pages before parsing.
+function forkPrefix(file: string, prior: FileCache) {
+  const fd = openSync(file, "r");
+  try {
+    const hash = createHash("sha256");
+    const buf = Buffer.allocUnsafe(Math.min(prior.parsedTo, 256 * 1024));
+    for (let offset = 0; offset < prior.parsedTo;) {
+      const n = readSync(fd, buf, 0, Math.min(buf.length, prior.parsedTo - offset), offset);
+      if (!n) throw Error("short fork page");
+      hash.update(buf.subarray(0, n));
+      offset += n;
+    }
+    return hash.copy().digest("hex") === prior.socketDigest ? hash : undefined;
+  } finally { closeSync(fd); }
+}
+
+// Discover only the child's own pages and the exact parent chain named by
+// its original fork cut. A continuation must consume its predecessor in
+// full: accepting a shorter prefix could skip a revocation or compaction.
 export function readSocketFork(sessions: string, thread: string, parent: string) {
   const tree = allSegments(sessions);
-  for (const [id,owner] of tree.threadOf) {
-    if ((owner === thread || owner === parent) && id !== owner) throw Error("paginated fork");
+  const childIds: string[] = [], parentIds = new Set<string>();
+  for (const [id, owner] of tree.threadOf) {
+    if (owner === parent) parentIds.add(id);
+    else if (owner === thread) childIds.push(id);
+    if (childIds.length + parentIds.size > 16) throw Error("too many fork pages");
   }
-  const childFile = uniqueSegmentFile(tree,thread,thread);
-  const parentFile = uniqueSegmentFile(tree,parent,parent);
-  const cap = 24 * 1024 ** 2;
-  const childSize = statSync(childFile).size;
-  const parentSize = statSync(parentFile).size;
-  if (childSize + parentSize > cap) throw Error("large fork");
-  const child = scanPage(childFile,Infinity,childSize);
-  const base = baseOf(child.records[0]);
-  if (!base || base.thread_id !== parent || child.records[0].payload.forked_from_id !== parent ||
-      child.records.length > 16_384 || child.parsedTo !== childSize) throw Error("unverified child");
-  verifyPage(child,thread,thread,Infinity,base,tree);
-  const from = scanPage(parentFile,base.end_byte_offset,parentSize);
-  if (baseOf(from.records[0]) || from.records.length > 16_384) throw Error("unverified parent");
-  verifyPage(from,parent,parent,base.end_byte_offset,null,tree);
-  return [...from.records.filter(r=>r.offset < base.end_byte_offset), ...child.records];
+  const stamps = new Map<string, FileStamp>();
+  let bytes = 24 * 1024 ** 2, remaining = 16_384;
+  function load(id: string, owner: string, inherited?: Json) {
+    const file = uniqueSegmentFile(tree, id, owner);
+    const stamp = lstatSync(file);
+    if (stamps.has(file) || !stamp.isFile() || stamp.nlink !== 1 ||
+        existsSync(file + ".zst")) throw Error("unverified fork page");
+    stamps.set(file, stamp);
+    const end = inherited?.end_byte_offset ?? stamp.size;
+    // A legacy two-page fork may have only a byte offset. Retain its
+    // whole-file cap. Newer cuts also prove the absolute ordinal.
+    if (end > stamp.size || end <= 0 || (inherited && !validCut(inherited) && stamp.size > bytes) ||
+        end > bytes) throw Error("large fork");
+    bytes -= end;
+    const page = scanPage(file, end, { stamp, remaining });
+    if (page.parsedTo !== end) throw Error("unverified child or paginated fork");
+    remaining -= page.records.length;
+    const first = page.records[0], base = baseOf(first), fork = first.payload.forked_from_id;
+    const root = id === owner;
+    if (first.payload.id !== owner || (owner === parent ? fork != null :
+        root ? fork !== parent : fork != null && fork !== parent)) throw Error("unverified fork owner");
+    if (root && owner === parent) {
+      if (base !== null) throw Error("nested fork");
+    } else {
+      const legacy = root && childIds.length === 1 && base?.thread_id === parent && !("end_ordinal_exclusive" in base);
+      if (!base || (!legacy && !validCut(base)) || tree.threadOf.get(base.thread_id) !== (root ? parent : owner))
+        throw Error("unverified paginated fork cut");
+    }
+    verifyPage(page, owner, id, end, base, tree);
+    return page;
+  }
+
+  const children = new Map<string, FileCache>();
+  const child = load(thread, thread);
+  const cut = baseOf(child.records[0])!;
+  for (const id of childIds) children.set(id, id === thread ? child : load(id, thread));
+  const heads = segmentHeads(childIds, id => baseOf(children.get(id)!.records[0])!.thread_id);
+  if (heads.length !== 1) throw Error("ambiguous fork head");
+  const pages: FileCache[] = [];
+  let id = heads[0];
+  for (;;) {
+    const page = children.get(id);
+    if (!page) throw Error("missing fork continuation");
+    children.delete(id);
+    pages.push(page);
+    if (id === thread) break;
+    id = baseOf(page.records[0])!.thread_id;
+  }
+  if (children.size) throw Error("disconnected fork continuation");
+  for (let base = cut; ; ) {
+    if (!parentIds.delete(base.thread_id)) throw Error("missing fork parent");
+    const page = load(base.thread_id, parent, base === cut ? cut : undefined);
+    pages.push(page);
+    if (base.thread_id === parent) break;
+    base = baseOf(page.records[0])!;
+  }
+  // Never inspect an unrelated parent page to infer whether it was
+  // created later or was skipped by a conflicting continuation.
+  if (parentIds.size) throw Error("ambiguous fork parent");
+  const result: Parsed[] = [];
+  let previous: FileCache | undefined;
+  for (const page of pages.reverse()) {
+    const base = baseOf(page.records[0]);
+    if (base && (base.end_byte_offset !== previous?.parsedTo ||
+        (base.end_ordinal_exclusive != null && base.end_ordinal_exclusive !== result.length)))
+      throw Error("conflicting fork boundary");
+    for (const row of page.records) result.push(row);
+    previous = page;
+  }
+  for (const [file, stamp] of stamps) if (!sameFile(stamp, lstatSync(file))) throw Error("fork changed");
+  return result;
 }
 
 export function loadVerifiedThreadIndex(sessionsDir: string, threadId: string): ThreadIndex {
@@ -1287,7 +1444,7 @@ export function lazyImageUrls(sessionsDir: string, threadId: string): Map<string
     const item = index.items?.[image.item];
     const part = (item?.content ?? item?.output)?.[image.part];
     const reader = part ? deferredImageUrls.get(part) : undefined;
-    if (reader) fields.set(image.contentId, reader);
+    if (reader) fields.set(image.contentId, () => reader(true));
   }
   return fields;
 }

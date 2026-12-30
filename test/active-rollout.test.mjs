@@ -12,7 +12,8 @@ const home = tmp.path;
 Object.assign(process.env,{HOME:home,USERPROFILE:home,CODEX_HOME:join(home,"codex"),CAM_DATA_DIR:join(home,"data"),
   CAM_NO_ENGINE:"1", CAM_AUTO_UPDATE:"0"});
 test.after(()=>tmp.remove());
-const {readVerifiedThreadHistory,withHistoryCache,readSocketFork,smallOpening} = await import("../plugin/src/adapters/codex/thread-index.ts");
+const {readVerifiedThreadHistory,withHistoryCache,readSocketFork,smallOpening,knownStandaloneForStats,
+  lazyImageUrls,loadVerifiedThreadIndex,verifiedImages} = await import("../plugin/src/adapters/codex/thread-index.ts");
 const closed = fd => assert.throws(()=>fstatSync(fd),{code:"EBADF"});
 
 test("append reads keep exact byte boundaries and the borrowing caller cannot consume or close the handle", t=>{
@@ -45,6 +46,37 @@ test("a file replacement cannot silently reuse a previous descriptor at the same
   closed(fd);
   const fresh=active.borrow(file,statSync(file));
   readLines(fresh,0,4,line=>assert.equal(line.toString(),"new"));
+});
+
+test("a reconnect can reuse only the same large page, with one owner and a bounded idle lifetime", t=>{
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const key=randomUUID(), file=join(home,"reconnect");
+  writeFileSync(file,"first");
+  truncateSync(file,4*1024**2);
+  const first=ActiveRollout.forSession(home,key), fd=first.borrow(file,statSync(file));
+  first.close();
+  assert.equal(first.forCheck(file),undefined);
+  assert.equal(ActiveRollout.forSession(home,randomUUID()).forCheck(file),undefined);
+  assert.equal(ActiveRollout.forSession(home+"-other",key).forCheck(file),undefined);
+  const second=ActiveRollout.forSession(home,key);
+  first.close();
+  assert.equal(second.forCheck(file),fd);
+  assert.equal(ActiveRollout.forSession(home,key).forCheck(file),undefined);
+  second.close();
+  t.mock.timers.tick(15001);
+  closed(fd);
+  assert.equal(ActiveRollout.forSession(home,key).forCheck(file),undefined);
+  const third=ActiveRollout.forSession(home,key);
+  const changed=third.borrow(file,statSync(file));
+  third.close();
+  renameSync(file,file+".prior");
+  writeFileSync(file,"other");
+  const fourth=ActiveRollout.forSession(home,key);
+  assert.equal(fourth.forCheck(file),undefined);
+  closed(changed);
+  const small=fourth.borrow(file,statSync(file));
+  fourth.close();
+  closed(small);
 });
 
 test("idle handles expire, and a saturated set falls back to ordinary path reads", t=>{
@@ -80,6 +112,46 @@ test("same-path truncate and regrow cannot extend a stale append boundary",t=>{
   const changed=read();
   assert.notEqual(current[0],changed[0]);
   assert.deepEqual(changed.slice(1).map(r=>r.payload.content[0].text),["new","six","seven"]);
+});
+
+test("large initial scan and append share a handle but never trust changed media", t=>{
+  const dir=join(home,"large/sessions"), thread=randomUUID(), page=new ActiveRollout();
+  t.after(()=>page.close());
+  mkdirSync(dir,{recursive:true});
+  const file=join(dir,"rollout-2026-01-02T00-00-00-"+thread+".jsonl");
+  const row=(type,payload)=>JSON.stringify({type,payload})+"\n";
+  const head=row("session_meta",{id:thread,source:"cli"});
+  const event=row("event_msg",{type:"task_started",turn_id:"a"});
+  const data="A".repeat(4*1024*1024);
+  const body=base64=>head+event+row("response_item",{type:"message",role:"user",id:"photo",
+    content:[{type:"input_image",image_url:"data:image/jpeg;base64,"+base64}]});
+  writeFileSync(file,body(data));
+  assert.equal(knownStandaloneForStats(thread),false);
+  const index=withHistoryCache(()=>{
+    const fresh=loadVerifiedThreadIndex(dir,thread);
+    assert.equal(knownStandaloneForStats(thread),true);
+    assert.equal(knownStandaloneForStats(randomUUID()),false);
+    return fresh;
+  },page);
+  const fd=page.forCheck(file);
+  assert.equal(typeof fd,"number");
+  appendFileSync(file,row("event_msg",{type:"token_count"}));
+  const image=index.images[0];
+  withHistoryCache(()=>{
+    const reader=lazyImageUrls(dir,thread).get(image.contentId);
+    assert.equal(page.forCheck(file),fd);
+    assert.ok(reader().endsWith(data));
+    assert.ok(verifiedImages(index).available(image));
+    // Same bytes at each end, same file, different bytes in the middle.
+    writeFileSync(file,body(data.slice(0,8192)+"B"+data.slice(8193)));
+    assert.throws(()=>reader(),/rollout image changed/);
+    assert.ok(!verifiedImages(index).available(image));
+    assert.equal(verifiedImages(index).data(image),null);
+    renameSync(file,file+".old");
+    writeFileSync(file,body(data.slice(0,-1)+"C"));
+    assert.throws(()=>reader());
+    closed(fd);
+  },page);
 });
 
 test("socket probes never expand archives, follow additional segments or scan beyond the two-page budget",()=>{

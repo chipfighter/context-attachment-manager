@@ -12,7 +12,7 @@ import type { Input, Prepared, Reply, Start, Work, WorkerTiming } from "./http-w
 import { ReplayPressure, type ReplayBudget, type ReplayReceipt } from "./replay.ts";
 import { codexRequestReader } from "./request-reader.ts";
 import { SelectionUnavailable } from "./selection.ts";
-import { withHistoryCache } from "./thread-index.ts";
+import { knownStandaloneForStats, withHistoryCache } from "./thread-index.ts";
 import { ActiveRollout } from "./active-rollout.ts";
 
 const pressure = new ReplayPressure();
@@ -113,7 +113,8 @@ async function prepare(port: MessagePort, work: Work, timing: WorkerTiming, budg
     if (edited) fallback = incoming.original;
     report = result.report;
   }
-  return { body, edited, fallback, report, decodedBytes, details, imageSizes, rewriteMs: Math.round(performance.now()-started) };
+  return { body, edited, fallback, report, decodedBytes, details, imageSizes, rewriteMs: Math.round(performance.now()-started),
+    standaloneForStats: !fork && knownStandaloneForStats(thread) };
 }
 
 async function run({ port, work }: Start) {

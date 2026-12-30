@@ -275,7 +275,7 @@ export function rewriteCodexInput({ json, text, exactIntegers }: Pick<ParsedBody
     } else throw error;
   }
   // External images live only in this outbound result, never in local numbering.
-  if (handoff && !origin && saved.auto && !index.requestAmbiguous && !index.compaction && !result.report.unknown) {
+  if (handoff && !origin && saved.auto && !index.requestAmbiguous && !index.compaction && !result.report.unknown && !disabledTurn(index)) {
     let applied;
     try { applied = applyHandoff("codex", json.input, handoff); }
     catch { result.report.handoffUnavailable = true; }
@@ -325,8 +325,22 @@ type RenderContext={
   history?: (omitted: ReadonlySet<string>) => ReturnType<typeof compactedHistory>;
 };
 const audioNote = (text: string) => ({ type: "message", role: "developer", content: [{ type: "input_text", text }] });
+export function disabledTurn(index:ThreadIndex) {
+  return index.readerDisabled === true ||
+    index.requestTurn?.disabled?.some(id=>id.split("@")[0] === "codex-attachment-manager") === true;
+}
+
 export function rewriteIndexedInput(json: Json, index: ThreadIndex, saved: Selection, sessionsDir: string,
   turnId: string | null, origin: string | null, options: RewriteOptions = {}) {
+  // Revocations on either side of a compaction belong to this same turn.
+  // Never reconstruct an original, label, audio manifest or project handoff.
+  // Explicit manual exclusions still go through the visual filter below.
+  if (disabledTurn(index)) {
+    if (!saved.auto) return rewriteVisualInput(json, index, saved, sessionsDir, turnId, origin, options);
+    const images = findImages(json.input);
+    options.checkOmissions?.(index, images, [], []);
+    return { changed:false, report: { images:images.length, replaced:[], disabled:true } as Json };
+  }
   // Price the smaller input before deciding whether images and logs fit.
   // Insert any missing-audio list only after position-sensitive operations.
   let audio: ReturnType<typeof nativeReplay>;
@@ -433,7 +447,7 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
       !index.images.length&&!index.copies.size&&!requestImages.length)
     return {changed:false,report:{auto:true,images:0,replaced:[],locked:[],sentImageHashes:[]}};
   // v0.8: feature lines in a task's own requests, not a side chat's or a subagent's.
-  const features = !origin && writesNotes(sessionsDir, threadId);
+  const features = !origin && !disabledTurn(index) && writesNotes(sessionsDir, threadId);
   const current = origin ? index.turns + 1 : currentTurnOf(index, turnId);
   const copies = earlierCopies(index, current);
   for (const key of options.folded ?? []) {
@@ -492,12 +506,6 @@ function renderIndexed(json: Json, context:RenderContext, options: RewriteOption
   if (chosen) for (const ref of requestImages) if (!ref.base64Chars) {
     leaveOut.delete(ref.key);
     copies.delete(ref.key);
-  }
-  // A positive per-turn disable takes precedence over automatic omission.
-  // Keep incoming originals. Do not resurrect older compacted files or
-  // override an explicit manual exclusion.
-  if (chosen && index.requestTurn?.disabled?.some(id => id.split("@")[0] === "codex-attachment-manager")) {
-    for (const ref of requestImages) leaveOut.delete(ref.key);
   }
   const awaiting = chosen?.awaiting ?? new Set<string>();
   // Only an embedding host can supply live capability evidence. Never read this from request JSON.

@@ -16,7 +16,7 @@ export type WorkerTiming = BodyTiming & { startedAt: number; eofAt: number; read
 export type Prepared = {
   decodedBytes: number | null; details: Record<string, unknown>; imageSizes?: Record<string, number>;
   body: Uint8Array; edited: boolean; fallback?: Uint8Array; report: Record<string, any>;
-  receipt?: ReplayReceipt; rewriteMs: number;
+  receipt?: ReplayReceipt; rewriteMs: number; standaloneForStats?: boolean;
 };
 export type Reply =
   | { type: "credit"; bytes: number }

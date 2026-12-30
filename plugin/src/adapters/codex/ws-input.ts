@@ -8,14 +8,16 @@ import { parseResponseObject } from "../../core/engine/response-usage.ts";
 import { knownImageDigest } from "../../core/images.ts";
 import { addNotes } from "../../core/notes.ts";
 import type { CheckOmissions } from "./request-reader.ts";
-import { inTurnOut, KEEP_IN_TURN } from "../../core/session.ts";
+import { autoChoice, inTurnOut, KEEP_IN_TURN } from "../../core/session.ts";
+import { isCompactionItem } from "../protocols/openai-responses/compaction.ts";
+import { directOwner } from "./native-boundary.ts";
 import type { Selection } from "../../core/selection.ts";
 import { findImages, type ImageRef } from "../protocols/openai-responses/images.ts";
 import { rewriteItems } from "../protocols/openai-responses/rewrite.ts";
 import { isUserThread } from "./binding.ts";
-import { currentAlias, rewriteIndexedInput, type RequestIdentity } from "./engine.ts";
+import { currentAlias, disabledTurn, rewriteIndexedInput, type RequestIdentity } from "./engine.ts";
 import type { WsAttempt } from "./ws-recovery.ts";
-import { forkInput, forkMatches, forkResults, forkSelection, verifyFork, type ForkDigest, type VerifiedFork } from "./ws-fork.ts";
+import { forkAnswer, forkInput, forkMatches, forkResults, forkSelection, verifyFork, type ForkDigest, type VerifiedFork } from "./ws-fork.ts";
 import { pureGeneration } from "./generated.ts";
 import { changesReaderTools, liveReader } from "./history-readers.ts";
 import { currentLang } from "./language.ts";
@@ -23,7 +25,8 @@ import { canonicalSelection } from "./recalled.ts";
 import { requestIndex } from "./request-index.ts";
 import { rolloverIndex } from "./screenshot-groups.ts";
 import { effectiveSelection } from "./selection.ts";
-import { buildIndex, readVerifiedThreadHistory, sessionMetaOf, type Parsed, type ThreadIndex } from "./thread-index.ts";
+import { buildIndex, readVerifiedThreadHistory, sessionMetaOf, verifiedTurnContext, withHistoryCache, type Parsed, type ThreadIndex } from "./thread-index.ts";
+import { ActiveRollout } from "./active-rollout.ts";
 
 type Json = Record<string, any>;
 export type WsContext = {
@@ -62,6 +65,8 @@ export type WsPrefix = {
   // Only a completed, unmodified text response on this very socket can
   // fill in answer. No transcript or response ID is kept in this proof.
   text?: { settings:string; request:string; answer?:string; omittedLanguage?:string };
+  // Reinstall only after the entire call/receipt group was verified.
+  toolContinuation?: { settings:string; request:string; omittedLanguage:string };
   pages: { at: number; record: WeakRef<Parsed> }[];
 };
 export type WsResult = { ok: true; text: string; report: Json; prefix: WsPrefix } | { ok: false; reason: string };
@@ -88,7 +93,8 @@ export function stillSelected(ctx: Pick<WsContext, "threadId" | "sessionsDir" | 
   } else if (prefix.crossTurn) {
     // Compression and an opt-out can race an asynchronous frame encode.
     const rows = readVerifiedThreadHistory(ctx.sessionsDir, ctx.threadId);
-    if (!sameHistory(prefix, rows) || rows.slice(prefix.through).some(r => !incidental(r))) return false;
+    if (!sameHistory(prefix, rows) || rows.slice(prefix.through).some(r => !incidental(r)) ||
+        !verifiedTurnContext(rows,prefix.turnId,prefix.through)) return false;
   }
   return prefix.selection === fingerprint(effectiveSelection(ctx.threadId, ctx.sessionsDir, ctx.dir));
 }
@@ -348,8 +354,11 @@ export function wsUpgrade(req: Pick<IncomingMessage, "method" | "headers">, iden
       verifiedFork = verifyFork(gate.sessionsDir, thread, forkedFrom, meta);
       if (!verifiedFork) return { wsReason: "rollout-fork" };
     } else {
-      const status = threadStatus(gate.sessionsDir, thread);
-      if (status && status !== "main") return { wsReason: status };
+      const page = ActiveRollout.forSession(gate.sessionsDir,thread);
+      try {
+        const status = withHistoryCache(()=>threadStatus(gate.sessionsDir, thread),page);
+        if (status && status !== "main") return { wsReason: status };
+      } finally { page.close(); }
     }
     const saved = effectiveSelection(thread, gate.sessionsDir, gate.dir);
     if (saved.auto !== true || (verifiedFork && !forkSelection(saved, thread))) return { wsReason: "auto-off" };
@@ -403,9 +412,11 @@ function markGenerated(parts: WeakSet<object>, index: ThreadIndex, input: Json[]
 // Each verified page starts at offset zero. An append keeps the existing
 // records. A replacement, move or cache eviction requires a fresh full input.
 function pagesThrough(history: Parsed[], through: number, prior?: WsPrefix) {
-  const pages = prior?.pages.slice() ?? [];
+  // The last message as well as every page head must survive a resume.
+  // A new head can otherwise replace the last row without changing length.
+  const pages = prior?.pages.filter(p => p.at !== prior.through-1 || history[p.at].offset === 0) ?? [];
   for (let at = prior?.through ?? 0; at < through; at++) {
-    if (history[at].offset === 0) pages.push({ at, record: new WeakRef(history[at]) });
+    if (history[at].offset === 0 || at === through-1) pages.push({ at, record: new WeakRef(history[at]) });
   }
   return pages;
 }
@@ -435,7 +446,6 @@ function textSettings(row:Json, turnId:string) {
 }
 
 function textRequest(json:Json, turnId:string, user:Json, upload=false) {
-  const {client_metadata:meta,previous_response_id,input,...request}=json;
   const kinds=user?.internal_chat_message_metadata_passthrough?.content_item_kinds;
   if (upload) {
     const part=user?.content?.[1];
@@ -444,16 +454,25 @@ function textRequest(json:Json, turnId:string, user:Json, upload=false) {
         kinds.length!==2 || kinds[1]!=="user.image") return;
     user={...user,content:[user.content[0]]};
   }
-  if (!meta || typeof request.model !== "string" || !request.model || !user || !plainMessage(user) ||
+  if (!user || !plainMessage(user) ||
       user.role !== "user" || user.content.length !== 1 || !user.content[0].text.trim() ||
       (kinds!=null && (!Array.isArray(kinds) || kinds.length!==(upload?2:1) || kinds[0]!=="user.text")) ||
-      user.content[0].text.length > 4096 || meta.turn_id !== turnId ||
+      user.content[0].text.length > 4096 ||
+      (user.internal_chat_message_metadata_passthrough?.turn_id ?? turnId) !== turnId) return;
+  return requestSettings(json, turnId);
+}
+
+function requestSettings(json: Json, turnId: string) {
+  const {client_metadata:meta,previous_response_id,input,...request}=json;
+  if (!meta || typeof request.model !== "string" || !request.model || meta.turn_id !== turnId ||
       (meta.root_turn_id != null && meta.root_turn_id !== turnId)) return;
   const turn=JSON.parse(meta["x-codex-turn-metadata"] ?? "{}");
   if (turn.sampling_request_id !== undefined && (typeof turn.sampling_request_id !== "string" ||
       !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(turn.sampling_request_id))) return;
-  if ([turn.turn_id,turn.root_turn_id,user.internal_chat_message_metadata_passthrough?.turn_id]
-      .some(id=>id!=null && id!==turnId)) return;
+  if ([turn.turn_id,turn.root_turn_id].some(id=>id!=null && id!==turnId)) return;
+  // Empty on a user request, absent on a receipt. Never ignore real IDs.
+  if (Array.isArray(turn.predecessor_response_ids) && !turn.predecessor_response_ids.length)
+    delete turn.predecessor_response_ids;
   const stable=(obj:Json,ignore:string[])=>Object.keys(obj).sort().filter(k=>!ignore.includes(k)).map(k=>[k,obj[k]]);
   const ids=["turn_id","root_turn_id"];
   return fingerprint([stable(request,[]),stable(meta,[...ids,"x-codex-turn-metadata","x-codex-ws-stream-request-start-ms"]),
@@ -467,13 +486,25 @@ function sameTextMessage(recorded:Json, sent:Json) { return forkInput([sent],[re
 // Once the host has replayed a turn and CAM has already omitted every
 // historical upload, a subsequent text result need not resend those bytes.
 // No response that actually carried a picture can enter this path.
-function omittedUploads(index:ThreadIndex, input:Json[], report:Json, saved:Selection) {
-  if (!report.auto || !report.images || report.replaced?.length!==report.images ||
+function omittedUploads(index:ThreadIndex, input:Json[], report:Json, saved:Selection, rebuilt=false) {
+  if (!report.auto || (!rebuilt && !report.images) || report.replaced?.length!==report.images ||
       report.sentImageHashes?.length!==0 || report.locked?.length || report.revisionConflict ||
-      report.compacted || report.archivedImages || report.nativeAudio || report.generatedOmissions ||
-      index.notes.size || index.images.length!==report.images || !index.items ||
+      report.archivedImages || report.nativeAudio || report.generatedOmissions || report.handoff ||
+      index.notes.size || !index.items || index.copies.size ||
       Object.keys(saved.pinned??{}).length || Object.keys(saved.unchecked).length ||
       !index.images.every(im=>im.kind==="upload" && im.source==="upload" && im.turn && im.turn<index.turns)) return false;
+  if (rebuilt) {
+    // An unavailable required resend also produces an empty "resent" array.
+    // Prove that no original was required, including interrupted uploads.
+    const dropped = index.images.filter(im=>im.compacted).length;
+    if (report.compacted?.resent?.length || (report.compacted?.listed ?? 0) !== dropped ||
+        dropped + report.images !== index.images.length || index.nativeVideoKeys?.size ||
+        report.replayOmitted || report.omittedLogs || report.foldedCopies ||
+        index.requestTurn?.disabled == null || disabledTurn(index) || index.readerToolsChanged) return false;
+    const { leaveOut } = autoChoice(index, index.turns, {}, true);
+    return index.images.every(im => im.replaceable && leaveOut.has(im.key));
+  }
+  if (report.compacted || index.images.length !== report.images) return false;
   const opening = input[0];
   const extra = input.length===index.items.length+1 && opening?.role==="developer" && plainMessage(opening) &&
     opening.internal_chat_message_metadata_passthrough?.content_item_kinds?.[0]==="model.base_instructions";
@@ -483,6 +514,41 @@ function omittedUploads(index:ThreadIndex, input:Json[], report:Json, saved:Sele
     forkInput(sent,index.items);
 }
 
+// A compaction always requires a full input. Only that new input can grant
+// a fresh continuation. The request index also contains pre-cut items, so
+// compare the replacement plus the exact suffix rather than the whole log.
+function matchesRebuild(history: Parsed[], through: number, index: ThreadIndex, input: Json[], turn: string, fork?: VerifiedFork) {
+  const cut = index.requestTurn?.compactionThrough;
+  if (!cut || !index.compaction || !index.items || history.length > 16_384 ||
+      (fork && fork.compactedThrough !== cut) || history.findLastIndex(r => r.type === "compacted") !== cut-1 ||
+      history.slice(through).some(r => !incidental(r))) return false;
+  const replacement = history[cut-1].payload.replacement_history;
+  const marker = index.compaction.marker;
+  if (!Array.isArray(replacement) || !marker || !isCompactionItem(marker) ||
+      typeof marker.encrypted_content !== "string" || !marker.encrypted_content ||
+      replacement.filter(isCompactionItem).length !== 1 || input.filter(isCompactionItem).length !== 1) return false;
+  const start = history.findIndex(r => r.type === "event_msg" && r.payload.type === "task_started" && r.payload.turn_id === turn);
+  if (start < cut || start >= through) return false;
+  const task = history[start].payload;
+  if (!fork && (!directOwner(index.threadId, task, turn) ||
+      (task.turn_attribution != null && !directOwner(index.threadId, task.turn_attribution, turn)))) return false;
+  const visible = [...replacement, ...index.items.slice(index.compaction.before)];
+  if (!visible.every(v => isCompactionItem(v) || plainMessage(v) ||
+      (v.type === "message" && v.role === "user" && Array.isArray(v.content) &&
+       v.content.every((p:Json) => p?.type === "input_text" || p?.type === "input_image")))) return false;
+  if (!forkInput(input, visible)) return false;
+  // Every surviving position must be the same occurrence as the original.
+  const refs = findImages(input);
+  return new Set(refs.map(r => r.key)).size === refs.length && refs.every(r => {
+    const original = index.byKey.get(r.key);
+    // Re-numbering identical unowned uploads after a partial compaction
+    // can map the retained occurrence to a different source message.
+    const item = input[r.item];
+    return original && !original.compacted && same(original, r) && typeof item.id === "string" &&
+      !!item.id && forkInput([item], [index.items![original.item]]);
+  });
+}
+
 function incidental(row: Parsed) {
   return row.type === "event_msg" && ["item_completed","token_count","thread_settings_applied"].includes(row.payload.type);
 }
@@ -490,7 +556,7 @@ function incidental(row: Parsed) {
 // Require the precise committed answer, end, next start, unchanged turn
 // settings and the single user message, in that order. Never skip a result
 // to find a later matching prompt, even if its contents are identical.
-function nextText(history:Parsed[], prior:WsPrefix, turnId:string, json:Json, upload:boolean) {
+function nextText(history:Parsed[], prior:WsPrefix, turnId:string, json:Json, upload:boolean, forkOutput?:ForkDigest) {
   const proof=prior.text!;
   if (json.input.length!==1 || textRequest(json,turnId,json.input[0],upload)!==proof.request) return -1;
   for (let i=0;i<prior.through;i++) {
@@ -503,6 +569,7 @@ function nextText(history:Parsed[], prior:WsPrefix, turnId:string, json:Json, up
     if (incidental(history[i])) continue;
     if (stage===0 && type==="response_item" && textAnswer(p)===proof.answer &&
         (p.internal_chat_message_metadata_passthrough?.turn_id ?? prior.turnId)===prior.turnId) {
+      if (forkOutput && !forkAnswer(p, forkOutput, prior.turnId)) return -1;
       // The verified upload prefix had no notes. This single assistant
       // part is the only possible new source. Never re-index all images.
       if (proof.omittedLanguage) {
@@ -513,6 +580,8 @@ function nextText(history:Parsed[], prior:WsPrefix, turnId:string, json:Json, up
       stage++;
       continue;
     }
+    if (!forkOutput && (stage === 2 || stage === 3) && (!directOwner(prior.threadId,p,turnId) ||
+        (p.turn_attribution != null && !directOwner(prior.threadId,p.turn_attribution,turnId)))) return -1;
     if ((stage===1 && type==="event_msg" && p.type==="task_complete" && p.turn_id===prior.turnId) ||
         (stage===2 && type==="event_msg" && p.type==="task_started" && p.turn_id===turnId) ||
         (stage===3 && type==="turn_context" && textSettings(p,turnId)===proof.settings)) { stage++; continue; }
@@ -561,7 +630,7 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
     const selection = fingerprint(saved);
     if (delta && previous?.selection !== selection) return reject("selection changed");
     const history = fork ? fork.read() : readVerifiedThreadHistory(sessionsDir, threadId);
-    if (fork && (!fork.history(history, turnId) || (delta && previous?.turnId !== turnId)))
+    if (fork && (!fork.history(history, turnId) || (delta && previous?.turnId !== turnId && !fork.multiTurn)))
       return reject("unverified fork history");
     const prefix = { threadId, turnId, selection };
     if (!delta) {
@@ -577,8 +646,10 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
       const through = suffixEnd(history, anchor, input, end, turnId);
       if (through < 0) return reject("unverified request suffix");
       if (!through || index.turnNumbers.get(turnId) !== index.turns) return pending();
+      const rebuilt = !!index.compaction && end === input.length && (fork || ctx.native !== false) &&
+        matchesRebuild(history, through, index, input, turnId, fork);
       if (fork && (input.some(item => item.type === "additional_tools") ||
-          !fork.history(history, turnId, through) || !forkInput(input, index.items!) ||
+          !fork.history(history, turnId, through) || (fork.compactedThrough ? !rebuilt : !forkInput(input, index.items!)) ||
           index.requestTurn.disabled == null || index.readerDisabled)) return reject("unverified fork input");
       const next = { ...json };
       const { changed, report } = rewriteIndexedInput(next, index, saved, sessionsDir, turnId, null, {
@@ -589,7 +660,11 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
       if (report.skipped || report.historyUnavailable || !report.auto) return reject("full rewrite failed");
       if (report.images !== imageCount(input)) return reject("unsupported image");
       if (report.unknown) return pending();
-      if (fork && (imageCount(next.input) || report.compacted)) return reject("fork media requires HTTP");
+      const selectionBound = saved.inheritedFrom == null || (fork && saved.inheritedFrom === fork.parent);
+      const stableUploads = selectionBound && (rebuilt || (changed && !index.compaction && through<=2048)) && end===input.length &&
+        omittedUploads(index,input,report,saved,rebuilt);
+      if (fork && (imageCount(next.input) || ((fork.compactedThrough || report.compacted) && !stableUploads)))
+        return reject("fork media requires HTTP");
       const pinned = canonicalSelection(index, saved).pinned ?? {};
       const refs=findImages(input);
       const {batch} = screens(index, input, pinned, refs);
@@ -613,16 +688,21 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
       const initial=(v:Json,i:number)=>plainMessage(v) || (i===0 && v.type==="additional_tools" && v.role==="developer");
       const firstText = !changed && !report.images && !index.images.length && index.turns===1 && through<=128 &&
         input.slice(0,end).every(initial) && index.items!.every(initial);
-      const stableUploads = !fork && changed && end===input.length && through<=2048 && !index.compaction &&
-        !index.copies.size && !saved.inheritedFrom && omittedUploads(index,input,report,saved);
-      if (!fork && !index.compaction && !index.copies.size && !saved.inheritedFrom && end>0 && (firstText || stableUploads)) {
+      if ((!fork || fork.multiTurn) && !index.copies.size && selectionBound && end>0 &&
+          (rebuilt || !history.some(r=>r.type==="compacted")) &&
+          !disabledTurn(index) &&
+          ((!fork && !index.compaction && firstText) || stableUploads)) {
         const context=history.slice(0,through).findLast(r=>r.type==="turn_context");
         const settings=context && textSettings(context.payload,turnId), request=textRequest(json,turnId,input[end-1]);
-        if (last && settings && request && sameTextMessage(last,input[end-1]))
+        if (last && settings && request && (!rebuilt || fork || directOwner(threadId, context!.payload, turnId)) &&
+            sameTextMessage(last,input[end-1]))
           text={settings,request,...(stableUploads ? {omittedLanguage:currentLang()} : {})};
       }
       return { ok: true, changed, json: next, report,
         prefix: { ...prefix, through, attemptedImage, features: report.featureAt !== undefined, ...(text?{text}:{}),
+          ...(index.compaction ? { crossTurn:true } : {}),
+          ...((fork || ctx.native) && text?.omittedLanguage ?
+            { toolContinuation: { ...text, omittedLanguage:text.omittedLanguage } } : {}),
           ...(report.archivedImages > 0 || report.generatedOmissions > 0 ? { readerTools: fingerprint([json.tools]) } : {}),
           ...(report.generatedOmissions > 0 ? { generatedReader: report.generatedDeferred ? "deferred" : "explicit" } : {}),
           sharedInstructions: !index.requestTurn.disabled?.some(id => id.split("@")[0] === "codex-attachment-manager"),
@@ -632,7 +712,8 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
     if (!sameHistory(prior, history)) return reject("history changed");
     if (prior.turnId!==turnId) {
       const upload=input.length===1 && input[0]?.content?.[1]?.type==="input_image";
-      const through=nextText(history,prior,turnId,json,upload);
+      if (fork && (!fork.multiTurn || upload || !prior.toolContinuation || !ctx.forkOutput)) return reject("unverified fork turn");
+      const through=nextText(history,prior,turnId,json,upload,fork ? ctx.forkOutput : undefined);
       if (!through) return pending();
       if (through<0) return reject("unverified text turn");
       if (prior.text?.omittedLanguage && (upload || prior.text.omittedLanguage!==currentLang()))
@@ -658,7 +739,7 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
           crossTurn:true,text:undefined,attemptedImage:true,features:report.featureAt!==undefined,...screens(index,input,{},refs,prior).batch}};
       }
       return {ok:true,changed:false,json,report:{auto:true,images:0,replaced:[],locked:[],sentImageHashes:[]},
-        prefix:{...prior,turnId,through,crossTurn:true,pages:pagesThrough(history,through,prior),text:{...prior.text!,answer:undefined},
+        prefix:{...prior,turnId,through,crossTurn:true,forkRange:undefined,pages:pagesThrough(history,through,prior),text:{...prior.text!,answer:undefined},
           replayBytes:prior.replayBytes+replayFloor(input)}};
     }
     if (prior.text?.answer) return reject("completed text turn");
@@ -669,18 +750,35 @@ export function rewriteWsPayload(json: Json, ctx: WsContext, previous?: WsPrefix
     if (!through) return pending();
     if (through < 0) return reject("unverified tool group");
     const extension = history.slice(prior.through, through);
+    if (extension.some(r=>r.type==="turn_context" && (!Array.isArray(r.payload.disabled_plugin_ids) ||
+        r.payload.disabled_plugin_ids.some((v:unknown)=>typeof v !== "string" ||
+          v.split("@")[0]==="codex-attachment-manager")))) return reject("disabled tool group");
     if (readerChanged(prior, json, end, extension) || !stillReadable(ctx, prior, history)) return reject("image reader changed");
     const pages = pagesThrough(history, through, prior);
     const refs = findImages(input);
     const results = extension.flatMap(r => r.type === "response_item" && output(r.payload) ? [r.payload] : []);
-    const proof = fork && forkResults(input, ctx.forkOutput, turnId);
-    if (fork && (!proof || !fork.history(history, turnId, through) || !forkMatches(extension, proof, turnId)))
+    // Ordinary same-turn delivery already passed deltaEnd. Stronger proof
+    // is optional for retaining a main thread across the next user turn.
+    // On a fork, failure still rejects the receipt itself.
+    let proof: ForkDigest | undefined;
+    if (fork || (prior.toolContinuation && ctx.native && ctx.forkOutput && !refs.length)) {
+      try {
+        const candidate = forkResults(input, ctx.forkOutput, turnId);
+        if (candidate && forkMatches(extension,candidate,turnId)) proof = candidate;
+      } catch { /* Unknown fields cannot grant cross-turn reuse. */ }
+    }
+    if (fork && (!proof || !fork.history(history, turnId, through)))
       return reject("unverified fork results");
     const recorded = findImages(results);
     if (recorded.length !== refs.length || refs.length !== imageCount(input) ||
       refs.some((ref, i) => ref.item !== recorded[i].item || !same(ref, recorded[i]))) return reject("image mismatch");
+    const toolContinuation = prior.toolContinuation && proof && prior.toolContinuation.request === requestSettings(json,turnId) &&
+      !extension.some(r=>r.type==="turn_context" && textSettings(r.payload,turnId)!==prior.toolContinuation!.settings)
+      ? prior.toolContinuation : undefined;
     if (!refs.length) return { ok: true, changed: false, json, report: { auto: true, images: 0, replaced: [], locked: [], sentImageHashes: [] },
-      prefix: { ...prior, through, pages, ...(proof ? { forkRange: { start: prior.through, proof } } : {}),
+      prefix: { ...prior, through, pages, ...(fork && proof ? { forkRange: { start: prior.through, proof } } : {}),
+        toolContinuation, text:toolContinuation ? { ...toolContinuation } : undefined,
+        crossTurn:prior.crossTurn || !!toolContinuation,
         replayBytes: prior.replayBytes + replayFloor(input),
         fixedBytes: prior.fixedBytes + toolFloor(input) } };
     const index = buildIndex(threadId, history.slice(0, through), { strict: true, chronologicalNames: true });

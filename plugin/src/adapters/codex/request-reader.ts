@@ -13,6 +13,23 @@ type Json = Record<string, any>;
 const deferredBytes = new WeakMap<object,number>();
 const SCAN_BYTES = 64 * 1024;
 
+// Only consume whole interior blocks of a plain URL. A quote, control,
+// escape or non-ASCII byte must go through the streaming UTF-8/JSON scanner.
+function plainInterior(bytes: Buffer) {
+  if (bytes.includes(0x5c)) return false;
+  let i = 0;
+  for (; (bytes.byteOffset+i) % 4; i++) if (bytes[i] <= 0x22 || bytes[i] >= 0x80) return false;
+  const words = new Uint32Array(bytes.buffer, bytes.byteOffset+i, (bytes.length-i) >>> 2);
+  for (let n = 0; n < words.length; n++) {
+    const word = words[n];
+    // Each byte must be ASCII and >= '#'. The first byte below '#' sets
+    // its high bit on subtraction, regardless of subsequent borrows.
+    if ((word | (word - 0x23232323)) & 0x80808080) return false;
+  }
+  for (i += words.byteLength; i < bytes.length; i++) if (bytes[i] <= 0x22 || bytes[i] >= 0x80) return false;
+  return true;
+}
+
 // Node 24 supplies the original numeric token to the JSON reviver.
 // An opaque seed or numeric identifier must survive the rewrite exactly.
 export function exactInteger(_key: string, value: unknown, context?: { source?: string }) {
@@ -87,20 +104,22 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
   let escaped = false;
   let afterKey = false;
   let inUrl = false;
-  // A large, plain data URL is already split by the decoder. Hash the parts
-  // without constructing a second contiguous JS string for an omitted image.
-  let pieces: string[] | undefined;
+  let asciiBoundary = true;
+  // The first piece is always the opening literal. Interior buffers have
+  // already passed plainInterior and need no decoding to hash their bytes.
+  let pieces: (string | Buffer)[] | undefined;
 
-  function plainUrl(parts: string[]) {
-    const match = /^"data:(image\/[\w.+-]{1,80});base64,/.exec(parts[0]);
-    if (!match || parts.some(p => /[^\x20-\x7e]|\\/.test(p))) return;
+  function plainUrl(parts: (string | Buffer)[]) {
+    const match = /^"data:(image\/[\w.+-]{1,80});base64,/.exec(literal);
+    if (!match || parts.some(p => typeof p === "string" && /[^\x20-\x7e]|\\/.test(p))) return;
     const mime = match[1], hash = createHash("sha256");
     let base64Chars = 0, header = "";
     for (let i=0; i<parts.length; i++) {
-      const body = i ? parts[i] : parts[0].slice(match[0].length);
+      const body = i ? parts[i] : literal.slice(match[0].length);
       base64Chars += body.length;
-      hash.update(body,"latin1");
-      if (header.length < 96*1024) header += body.slice(0,96*1024-header.length);
+      if (typeof body === "string") hash.update(body,"latin1");
+      else hash.update(body);
+      if (header.length < 96*1024) header += body.slice(0,96*1024-header.length).toString();
     }
     const size = imageSize(Buffer.from(header,"base64"));
     const digest = { contentId:hash.digest("hex"), base64Chars, mime, width:size?.width ?? null, height:size?.height ?? null };
@@ -108,7 +127,10 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
     return register(digest,mime,length,length,()=>{
       const bytes = Buffer.allocUnsafe(length);
       let at=0;
-      for (let i=0; i<parts.length; i++) at+=bytes.write(i ? parts[i] : parts[0].slice(1),at,"latin1");
+      for (let i=0; i<parts.length; i++) {
+        const part = i ? parts[i] : literal.slice(1);
+        at += typeof part === "string" ? bytes.write(part,at,"latin1") : part.copy(bytes,at);
+      }
       if (at !== length) throw Error("incomplete image URL");
       return () => bytes.toString("latin1");
     });
@@ -221,6 +243,18 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
     }
   }
 
+  function writeBlock(chunk: Buffer) {
+    // Never skip bytes with a possibly partial code point in the decoder.
+    if (chunk.length >= 4096 && asciiBoundary && inUrl && !escaped &&
+        (pieces || literal.startsWith('"data:image/')) && plainInterior(chunk)) {
+      // The producer may reuse its buffer as soon as write returns.
+      (pieces ??= [literal]).push(Buffer.from(chunk));
+      return;
+    }
+    if (chunk.length) asciiBoundary = chunk[chunk.length-1] < 0x80;
+    scan(decoder.decode(chunk, { stream: true }), chunk.length);
+  }
+
   return {
     get historyBytes(){return historyBytes;},
     // The initial digest lookup is only a memory optimization. Final credit
@@ -277,10 +311,10 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
     write(chunk: Buffer) {
       // Limit how much base64 a single Unicode character can widen during decoding.
       while (chunk.length > SCAN_BYTES) {
-        scan(decoder.decode(chunk.subarray(0, SCAN_BYTES), { stream: true }), SCAN_BYTES);
+        writeBlock(chunk.subarray(0, SCAN_BYTES));
         chunk = chunk.subarray(SCAN_BYTES);
       }
-      scan(decoder.decode(chunk, { stream: true }), chunk.length);
+      writeBlock(chunk);
     },
     finish() {
       scan(decoder.decode());
