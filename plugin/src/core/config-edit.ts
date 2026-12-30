@@ -80,8 +80,10 @@ function applyTo(file: string, edits: ConfigEdit[]): Recorded[] {
       const at = lines.findIndex((line) => ENV_LINE(edit.env).test(line));
       const before = at < 0 ? undefined : unquote(ENV_LINE(edit.env).exec(lines[at])![1]);
       recorded.push({ ...edit, had: at >= 0, ...(at >= 0 ? { before, line: lines[at] } : {}) });
-      if (at >= 0) lines[at] = `${edit.env}=${edit.value}`;
-      else {
+      if (at >= 0) {
+        // A second connect to the same route must leave later annotations alone.
+        if (before !== edit.value) lines[at] = `${edit.env}=${edit.value}`;
+      } else {
         if (lines.length && lines[lines.length - 1] === "") lines.pop();
         lines.push(`${edit.env}=${edit.value}`, "");
       }
@@ -151,8 +153,15 @@ export function undoEdits(platform: string, root: string): { files: string[]; ke
       for (const edit of mine as Array<Recorded & { env: string; value: string }>) {
         const at = lines.findIndex((line) => ENV_LINE(edit.env).test(line));
         if (at < 0 || unquote(ENV_LINE(edit.env).exec(lines[at])![1]) !== edit.value) { kept.push(`${file}: ${edit.env}`); continue; }
-        if (edit.had) lines[at] = edit.line ?? `${edit.env}=${edit.before}`;
-        else lines = lines.filter((_, index) => index !== at);
+        if (lines[at] === edit.line) continue;
+        // CAM writes a plain assignment. Preserve a comment added to that
+        // assignment without leaving the client pointed at the local route.
+        const written = `${edit.env}=${edit.value}`;
+        const comment = lines[at].startsWith(written) ? /^\s*(#.*)$/.exec(lines[at].slice(written.length))?.[1] : undefined;
+        if (lines[at] !== written && !comment) { kept.push(`${file}: ${edit.env}`); continue; }
+        const restored = edit.had ? [edit.line ?? `${edit.env}=${edit.before}`] : [];
+        if (comment) restored.unshift(comment);
+        lines.splice(at, 1, ...restored);
       }
       writeWhole(file, lines.join(eol));
       continue;
