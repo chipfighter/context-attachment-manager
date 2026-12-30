@@ -14,6 +14,12 @@ export function unambiguousJson(text: string, body: Json) {
     else if (hit[0] === '"') quoted = !quoted;
     else if (!quoted) members++;
   }
+  return matchesMemberCount(body, members);
+}
+
+// For bounded readers which already counted the separators outside
+// strings while enforcing nesting and structure limits.
+export function matchesMemberCount(body: Json, members: number) {
   const pending = [body];
   while (pending.length) {
     const item = pending.pop()!;

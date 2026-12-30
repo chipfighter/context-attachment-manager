@@ -93,6 +93,24 @@ test("idle handles expire, and a saturated set falls back to ordinary path reads
   assert.equal(typeof active[8].borrow(file,statSync(file)),"number");
 });
 
+test("a worker descriptor spans a slow tool and still expires and checks the current file",t=>{
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const file=join(home,"slow-tool"), active=new ActiveRollout("worker");
+  t.after(()=>active.close());
+  writeFileSync(file,"first");
+  const fd=active.borrow(file,statSync(file));
+  t.mock.timers.tick(30_000);
+  appendFileSync(file,"second");
+  assert.equal(active.forCheck(file),fd);
+  renameSync(file,file+".old");
+  writeFileSync(file,"replacement");
+  assert.equal(active.forCheck(file),undefined);
+  closed(fd);
+  const next=active.borrow(file,statSync(file));
+  t.mock.timers.tick(120_001);
+  closed(next);
+});
+
 test("same-path truncate and regrow cannot extend a stale append boundary",t=>{
   const dir=join(home,"codex/sessions"), thread=randomUUID(), page=new ActiveRollout();
   t.after(()=>page.close());
@@ -198,6 +216,14 @@ test("bounded opening requests still require exact history and safe image dimens
   assert.equal(short(media),false);
   assert.equal(short({type:"function_call_output",output:"ok"}),false);
   assert.equal(smallOpening(dir,thread,randomUUID(),[user]),false);
+  const call={type:"function_call",name:"check",call_id:"t",arguments:"{}"};
+  const result={type:"function_call_output",call_id:"t",output:"complete"};
+  appendFileSync(file,row("response_item",call)+row("response_item",result));
+  assert.ok(smallOpening(dir,thread,turn,[user,call,result]));
+  for (const change of [{call_id:"x"},{output:"different"},{output:[media]},{extra:"unknown"}])
+    assert.equal(smallOpening(dir,thread,turn,[user,call,{...result,...change}]),false);
+  assert.equal(smallOpening(dir,thread,turn,[user,result,call]),false);
+  assert.equal(smallOpening(dir,thread,turn,[user,call]),false);
   const {encodePngRgba}=await import("../plugin/src/core/thumbnail.ts");
   for (const side of [128,512]) {
     const png=encodePngRgba(side,side,Buffer.alloc(side*side*4));
@@ -205,6 +231,11 @@ test("bounded opening requests still require exact history and safe image dimens
     writeFileSync(file,open().replace(row("response_item",user),row("response_item",photo)));
     assert.equal(short(photo),side===128);
     assert.equal(short(),false);
+    appendFileSync(file,row("event_msg",{type:"task_complete",turn_id:turn})+
+      row("event_msg",{type:"task_started",turn_id:"next"})+row("response_item",user));
+    assert.equal(smallOpening(dir,thread,"next",[photo,user]),side===128);
+    assert.equal(smallOpening(dir,thread,"next",[photo,photo]),false);
+    assert.equal(smallOpening(dir,thread,"next",[user,photo]),false);
   }
   for (const extra of [{forked_from_id:randomUUID()},{history_base:{thread_id:thread}},{source:"exec"},{parent_thread_id:randomUUID()}]) {
     writeFileSync(file,open(extra));

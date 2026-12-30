@@ -11,6 +11,7 @@ import { BodyTooLarge } from "../../core/engine/request-body.ts";
 type Deferred = { digest: ImageDigest; read: () => string; stored:boolean; urlBytes: number };
 type Json = Record<string, any>;
 const deferredBytes = new WeakMap<object,number>();
+export const streamedImage = (owner: object) => deferredBytes.has(owner);
 const SCAN_BYTES = 64 * 1024;
 
 // Only consume whole interior blocks of a plain URL. A quote, control,
@@ -91,7 +92,7 @@ function fromRollout(get: () => string, mime: string) {
 }
 
 export function codexRequestReader(sessionsDir: string, threadId: string, forkedFrom: string | null, trackHistory=false,
-  knownLarge=false) {
+  knownLarge=false, initialUrls?: () => Map<string, () => string> | undefined) {
   let stored: ReturnType<typeof storedUrls> | undefined;
   let urlChars = 0;
   const images = new Map<string, Deferred>();
@@ -155,7 +156,7 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
   function register(digest: ImageDigest, mime: string, chars: number, urlBytes: number, keep: () => () => string) {
     urlChars += chars;
     if (!stored && (knownLarge || urlChars > 16 * 1024 ** 2)) {
-      stored = storedUrls(sessionsDir, sideChatOrigin(threadId, forkedFrom, sessionsDir) ?? threadId);
+      stored = initialUrls?.() ?? storedUrls(sessionsDir, sideChatOrigin(threadId, forkedFrom, sessionsDir) ?? threadId);
       // Check the buffered prefix once, without replacing its in-memory
       // readers. Final credit still requires a verified, omitted occurrence.
       if (trackHistory) for (const early of images.values()) {
@@ -266,7 +267,8 @@ export function codexRequestReader(sessionsDir: string, threadId: string, forked
       const verify:CheckOmissions=(index,refs,replaced,resend,mode)=>{
         const trial = mode === "trial";
         if (!trial) approved = false;
-        if(index.threadId!==threadId || !index.requestTurn || index.requestAmbiguous)throw new BodyTooLarge();
+        if(index.threadId!==threadId || !index.requestTurn || index.requestAmbiguous ||
+           index.conflictingImageTurn || (!!index.inheritedHistory !== !!forkedFrom))throw new BodyTooLarge();
         const unique=new Map<string,ImageRef>();
         let matched=0;
         for(const ref of refs){

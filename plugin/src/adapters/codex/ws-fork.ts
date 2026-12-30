@@ -13,7 +13,9 @@ export type VerifiedFork = {
   readonly multiTurn?: boolean;
   read: () => Parsed[];
   frame: (meta: Json, turn: Json) => boolean;
-  history: (records: Parsed[], turnId: string, through?: number) => boolean;
+  // Only true authorizes use. Undefined is a missing start/context on a
+  // multi-turn prewarm, never a permission, and never returned for a commit.
+  history: (records: Parsed[], turnId: string, through?: number) => boolean | undefined;
 };
 
 export function forkSelection(saved: Selection, thread: string) {
@@ -23,7 +25,7 @@ export function forkSelection(saved: Selection, thread: string) {
 
 // The bounded reader checks page order, absolute cuts and owner IDs. Bind
 // every page and compaction by identity for the lifetime of this socket.
-export function verifyFork(dir: string, thread: string, parent: string, header: Json): VerifiedFork | undefined {
+export function verifyFork(dir: string, thread: string, parent: string, header: Json, mode?: "worker"): VerifiedFork | undefined {
   if (typeof thread !== "string" || typeof parent !== "string" || !THREAD_ID.test(thread) ||
       !THREAD_ID.test(parent) || parent === thread) return;
   const identity = (row: Json, turn?: string) => {
@@ -37,7 +39,7 @@ export function verifyFork(dir: string, thread: string, parent: string, header: 
   if (header.turn_id === "" && !warm) return;
   if (header.thread_id !== thread || header.forked_from_thread_id !== parent ||
       !identity(header, header.turn_id)) return;
-  const read = () => readSocketFork(dir,thread,parent);
+  const read = () => readSocketFork(dir,thread,parent,mode);
   const history = read();
   const boundary = history.findIndex(r => r.type === "session_meta" && r.payload.id === thread);
   if (boundary <= 0) return;
@@ -100,7 +102,9 @@ export function verifyFork(dir: string, thread: string, parent: string, header: 
           if (through != null && i >= through && type === "response_item") return false;
         }
       }
-      return matched === anchors.size && enabled && (through == null || through > start + 1);
+      if (matched !== anchors.size) return false;
+      if (!enabled && warm && header.turn_id === "" && through == null) return undefined;
+      return enabled && (through == null || through > start + 1);
     },
   };
 }
@@ -133,7 +137,7 @@ function localProvenance(item: Json, entries: unknown) {
 // requestIndex deliberately supports partial HTTP retries. A fork's WS
 // prefix must instead cover the entire ordered transcript. Check only
 // once, before committing the first input. Never store the input or URLs.
-export function forkInput(input: Json[], items: Json[]) {
+export function forkInput(input: Json[], items: Json[], deferred?: (owner: object) => boolean) {
   // Indexed image fields can be lazy. Invoking every getter would read a
   // multi-image row once per image. Compare the exact base64 fingerprint
   // and MIME type, and reject other deferred fields on this narrow path.
@@ -145,7 +149,16 @@ export function forkInput(input: Json[], items: Json[]) {
     for (const key of keys) {
       const a = Object.getOwnPropertyDescriptor(recorded,key)!;
       const b = Object.getOwnPropertyDescriptor(sent,key);
-      if (!b || !("value" in b)) return false;
+      if (!b) return false;
+      if (!("value" in b)) {
+        // Only a field isolated and hashed by the streaming HTTP reader.
+        // The usual occurrence and fresh-original checks still apply.
+        if (key !== "image_url" || "value" in a || !deferred?.(sent)) return false;
+        const left=knownImageDigest(recorded), right=knownImageDigest(sent);
+        if (!left?.mime?.startsWith("image/") || !right || left.mime!==right.mime ||
+            left.contentId!==right.contentId || left.base64Chars!==right.base64Chars) return false;
+        continue;
+      }
       if ("value" in a) {
         if (!matches(a.value,b.value)) return false;
       } else {

@@ -8,15 +8,16 @@ import { pixelCacheDirOf } from "../../core/paths.ts";
 import { setPixelCache } from "../../core/pixels.ts";
 import { imageSizesOf, rewriteBody } from "./engine.ts";
 import { rewriteCodexStream } from "./http-stream.ts";
+import { initialForkUrls, largeForkPost } from "./fork-http.ts";
 import type { Input, Prepared, Reply, Start, Work, WorkerTiming } from "./http-work.ts";
 import { ReplayPressure, type ReplayBudget, type ReplayReceipt } from "./replay.ts";
 import { codexRequestReader } from "./request-reader.ts";
 import { SelectionUnavailable } from "./selection.ts";
-import { knownStandaloneForStats, withHistoryCache } from "./thread-index.ts";
+import { knownForkForStats, knownStandaloneForStats, withHistoryCache } from "./thread-index.ts";
 import { ActiveRollout } from "./active-rollout.ts";
 
 const pressure = new ReplayPressure();
-const page = new ActiveRollout();
+const page = new ActiveRollout("worker");
 function deliver(port: MessagePort, message: Reply) {
   // A pooled Buffer can share its slab with other requests. Transfer only
   // exact-size allocations.
@@ -59,7 +60,8 @@ async function read(port: MessagePort, work: Work, timing: WorkerTiming) {
   port.once("close", cancel);
   try {
     const incoming = await readManagedBody(stream, work.encoding, work.limit, n => { bytes = n; },
-      () => (reader = codexRequestReader(work.sessions, work.thread, work.fork, work.historyLimit > 0)), work.historyLimit, timing);
+      () => (reader = codexRequestReader(work.sessions, work.thread, work.fork, work.historyLimit > 0, false,
+        work.largeForkHint ? () => initialForkUrls(work) : undefined)), work.historyLimit, timing);
     timing.readAt = performance.now();
     return { incoming, reader, bytes };
   } finally {
@@ -92,8 +94,12 @@ async function prepare(port: MessagePort, work: Work, timing: WorkerTiming, budg
   };
   if (!check) measure();
   let body: Buffer, edited: boolean, fallback: Buffer | undefined, report: Prepared["report"];
+  let forkProof:Prepared["forkProof"];
   if (incoming.streamed) {
-    ({ raw: body, report } = rewriteCodexStream({ ...work, parsed, check, budget }));
+    if (check && fork) {
+      try { ({raw:body,report,forkProof}=largeForkPost(work,parsed.json,check,page)); }
+      catch { throw new BodyTooLarge(work.limit); }
+    } else ({ raw: body, report } = rewriteCodexStream({ ...work, parsed, check, budget }));
     if (check) measure();
     report = { ...report, decodedBefore: decodedBytes, decodedAfter: body.length, encodedBefore: bytes };
     edited = true;
@@ -114,6 +120,7 @@ async function prepare(port: MessagePort, work: Work, timing: WorkerTiming, budg
     report = result.report;
   }
   return { body, edited, fallback, report, decodedBytes, details, imageSizes, rewriteMs: Math.round(performance.now()-started),
+    forkProof, directForkForStats: !!fork && knownForkForStats(thread,fork),
     standaloneForStats: !fork && knownStandaloneForStats(thread) };
 }
 

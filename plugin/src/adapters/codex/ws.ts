@@ -16,7 +16,8 @@ import { applyHandoff, type Offer } from "../protocols/handoff.ts";
 import { groupOriginals, needsFullMedia, SAME_SIZE } from "./ws-images.ts";
 import { imageSizesOf } from "./engine.ts";
 import { directOwner, nativeOwner } from "./native-boundary.ts";
-import { batchFingerprint, mayDisplayImage, rewriteWsPayload, stillReadable, stillSelected, textAnswer, type WsContext, type WsPrefix } from "./ws-input.ts";
+import { batchFingerprint, mayDisplayImage, rewriteWsPayload, sameSelection, stillReadable, stillSelected, textAnswer, type WsContext, type WsPrefix } from "./ws-input.ts";
+import type { ForkChannel } from "./fork-channel.ts";
 import type { WsAttempt } from "./ws-recovery.ts";
 import { forkItem, type ForkDigest } from "./ws-fork.ts";
 import { replayTarget, WS_INPUT_LIMIT as INPUT_LIMIT } from "./replay.ts";
@@ -36,6 +37,7 @@ export type WsPreview = (body: Json, generated: WeakSet<object>, previous?: Tool
 type Context = Omit<WsContext, "turnId" | "calls" | "forkOutput" | "generated" | "featureAfterTools"> & Omit<WsAttempt, "fallback"> & {
   // Only isolated benchmarks override the normal grouping policy.
   transportTrial?: boolean;
+  workerFork?: ForkChannel;
   recovering?: () => boolean;
   onUsage?: (usage: RequestUsage) => void;
   onResponseUsage?: (inputSeq: number, usage: ResponseUsage) => void;
@@ -100,7 +102,8 @@ function historyCeiling(limit: number, trial?: boolean) {
 
 export class WsTurn {
   private readonly page: ActiveRollout;
-  close() { this.page.close(); }
+  private readonly channel?: ForkChannel;
+  close() { this.page.close(); this.channel?.close(); }
   private streamId?: string;
   private sentImages = false;
   private completed?: Completion;
@@ -111,7 +114,8 @@ export class WsTurn {
   private ctx: Context;
   constructor(ctx: Context) {
     this.ctx = ctx;
-    this.page = ctx.verifiedFork ? new ActiveRollout() : ActiveRollout.forSession(ctx.sessionsDir,ctx.threadId);
+    this.page = ctx.verifiedFork || ctx.workerFork ? new ActiveRollout() : ActiveRollout.forSession(ctx.sessionsDir,ctx.threadId);
+    this.channel=ctx.workerFork;
   }
 
   // A prewarm has no task data. Only a previously submitted image can
@@ -125,6 +129,13 @@ export class WsTurn {
   }
 
   checkSelection() {
+    if (this.channel) {
+      if (!this.flight?.prefix) return;
+      const prefix=this.flight.prefix;
+      return this.channel.check().then(()=>{
+        if (this.flight?.prefix !== prefix || !sameSelection(this.ctx,prefix)) throw new Refusal("selection changed");
+      });
+    }
     // Revalidate in a fresh request scope after encoding. The read-only
     // handle can be reused, never the snapshot from prepareInput.
     return withHistoryCache(() => this.verifySelection(), this.page);
@@ -155,7 +166,7 @@ export class WsTurn {
     if (this.audioFailed) throw new Refusal("audio requires HTTP");
     if (this.flight) throw Error("concurrent request");
     const base = Math.min(INPUT_LIMIT, requestLimit(true));
-    const fork = this.ctx.verifiedFork;
+    const fork = this.ctx.verifiedFork ?? this.ctx.workerFork;
     if (fork && (data.length > base || this.ctx.transportTrial)) throw new Refusal("fork requires HTTP");
     if (data.length > historyCeiling(base,this.ctx.transportTrial)) throw new Refusal("client request too large");
     const large = data.length > base ? readLargeReplay(data,this.ctx.sessionsDir,this.ctx.threadId,base) : undefined;
@@ -169,7 +180,7 @@ export class WsTurn {
     const turn = details ? (fork || j.generate === false ? parseResponseObject(details) : JSON.parse(details)) : {};
     if ([turn.thread_id, meta.session_id, turn.session_id].some(v => v != null && v !== this.ctx.threadId))
       throw new WsFailure("thread changed", "frame-identity");
-    if (fork ? !fork.frame(meta, turn) : turn.forked_from_thread_id || turn.parent_thread_id || turn.subagent_kind)
+    if (fork ? (this.ctx.verifiedFork && !this.ctx.verifiedFork.frame(meta, turn)) : turn.forked_from_thread_id || turn.parent_thread_id || turn.subagent_kind)
       throw new WsFailure("thread changed", turn.forked_from_thread_id ? "frame-fork" : "frame-identity");
     this.checkStream(j.stream_id);
     const prev = this.completed;
@@ -179,6 +190,10 @@ export class WsTurn {
       if (large || prev || (j.input.length && !baseInstructions(j.input,turn,meta)) || j.previous_response_id != null)
         throw new Refusal("unexpected warmup");
       if (!fork) parseResponseObject(text); // Reject duplicate keys before forwarding unchanged bytes.
+      if (this.channel) {
+        await this.channel.open();
+        await this.channel.warm(meta,turn);
+      }
       this.flight = flight;
       return { data, stats: { frame: "warmup" } as Json };
     }
@@ -216,12 +231,17 @@ export class WsTurn {
       confirmedOnly, checkOmissions: large?.check.verify, replayLimit: production ? base : undefined };
     if (!fork && !price && nativeOwner(this.ctx.threadId,meta,turnId) && nativeOwner(this.ctx.threadId,turn,turnId))
       this.ctx.projectTurn?.(turnId);
-    const rewrite = () => rewriteWsPayload(source, ctx, delta ? prev?.prefix : undefined);
-    let out = rewrite();
+    const prior=delta ? prev?.prefix : undefined;
+    const remote = this.channel;
+    if (remote) await remote.open();
+    const started = performance.now();
     let waited = 0;
-    while (!out.ok && out.reason === "rollout pending" && waited < 400) {
-      await sleep(40); waited += 40;
-      out = rewrite();
+    let out = remote ? await remote.prepare(source,turn,ctx,prior) : rewriteWsPayload(source,ctx,prior);
+    while (!remote && !out.ok && out.reason === "rollout pending" && performance.now()-started < 400) {
+      const before = performance.now();
+      await sleep(40);
+      waited += Math.round(performance.now()-before);
+      out = rewriteWsPayload(source,ctx,prior);
     }
     if (!out.ok) {
       if (out.batch && production) {
@@ -355,7 +375,7 @@ export class WsTurn {
 
   private observeFrame(data: Buffer, defer?: (publish: () => void) => void): boolean {
     const f = this.flight;
-    const fork = this.ctx.verifiedFork;
+    const fork = this.ctx.verifiedFork ?? this.ctx.workerFork;
     const e = f?.audio || fork ? parseResponseObject(data.toString("utf8")) : JSON.parse(data.toString("utf8"));
     if (fork && (invalidResponseEvent(e) || (!f && e.type === "response.output_item.done") ||
         (e.type === "response.completed" && (!f || !completedResponse(e.response) || !Array.isArray(e.response.output)))))
@@ -584,7 +604,7 @@ export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: 
   };
   const start = (negotiated: ReturnType<typeof negotiation>) => {
     const decoder = new WsDecoder({ ...negotiated.client,
-      maxBytes: ctx.verifiedFork ? negotiated.client.maxBytes : historyCeiling(negotiated.client.maxBytes,ctx.transportTrial) });
+      maxBytes: ctx.verifiedFork || ctx.workerFork ? negotiated.client.maxBytes : historyCeiling(negotiated.client.maxBytes,ctx.transportTrial) });
     down = new WsDecoder(negotiated.server);
     const forward = async (stream: Transform, chunk: Buffer) => {
       const messages = await decoder.pushAsync(chunk);
@@ -613,7 +633,12 @@ export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: 
         if (ended || client.destroyed || socket.destroyed) return;
         if (cannotExtend || closePending || ctx.recovering?.()) throw new Refusal("full restart required");
         // Selection can change while a large image waits in the zlib queue.
-        turn.checkSelection();
+        const checked=turn.checkSelection();
+        if (checked) {
+          await checked;
+          if (ended || client.destroyed || socket.destroyed) return;
+          if (cannotExtend || closePending || ctx.recovering?.()) throw new Refusal("full restart required");
+        }
         if (stats.frame === "input") {
           ctx.observeInput?.(data.toString("utf8"));
           if (ctx.onResponseUsage) {
@@ -621,6 +646,7 @@ export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: 
             turn.sent(inputSeq);
           }
         }
+        if (ctx.workerFork) stats.forkWork=ctx.workerFork.takeWork();
         ctx.log({ ...stats, requestBytes: m.bytes, upBytes: out.length });
         stream.push(out);
       }
@@ -660,7 +686,7 @@ export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: 
           if (m.opcode === 8) { passthrough = true; cannotExtend = true; break; }
           if (m.opcode === 1 && turn.observe(m.data, pending && (publish => pending.set(chunk,publish)))) closePending = true;
           if (m.opcode === 2) {
-            if (ctx.verifiedFork) throw Error("binary fork response");
+            if (ctx.verifiedFork || ctx.workerFork) throw Error("binary fork response");
             turn.invalidateAudio();
           }
         }

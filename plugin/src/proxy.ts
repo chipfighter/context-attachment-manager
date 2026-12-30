@@ -42,6 +42,7 @@ import { audioCompletion } from "./core/engine/audio-completion.ts";
 import { handleAudioRpc, handleVideoRpc } from "./audio-rpc.ts";
 import { assertOriginalAllowed, CODEX_BASE, imageSizesOf, nativeRequest, needsRewrite, OPENAI_API_HOST, requestIdentity, rewriteBody, UPSTREAM_HOST, type RequestIdentity } from "./adapters/codex/engine.ts";
 import { rewriteCodexStream } from "./adapters/codex/http-stream.ts";
+import { checkForkPost } from "./adapters/codex/fork-http.ts";
 import { codexHistoryLimit, codexRequestReader } from "./adapters/codex/request-reader.ts";
 import { HttpRewriters, WorkerStartFailed, WorkerUnavailable } from "./adapters/codex/http-pool.ts";
 import { smallOpening, withHistoryCache } from "./adapters/codex/thread-index.ts";
@@ -536,7 +537,8 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     let extra: Json = {};
     let transport: Json = {};
     let workerStatus: ((bytes?: number) => void) | undefined;
-    let standaloneForStats = false;
+    let confirmForkPost: (() => void) | undefined;
+    let ownRolloutForStats = false;
     // A transport callback can run before an overdue timer fires. Include
     // the last interval when the request finishes, too.
     let tick = performance.now(), worstDelay = 0;
@@ -593,9 +595,9 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
         // Image keys go to the per-thread statistics only, not to the log.
         if (/\/responses$/.test(path)) {
           recordRequest(identity.threadId, imageSizes ? { ...entry, imageSizes } : entry);
-          // Avoid synchronously reopening a known standalone rollout on
+          // Avoid synchronously reopening a known user rollout on
           // the listener while the host starts its next upload.
-          if (!standaloneForStats) noteChild(identity, entry.at);
+          if (!ownRolloutForStats && !confirmForkPost) noteChild(identity, entry.at);
         }
         if (claudeSession && (claudeConversationRequest(details) || extra.rewrite?.blocked)) recordRequest(claudeSession, imageSizes ? { ...entry, imageSizes } : entry, claudeRequestStatsDirOf());
       } catch { /* lost: this request's log line and statistics */ }
@@ -762,6 +764,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       raw = undefined;
       if (res.destroyed) { attempts.length = 0; return; }
       // A long upload can outlive an incident. Isolation affects only the connection.
+      confirmForkPost?.();
       const incident = main ? recovery.active(main) : undefined;
       if (incident) extra.recovery = "isolated connection";
       const target = { host: upstream, port: route.port ?? (route.protocol === "http:" ? 80 : 443), secure: route.protocol !== "http:", via: viaOf(upstream),
@@ -777,7 +780,8 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       }
       const remember = prefix && cacheKeys ? sentPrefixes.stage(cacheKeys.prefix, prefix) : undefined;
       if (preparation) preparation.readyMs ??= performance.now() - startedAtMs;
-      sendUpstream(target, { method: req.method ?? "GET", path: route.url, headers: outgoing, body }, connecting.signal, transport = {}).then((answer) => {
+      sendUpstream(target, { method: req.method ?? "GET", path: route.url, headers: outgoing, body,
+        beforeSend: confirmForkPost }, connecting.signal, transport = {}).then((answer) => {
         if(feedback&&(answer.status!==200||answer.retries||res.destroyed))feedback();
         // The client can cancel while the request is on its way.
         if (res.destroyed) { attempts.length = 0; answer.cancel(); return; }
@@ -917,6 +921,10 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       }, (error) => {
         feedback?.();
         attempts.length = 0;
+        if (confirmForkPost && error instanceof BodyTooLarge) {
+          link?.finish("cancel", transport);
+          return block(error);
+        }
         if (!res.destroyed) {
           // Node can synthesize CANCEL on connection loss. Only a local
           // abort should immediately release a probe without a cooldown.
@@ -1006,17 +1014,32 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           }
         }
         const startedWork = performance.now();
+        const header=req.headers["x-codex-turn-metadata"];
+        const forkHeader = identity.forkedFrom && identity.turnId && !identity.parentThreadId && !identity.subagentKind &&
+          !trial && !projectAudio && !resumeGroups && !native && path.endsWith("/responses") &&
+          req.headers["x-openai-subagent"] == null && req.headers["x-codex-parent-thread-id"] == null &&
+          (req.headers["thread-id"] == null || req.headers["thread-id"] === identity.threadId) &&
+          typeof header==="string" && header.length<=16*1024 ? header : undefined;
         const { value, status: settle, timing } = await rewriters.prepare(upload, {
           thread: identity.threadId, turn: identity.turnId, fork: identity.forkedFrom,
           sessions: sessionsDir, dir: selectionDir, path, encoding, limit, native, resumeGroups,
           replayLimit: replayBudget?.limit,
-          historyLimit: identity.turnId && !identity.forkedFrom && !identity.parentThreadId && !identity.subagentKind
+          forkHeader,
+          // Scheduling hint only. Actual decoded bytes and verified
+          // omissions alone determine whether the request fits.
+          largeForkHint: !!forkHeader && length >= limit * 0.75,
+          historyLimit: identity.turnId && (!identity.forkedFrom || forkHeader) && !identity.parentThreadId && !identity.subagentKind
             ? codexHistoryLimit(limit) : 0,
         }, connecting.signal, received);
         if (res.destroyed || finished) { settle(); return; }
         workerStatus = settle;
-        standaloneForStats = value.standaloneForStats === true &&
-          !identity.forkedFrom && !identity.parentThreadId && !identity.subagentKind;
+        const proof=value.forkProof;
+        if (proof) confirmForkPost=()=>{
+          try { checkForkPost(proof,sessionsDir,selectionDir,identity.threadId!,identity.forkedFrom!); }
+          catch { throw new BodyTooLarge(limit); }
+        };
+        ownRolloutForStats = !identity.parentThreadId && !identity.subagentKind &&
+          (identity.forkedFrom ? value.directForkForStats === true : value.standaloneForStats === true);
         extra.workerMs = Math.round(performance.now() - startedWork);
         extra.rewriteMs = value.rewriteMs;
         Object.assign(preparation!, timing);
@@ -1255,6 +1278,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       sessionsDir, dir: selectionDir, recovering,
       allowFork: !trial && !dumpDir && !process.env.CAM_MAX_BODY_MIB?.trim() && forkReplays.eligible(identity),
       allowForkPrewarm: !trial && !dumpDir && !process.env.CAM_MAX_BODY_MIB?.trim(),
+      allowLargeFork: !trial && !dumpDir && !process.env.CAM_MAX_BODY_MIB?.trim(),
       official: route.host === UPSTREAM_HOST && !route.platform && path === CODEX_BASE + "responses",
       open: thread => wsRecovery.open(thread, started),
     }) : {};
@@ -1284,7 +1308,18 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       if (dial.signal.aborted) client.destroy();
     };
     upgrading++;
-    connectUpstream(viaOf(route.host), route.host, dial?.signal, route.port, route.protocol !== "http:").then((socket) => {
+    const worker = attempt?.workerFork;
+    const connect = () => connectUpstream(viaOf(route.host), route.host, dial?.signal, route.port, route.protocol !== "http:");
+    // Prove the fork and reserve capacity before upgrading either side.
+    // While waiting we do not own a response ID or any retry of this input.
+    let admission = !!worker;
+    if (worker) client.once("close", () => worker.close());
+    const connected = !worker ? connect() : worker.open().then(() => {
+      if (client.destroyed || dial?.signal.aborted || retiredAt !== null || recovering()) throw Error("fork unavailable");
+      admission = false;
+      return connect();
+    });
+    connected.then((socket) => {
       finishDial();
       // The client went away while the upstream connected: its close has passed, nothing would close this one.
       if (client.destroyed) { socket.destroy(); return; }
@@ -1298,7 +1333,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       const opened = { at: new Date(started).toISOString(), id, transport: "websocket", event: "open", path, ...identity };
       log({ ...opened, engineId, managed });
       recordRequest(identity.threadId, opened);
-      noteChild(identity, opened.at);
+      if (!attempt?.verifiedFork && !worker) noteChild(identity, opened.at);
       const lines = [`${req.method} ${route.url} HTTP/1.1`];
       const outgoing = forwardHeaders(req.headers, route.host, route.platform);
       const hostname = route.host.includes(":") ? `[${route.host}]` : route.host;
@@ -1363,10 +1398,12 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
       });
     }, (error) => {
       finishDial();
+      worker?.close();
       if (client.destroyed) return;
       // No Upgrade or frame has been sent. Codex owns the full HTTP attempt.
       if (attempt && thread) {
         attempt.fallback(wsRecovery.imageTurn(thread));
+        if (admission) return decline("unverified", "fork needs a complete request");
         return decline("upstream-connect", "upstream connection failed", error);
       }
       client.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");

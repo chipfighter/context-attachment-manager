@@ -5,12 +5,15 @@
 CAM 沿用宿主发起的传输。HTTP 已经发出的完整正文仍需接收、解压并验证。分块计算图片内容摘要可以减少构造大字符串的开销。它不会消除从宿主到 CAM 的上传，也不会把原件、摘要或先前的选图结果当成下次发送的授权。
 
 - 处理 HTTP 时优先复用空闲工作线程。需要改写且已返回 426 时，可提前启动一个工作线程。没收到后续请求时，空闲线程会按原有两分钟规则退出。
-- 工作线程还没就绪时，符合条件的短开场可以先执行原有的本地处理流程。探测限于长度已知、不超过 128 KiB 的原始或 Zstd 请求，初步解码上限 192 KiB。必须能核对单个不超过 256 KiB 的活动会话文件及有序消息，最多 16 条。允许本轮一张小 PNG，限制边长 256、总像素 32,768。工具、压缩记录、历史图片、分叉和不明确的情况保留工作线程路径。探测失败后按原规则处理完整字节，包括原有大小限制。新字段 `preparation.probeMs` 包含探测期间接收请求的时间，不能与 `ingressMs` 相加。
-- 首次扫描至少 4 MiB 的普通活动页时即可保留只读句柄。追加读取、核对省略位置和解析当前请求里完全匹配的图片 URL 时，可复用同一文件句柄。每次先核对文件身份、字节长度和时间，省略核验仍读原记录，图片 URL 仍匹配完整摘要。显式取回独立打开，继承截点独立验证。主会话短时间重连可重新领取同一目录和会话的大文件句柄，领取后再核对路径和文件标识。每个执行环境最多 8 个句柄，闲置 15 秒释放。普通追加索引仍依赖宿主的追加写入约定，不能发现所有伪装成追加的中段修改。
+- 工作线程还没就绪时，符合条件的短开场可以先执行原有的本地处理流程。探测限于长度已知、不超过 128 KiB 的原始或 Zstd 请求，初步解码上限 192 KiB。必须能核对单个不超过 256 KiB 的活动会话文件及有序消息，最多 16 条。最多允许一张与用户消息逐项匹配的小 PNG，限制边长 256、总像素 32,768。末尾可以是当前轮完整、有序、请求与记录一致的文字工具调用及回执对。重复调用编号、复杂工具、压缩记录、多图、分叉和不确定的情况保留工作线程路径。探测失败后按原规则处理完整字节，包括原有大小限制。新字段 `preparation.probeMs` 包含探测期间接收请求的时间，不能与 `ingressMs` 相加。
+- 首次扫描至少 4 MiB 的普通活动页时即可保留只读句柄。追加读取、核对省略位置和解析当前请求里完全匹配的图片 URL 时，可复用同一文件句柄。每次先核对文件身份、字节长度和时间，省略核验仍读原记录，图片 URL 仍匹配完整摘要。显式取回独立打开，继承截点独立验证。主会话短时间重连可重新领取同一目录和会话的大文件句柄，领取后再核对路径和文件标识。每个执行环境最多 8 个句柄。一般句柄闲置 15 秒释放。专用工作线程只为最近一次扫描保留一个活动页句柄，最多闲置 120 秒，线程退出时一并关闭。普通追加索引仍依赖宿主的追加写入约定，不能发现所有伪装成追加的中段修改。
 - Codex 受管连接接受空预热，或带一个明确标记的模型基础指令的空回合预热。预热不授予访问素材的权限。只有同一连接上已完成、可核对的纯文字答复才能接续下一轮单条文字。首次上传一张图时重新执行选图并确认原图仍在，发图后结束跨轮复用。同一组内不同图片尺寸相同而触发 HTTP 回退时可提前启动空闲工作线程。
 - 主会话完整重放后，如果所有旧图均为上传且已经自动省略，后续纯文字可以沿用已核对的前缀。逐次核对会话页、答复、用户原文、设置、选图状态和新增记录。先前没有素材记录行时，只检查新增答复是否引入记录行。发生压缩、出现新标注、切换语言或禁用插件时放弃沿用。发送前再次核对，重试由宿主发起。
 - Codex 分叉有两个入口。宿主可以明确发起 `warm_fork` 空回合预热。另一入口是近期同一分叉一次成功改写的 HTTP 请求，解码后不超过 24 MiB 且旧图全部移除。该提示最多保留五分钟和 128 个会话，不保存正文。每次重新验证分叉身份、继承截点和实际请求。
-- 直属分叉可包含普通续页。整条可见链最多 16 页、16,384 条记录和 24 MiB。同一线程的续页必须完整承接前页，继承父页可停在合法截点。核对每一页的所属线程、字节和绝对记录序号。旧式缺少序号的双页格式按整页限额处理。页面增长时验证已使用区间的完整摘要。冲突、归档、嵌套分叉、子代理及侧聊保持原回退路径。
+- 直属分叉可包含普通续页。整条可见链最多 16 页、16,384 条记录，同步扫描上限 24 MiB。同一线程的续页必须完整承接前页，继承父页可停在合法截点。核对每一页的所属线程、字节和绝对记录序号。旧式缺少序号的双页格式按整页限额处理。页面增长时验证已使用区间的完整摘要。冲突、归档、嵌套分叉、子代理及侧聊保持原回退路径。
+- 大分叉只有明确的 `warm_fork` 空回合预热可进入后台核验。要求已有宿主压缩、续接与继承都有绝对序号，整条可见链最多 512 MiB，单行最多 16 MiB，索引估算上限 64 MiB。协议帧仍限制 32 MiB。升级前核验，容量不足、超限或缺证据时交回宿主。最多两条后台连接，断开后仅为相同目录及父子线程保留空闲工作线程 15 秒。每次重新核验，原来的响应链不复用。页增长要重新读取旧区间，`forkWork` 分别统计扫描和旧区间核验的字节与时间，`workerMs` 包含这些阶段。发送前主线程重查页集合、文件标记和选择状态。
+- 历史取回副本只有在原件和所有副本均已从宿主压缩结果消失、编号和调用回执可核实，且 MIME、长度及原始编码摘要一致时，才允许暖分叉文字续接。别名、仅像素相同、笔记变化和必须补送原件的情形保持回退。下一轮文字稍晚落盘时，仅允许在前轮结束可证且无冲突时短暂重读。
+- 默认 HTTP 流式请求超过 256 MiB 时，工作线程可以对未压缩的直属分叉核算历史图片额度。需要独立匹配整个输入、每个旧上传位置和实际原件，全部旧图均已按自动选择省略，无当前图片、手动选择、借用或取回副本。仅可计入确实被省略且有本地原件的字节。额外额度最多 256 MiB，最终正文仍须符合原上限。显式配置 `CAM_MAX_BODY_MIB` 禁用额外额度。发送及网络重试前均复查，失败不转发未改写的整包。此路径只处理宿主主动发出的 HTTP 请求。
 - 分叉要求自动选择、无固定或排除、完整输入与本地记录匹配、改写后无剩余图片。已完成响应之后的文字工具结果须匹配调用和回执。只有合格的空回合预热连接可跨轮，要求已核实的答复和未变的请求、设置、选图和权限。分叉不获得额外的项目、原生读取、音频或交接权限。
 - 每次压缩都使旧前缀失效。允许用最近一次明确匹配的不透明压缩标识、完整替换历史及其后消息重新建立前缀。只有确定无需重送的旧上传图和无歧义的纯文字历史才可接续下一轮文字。身份不明、同标识的重复裁剪、素材记录变化、需补发原件或禁用都终止该路径。已省略上传图的主会话可以在严格匹配调用参数、纯文字回执、模型设置与终答后继续文字追问。禁止因压缩恢复同轮禁用的旧原件或清单，保留手动排除。
 
@@ -29,6 +32,9 @@ node scripts/compare-uplink-ws.mjs > ws.jsonl
 node scripts/compare-uplink-ws.mjs --fallback http.jsonl > fallback.jsonl
 node scripts/compare-history-stream.mjs 6 12 64 3 4 64
 node scripts/compare-rebuilt-stream.mjs --smoke
+node scripts/compare-large-fork.mjs --smoke --mixed
+node scripts/compare-history-stream.mjs 0 0 32 6 1
+node scripts/compare-history-stream.mjs 74 144 586 5 --fork --rates=500,100,1000,1000,100
 ```
 
 HTTP 默认比较直连、旧版和当前版，轮换三条路径的六种先后顺序。冷启动的前三个请求在每条路径上连续执行，再重复第三个请求。历史任务逐步写入合成记录，仅在选定回合发起请求。每次使用新 TCP 连接，计时从提交预编码 Zstd 正文到固定响应结束，代理进程启动另列。直连必须逐字节收到原始输入。两版 CAM 改写后的解码结果必须一致并保留当前内容。只带新问题的参考请求没有服务端状态，不能替代原生增量对照。
@@ -41,19 +47,25 @@ WS 两路都用相同的首帧和五次原生增量。通过内存双工流对�
 
 连续 HTTP 对照按历史轮数、历史图片位置、历史图片边长、请求次数、当前图片数量和可选工具图边长传参。指定工具图边长时用并行工具结果交付当轮图片。每次追加一对文字工具调用和结果。直连和代理均校验上游正文摘要，摘要计算在计时内，图片编号和当轮原图核对在计时外。使用本机回环，不限速。重建对照可去掉 `--smoke`，使用数百 MB 量级的合成会话页，分开报告模拟宿主压缩后完整输入和 CAM 导致的额外重放。WS 时钟从已构造消息的提交到固定回复处理完毕，不含建连和压缩本身。实验数据使用 UTF-8 保存在仓库外或被忽略的本地目录。
 
+`compare-large-fork.mjs` 可用 `--mb=264` 或 `--mb=460`。合成四页直属分叉，每个连接从升级前开始计时，首笔结果含预热与重建。随后逐笔核对工具回执、文字追问、响应编号和字节数。第二次连接增加一次宿主压缩。可选 `--mixed` 加入已被压缩移出的四次取回副本和四处音频字段，`--aged` 在提交前等待 16 秒。越界探针单列，不推算重试延迟。HTTP 脚本加 `--fork` 可生成具有合法截点且父页另有未继承内容的完整重发。连续重发脚本可用 `--rates` 逐笔设置上行 Mbps。列表长度应与请求数相等，每笔直连与 CAM 共用一个速率。大样本会在被忽略的目录临时写入数百 MB 文件。
+
 这些对照只能判断本机额外耗时、流量和内容一致性。无插件的真实客户端表现、选图准确率、缓存、计费和全任务等待仍需在相同客户端、任务和默认传输条件下独立测量。参见[分阶段计时](request-preparation.md)。
 
 ## English
 
-CAM retains the transport initiated by the host. A full HTTP request still crosses the local connection and must be decoded and validated. Large image strings can be hashed in pieces. Idle workers are reused and a declined managed upgrade can prewarm a worker. While workers start, small verified opening messages can use the existing local rewrite path. The probe is bounded separately on the wire, after decoding and in the active transcript. It also allows a single small PNG with a checked pixel budget. The optional probe time overlaps ingress.
+CAM retains the transport initiated by the host. A full HTTP request still crosses the local connection and must be decoded and validated. Large image strings can be hashed in pieces. Idle workers are reused and a declined managed upgrade can prewarm a worker. While workers start, small verified opening messages can use the existing local rewrite path. The probe is bounded separately on the wire, after decoding and in the active transcript. It allows one checked small PNG and a suffix of complete plain-text tool pairs matched to the active turn. The optional probe time overlaps ingress.
 
 A bounded number of read-only handles can be reused briefly for initial large scans, appends and exact input verification. File identity, size, timestamps and the existing head and tail checks still apply. A reconnect may take over the descriptor of a large file only within the same session and directory. Always validate the descriptor against the current path. This assumes append-only host logs and cannot detect every in-place change to the middle of a file.
 
 On a managed Codex socket a prewarm may contain a single tagged model instruction. A verified completed text answer can authorize another text turn or one initial upload whose original survives selection. A full replay with all earlier uploads automatically omitted can also continue with text. Changes to settings, image notes, ownership, compaction or selection invalidate reuse. A same-size conflict still requires HTTP and can start an idle worker during reconnect.
 
-Only the Codex adapter can try a managed WS continuation for an eligible direct fork. A recent verified HTTP rewrite or an explicit empty-turn `warm_fork` prewarm can initiate it. Validate each uncompressed page and its ownership, exact cuts and ordinals, up to 16 pages, 16,384 records and 24 MiB in total. Verify the old prefix on growth. Require automatic selection with no pins or exclusions, no extra capabilities and no remaining images. After verified text tool calls, only the explicit prewarm path can cross a turn with unchanged settings and a matching terminal answer. Every compaction invalidates the old prefix. A new continuation needs an exact full snapshot at the latest unambiguous cut with no required resends. Revocation bars restoration of earlier images and manifests.
+Only the Codex adapter can try a managed WS continuation for an eligible direct fork. A recent verified HTTP rewrite or an explicit empty-turn `warm_fork` prewarm can initiate it. Validate each uncompressed page and its ownership, exact cuts and ordinals, up to 16 pages, 16,384 records and 24 MiB on the synchronous path. Verify the old prefix on growth. Require automatic selection with no pins or exclusions, no extra capabilities and no remaining images. After verified text tool calls, only the explicit prewarm path can cross a turn with unchanged settings and a matching terminal answer. Every compaction invalidates the old prefix. A new continuation needs an exact full snapshot at the latest unambiguous cut with no required resends. Revocation bars restoration of earlier images and manifests.
 
-A worker can report an ordinary user thread from the already parsed primary header so the proxy need not open the same large file for the panel. That hint is never used for access control.
+A compacted direct fork with an explicit empty-turn prewarm can be verified in a worker before upgrade. Its visible history can reach 512 MiB, with 16 MiB per record and a 64 MiB estimated index budget. The 32 MiB frame limit remains in force. A retired CAM read requires exact identity, call and byte evidence. A fresh page check on the sending thread can veto the asynchronously prepared input. At most two such workers may be live. An idle worker expires after 15 seconds.
+
+For a full streamed HTTP replay of an uncompacted direct fork, the default 256 MiB limit can only be extended by verified omitted prior uploads, up to another 256 MiB. Check the complete ordered input and original occurrences. Check selection and file witnesses again before each send. An explicit body cap remains absolute. The synthetic HTTP comparison accepts `--fork`. The separate large fork WS comparison measures from admission through the mock reply and assumes a compacted host history.
+
+A dedicated worker retains its active descriptor for at most 120 seconds of inactivity, bounded by worker lifetime. A worker can report an ordinary user thread or a direct fork from the already parsed primary header so the proxy need not open the same large file for the panel. That hint is never used for access control.
 
 The commands above compare synthetic loopback HTTP and in-memory WS. Use a trusted baseline checkout. HTTP times pre-encoded submissions through a fixed reply on fresh TCP connections, rotating all six orders. The first three requests run consecutively per arm. The optional large case streams three identical uploads with 144 image positions from disk. WS preserves native deltas on both sides and times delivery through mock upstream parsing. Neither comparison runs a real AI client or measures model quality, prompt caching, quota usage or full task latency.
 

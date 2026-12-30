@@ -70,8 +70,11 @@ export function smallPng(bytes: Buffer) {
   } catch { return false; }
 }
 
-export function decodePng(bytes: Buffer): DecodedPng {
+export class PngBudgetExceeded extends Error {}
+
+export function decodePng(bytes: Buffer, maxPixels?: number): DecodedPng {
   const {width,height,channels,imageData} = pngLayout(bytes);
+  if (maxPixels !== undefined && width * height > maxPixels) throw new PngBudgetExceeded();
   const rowBytes = width * channels;
   const expectedBytes = height * (rowBytes + 1);
   const inflated = inflateSync(Buffer.concat(imageData), { maxOutputLength: expectedBytes });

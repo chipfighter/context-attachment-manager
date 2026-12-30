@@ -11,7 +11,7 @@ import { once } from "node:events";
 import { appendFileSync, createReadStream, createWriteStream, mkdirSync, mkdtempDisposableSync, statSync } from "node:fs";
 import http from "node:http";
 import { join, resolve } from "node:path";
-import { setImmediate as yieldLoop, setTimeout as sleep } from "node:timers/promises";
+import { budgetMs, maxPacket, receive } from "./uplink-receiver.mjs";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createZstdCompress, createZstdDecompress, zstdDecompressSync } from "node:zlib";
@@ -20,51 +20,6 @@ import { host, isolatedProxy, launch, listen, source } from "./loopback-http.mjs
 const root = resolve(import.meta.dirname, "..");
 const round = n => +n.toFixed(3);
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
-
-// Charge each packet against the same absolute clock. Sleeping for a rounded
-// duration per read would add thousands of timer errors to fast uploads.
-// The receiver accepts at most 64 KiB per read and withholds the last packet
-// until its budget elapses even when TCP already buffered the entire request.
-const maxPacket = 64 * 1024;
-const budgetMs = (bytes, mbps) => bytes * 8 / (mbps * 1000);
-async function receive(req, state) {
-  let wake;
-  const notify = () => wake?.();
-  req.on("readable", notify);
-  req.on("end", notify);
-  req.on("error", notify);
-  req.on("close", notify);
-  while (!req.readableEnded) {
-    if (req.destroyed || req.errored) throw req.errored ?? Error("incomplete mock upload");
-    if (!req.readableLength) {
-      req.read(0);
-      if (!req.readableLength && !req.readableEnded && !req.destroyed)
-        await new Promise(resolve => { wake = resolve; });
-      wake = undefined;
-      continue;
-    }
-    state.first ??= performance.now();
-    const part = req.read(Math.min(req.readableLength, maxPacket));
-    assert.ok(part.length > 0 && part.length <= maxPacket);
-    const bytes = state.bytes + part.length;
-    if (bytes > state.limit) throw Error("mock upload larger than original request");
-    const deadline = state.first + budgetMs(bytes, state.mbps);
-    for (;;) {
-      const left = deadline - performance.now();
-      if (left <= 0) break;
-      if (left >= 2) await sleep(Math.floor(left) - 1);
-      else await yieldLoop();
-    }
-    state.chunks.push(part);
-    state.bytes = bytes;
-    state.maxRead = Math.max(state.maxRead, part.length);
-  }
-  state.done = performance.now();
-  assert.ok(req.complete && state.bytes > 0);
-  if (req.headers["content-length"] !== undefined)
-    assert.equal(state.bytes, Number(req.headers["content-length"]));
-  assert.equal(req.headers["content-encoding"], "zstd");
-}
 
 async function mockServer(key) {
   let active;

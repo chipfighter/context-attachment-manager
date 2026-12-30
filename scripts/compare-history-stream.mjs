@@ -1,6 +1,6 @@
 // Compare pre-encoded full HTTP POSTs against the same evolving synthetic
 // transcript. No model, credentials, real sessions or non-loopback sockets.
-// node scripts/compare-history-stream.mjs turns positions edge steps [currentImages [toolEdge]]
+// node scripts/compare-history-stream.mjs turns positions edge steps [currentImages [toolEdge]] [--fork]
 // Optional CAM_TRIAL_BASE names a trusted local checkout for isolated A/B work.
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -12,9 +12,12 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { constants, createZstdCompress, createZstdDecompress, zstdDecompressSync } from "node:zlib";
 import { host, isolatedProxy, launch, listen, source } from "./loopback-http.mjs";
+import { budgetMs, receive } from "./uplink-receiver.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const base = resolve(process.env.CAM_TRIAL_BASE || root);
+const forked = process.argv.includes("--fork");
+const schedule = process.argv.find(arg=>arg.startsWith("--rates="))?.slice(8).split(",").map(Number);
 const hash = () => createHash("sha256");
 const text = text => ({ type: "input_text", text });
 const emit = row => console.log(JSON.stringify(row));
@@ -25,8 +28,13 @@ async function prepare(dir, turns, positions, edge, currentImages, toolEdge) {
   const thread = randomUUID(), turn = randomUUID(), at = new Date().toISOString();
   const codex = join(dir, "codex"), folder = join(codex, "sessions", ...at.slice(0, 10).split("-"));
   mkdirSync(folder, { recursive: true });
-  const file = join(folder, "rollout-" + at.slice(0, 19).replaceAll(":", "-") + "-" + thread + ".jsonl");
-  const row = (type, payload) => appendFileSync(file, JSON.stringify({ timestamp: at, type, payload }) + "\n");
+  const parent = forked ? randomUUID() : undefined;
+  const page = id => join(folder, "rollout-" + at.slice(0, 19).replaceAll(":", "-") + "-" + id + ".jsonl");
+  let file = page(parent ?? thread), ordinal = 0;
+  const row = (type, payload) => {
+    appendFileSync(file, JSON.stringify({ timestamp: at, type, payload }) + "\n");
+    ordinal++;
+  };
   function begin(turn_id) {
     row("event_msg", { type: "task_started", turn_id });
     row("turn_context", { turn_id, disabled_plugin_ids: [] });
@@ -46,10 +54,17 @@ async function prepare(dir, turns, positions, edge, currentImages, toolEdge) {
     decoded += Buffer.byteLength(value);
     if (!enc.write(value)) await once(enc, "drain");
   }
-  row("session_meta", { id: thread, source: "cli", thread_source: "user", timestamp: at });
+  row("session_meta", { id: parent ?? thread, source: "cli", thread_source: "user", timestamp: at });
   await feed('{"model":"offline","input":[');
   let seen = 0;
   for (let i = 1; i <= turns; i++) {
+    if (parent && i === 1 + Math.floor(turns/2)) {
+      const history_base = {thread_id:parent, end_byte_offset:statSync(file).size, end_ordinal_exclusive:ordinal};
+      row("response_item", {type:"message",role:"user",content:[text("outside-cut")]});
+      file=page(thread);
+      row("session_meta",{id:thread,source:"cli",thread_source:"user",forked_from_id:parent,
+        history_base,forked_from_ordinal_exclusive:history_base.end_ordinal_exclusive,timestamp:at});
+    }
     const turn_id = randomUUID();
     begin(turn_id);
     const content = [text("Reference " + i)];
@@ -116,14 +131,16 @@ async function prepare(dir, turns, positions, edge, currentImages, toolEdge) {
     return { send, query, extra, originals, decoded: decoded + tail.length, length: bytes + ending.length,
       digest: prefixHash.copy().update(ending).digest("hex"), rawDigest: raw.copy().update(tail).digest("hex") };
   }
-  return { thread, codex, at, next, meta: JSON.stringify({ thread_id: thread, turn_id: turn }) };
+  return { thread, codex, at, next, meta: JSON.stringify({ thread_id: thread, turn_id: turn, forked_from_thread_id:parent }) };
 }
 
 async function compare(args) {
   const [turns, positions, edge, steps, current = 0, toolEdge = 0] = args.map(Number);
   assert.ok([turns, positions, edge, steps, current, toolEdge].every(Number.isSafeInteger));
+  if (schedule) assert.ok(schedule.length===steps && schedule.every(n=>Number.isFinite(n) && n>=10 && n<=5000));
   assert.ok(toolEdge >= 0 && toolEdge <= 768 && current * toolEdge ** 2 < 18e6);
-  assert.ok(turns > 0 && turns <= 150 && positions >= turns && positions <= 500 && current >= 0 && current <= 64);
+  assert.ok((turns > 0 || (turns === 0 && positions === 0 && !forked)) && turns <= 150 &&
+    positions >= turns && positions <= 500 && current >= 0 && current <= 64);
   assert.ok(edge >= 32 && edge <= 896 && steps > 0 && steps <= 64 && positions * edge ** 2 < 95e6);
   const scratch = join(root, "local", "history-trial");
   mkdirSync(scratch, { recursive: true });
@@ -139,6 +156,13 @@ async function compare(args) {
     if (!state || state.started || req.method !== "POST" || req.url !== "/responses" ||
         req.headers["x-trial-key"] !== key || req.headers["content-encoding"] !== "zstd") return req.destroy();
     state.started = true;
+    if (schedule) {
+      receive(req,state,chunk=>{
+        state.check.update(chunk);
+        if (state.cam && state.bytes+chunk.length < outputLimit) state.data.push(chunk);
+      }).then(()=>res.writeHead(200,{connection:"close"}).end("{}"),err=>res.destroy(err));
+      return;
+    }
     req.on("data", chunk => {
       state.bytes += chunk.length;
       state.check.update(chunk);
@@ -163,11 +187,12 @@ async function compare(args) {
         assert.equal(check.digest("hex"), body.rawDigest);
       }
       for (const cam of step % 2 ? [true, false] : [false, true]) {
-        const state = active = { bytes: 0, cam, check: hash(), data: [] };
+        const state = active = { bytes: 0, cam, check: hash(), data: [],
+          mbps:schedule?.[step], maxRead:0, limit:body.length };
         const { port: dest, path } = cam ? proxy : { port, path: "/responses" };
         const started = performance.now();
         const req = http.request({ host, port: dest, path, method: "POST", agent: false,
-          signal: AbortSignal.timeout(120_000), headers: { "content-type": "application/json",
+          signal: AbortSignal.timeout(120_000+(schedule?Math.ceil(budgetMs(body.length,state.mbps)*2):0)), headers: { "content-type": "application/json",
             "content-length": body.length, "content-encoding": "zstd", "x-codex-turn-metadata": f.meta, "x-trial-key": key } });
         const [[res]] = await Promise.all([once(req, "response"), pipeline(body.send(), req)])
           .catch(error => { throw new Error("Step " + step + " on " + (cam ? "CAM" : "direct") + " failed", { cause:error }); });
@@ -177,6 +202,7 @@ async function compare(args) {
         active = undefined;
         assert.equal(res.statusCode, 200, "HTTP " + res.statusCode);
         assert.ok(state.done <= ended && reply === "{}");
+        if (schedule) assert.ok(state.first>=started && state.done-state.first+1e-6>=budgetMs(state.bytes,state.mbps));
         if (!cam) {
           assert.equal(state.bytes, body.length);
           assert.equal(state.check.digest("hex"), body.digest);
@@ -213,7 +239,9 @@ async function compare(args) {
           assert.deepEqual(history.slice(start + body.originals.length * 2), body.extra);
           assert.equal(input.flatMap(i => i.content ?? i.output ?? []).filter(p => p.type === "input_image").length, current);
         }
-        measurements.push({ transport: "forced-http-zstd", turns, positions, edge, current, toolEdge, step, cam, decoded: body.decoded, appendMs,
+        measurements.push({ transport: "forced-http-zstd", forked, turns, positions, edge, current, toolEdge, step, cam, decoded: body.decoded, appendMs,
+          ...(schedule && {mbps:state.mbps, uploadMs:round(state.done-state.first),
+            actualMbps:round(state.bytes*8/((state.done-state.first)*1000)), maxRead:state.maxRead}),
           sent: body.length, received: state.bytes, images: cam ? current : current + positions, verified: true,
           totalMs: round(ended - started), receiptMs: round(state.done - started) });
       }
@@ -235,4 +263,4 @@ async function compare(args) {
 }
 
 if (process.argv[2] === "--proxy" && process.send) await isolatedProxy();
-else await compare(process.argv.slice(2));
+else await compare(process.argv.slice(2).filter(arg=>arg!=="--fork" && !arg.startsWith("--rates=")));

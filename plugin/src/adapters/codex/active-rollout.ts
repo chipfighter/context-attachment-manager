@@ -18,6 +18,11 @@ export class ActiveRollout {
   private closed = false;
   private session?: string;
   private large = false;
+  private worker: boolean;
+
+  // A dedicated worker already retains its index across slow tool calls.
+  // Keep only its last read descriptor, never longer than worker lifetime.
+  constructor(owner?: "worker") { this.worker=owner==="worker"; }
 
   // Only a read descriptor survives reconnect. No response, selection,
   // cached request, authorization or ancestor cut can cross this boundary.
@@ -35,7 +40,7 @@ export class ActiveRollout {
   }
 
   private attach(file:string, fd:number) {
-    this.open = {file,fd,timer:setTimeout(()=>this.release(),15_000).unref()};
+    this.open = {file,fd,timer:setTimeout(()=>this.release(),this.worker ? 120_000 : 15_000).unref()};
   }
 
   private release() {

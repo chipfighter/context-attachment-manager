@@ -3,11 +3,14 @@
 import type { MessagePort } from "node:worker_threads";
 import type { BodyTiming } from "../../core/engine/request-body.ts";
 import type { ReplayReceipt } from "./replay.ts";
+import type { ForkWitness } from "./thread-index.ts";
 
 export type Work = {
   thread: string; turn: string | null; fork: string | null; sessions: string; dir: string;
   path: string; encoding?: string; limit: number; historyLimit: number; replayLimit?: number;
   native: boolean; resumeGroups: boolean;
+  forkHeader?: string;
+  largeForkHint?: boolean;
 };
 export type Start = { port: MessagePort; work: Work };
 // Process-relative marks shared only within this exchange. The pool turns
@@ -17,6 +20,8 @@ export type Prepared = {
   decodedBytes: number | null; details: Record<string, unknown>; imageSizes?: Record<string, number>;
   body: Uint8Array; edited: boolean; fallback?: Uint8Array; report: Record<string, any>;
   receipt?: ReplayReceipt; rewriteMs: number; standaloneForStats?: boolean;
+  forkProof?: { witness: ForkWitness; selection: string };
+  directForkForStats?: boolean;
 };
 export type Reply =
   | { type: "credit"; bytes: number }

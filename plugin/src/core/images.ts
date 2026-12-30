@@ -59,6 +59,22 @@ export const rememberImageDigest = (owner: object, digest: ImageDigest) => { dig
 export const knownImageDigest = (owner: object) => digests.get(owner);
 const digests = new WeakMap<object, ImageDigest>();
 
+// The decoder accepts whitespace, URL-safe spelling and truncated input.
+// Validate the original standard alphabet, including optional padding,
+// before trusting an on-disk image. Avoid a regex branch per random byte.
+const alphabet = new Uint8Array(128);
+for (const c of "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/") alphabet[c.charCodeAt(0)] = 1;
+export function validImageBase64(data: string) {
+  let end = data.length;
+  if (!end || end % 4 === 1) return false;
+  if (data.endsWith("=")) {
+    if (end % 4) return false;
+    end -= data.endsWith("==") ? 2 : 1;
+  }
+  for (let i = 0; i < end; i++) if (!alphabet[data.charCodeAt(i)]) return false;
+  return true;
+}
+
 // Keyed by the object holding the image (a request part, a record's block), so re-reading the same cached records does
 // not hash the same images again. `value` is raw base64, not a data URL.
 export function imageDigest(owner: object, value: string, mime: string | null): ImageDigest {

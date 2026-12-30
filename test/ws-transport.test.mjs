@@ -528,7 +528,7 @@ test("a verified main-thread tool chain can end in a text delta after a rebuild"
   }
 });
 
-function multiFork({ mismatch = false, alter = false } = {}) {
+function multiFork({ mismatch = false, alter = false, recall } = {}) {
   const f = fixture();
   const p2 = "33333333-4444-5555-6666-777777777777", c2 = "44444444-5555-6666-7777-888888888888";
   const source = f.file.replace(threadId, parent);
@@ -553,6 +553,37 @@ function multiFork({ mismatch = false, alter = false } = {}) {
   writeSelection({threadId,unchecked:{},auto:true,inheritedFrom:parent,autoSince:"2026-01-01T00:00:00Z"},f.dir);
   const info = turn_id => ({ thread_id:threadId,...forkMeta,turn_id,history_initialization:"warm_fork",
     request_kind:turn_id?"turn":"prewarm",forked_from_ordinal_exclusive:7 });
+  if (recall) {
+    const old = (turn_id, ...items) => {
+      append("event_msg",{type:"task_started",turn_id});
+      append("turn_context",{turn_id,disabled_plugin_ids:[]});
+      for (const item of items) append("response_item",item);
+      if (recall==="revoked" && turn_id==="read") {
+        append("turn_context",{turn_id,disabled_plugin_ids:["codex-attachment-manager"]});
+        append("turn_context",{turn_id,disabled_plugin_ids:[]});
+      }
+      append("event_msg",{type:"task_complete",turn_id});
+    };
+    // Two earlier uploads with the same bytes. The requested ID, heading
+    // and result must all agree, even when comparing pixels cannot help.
+    old("upload",{...first,id:"second"});
+    const name="mcp__codex_attachment_manager__cam_view_image";
+    const fetch = call_id => {
+      const args=JSON.stringify({ids:["IMG-002"]});
+      const id=recall==="id"?"IMG-001":"IMG-002";
+      const label={type:"input_text",text:"[Image "+id+" fetched original | image/png]"};
+      const image=recall==="mime" ? {...photo,image_url:photo.image_url.replace("image/png","image/jpeg")} :
+        recall==="bytes" ? {...photo,image_url:"data:image/png;base64,"+Buffer.concat([
+          Buffer.from(photo.image_url.split(",")[1],"base64"),Buffer.from([0])]).toString("base64")} : photo;
+      if (recall==="alias") return [
+        {type:"custom_tool_call",name:"exec",call_id,input:'const r=await tools.cam_view_image({ids:["IMG-002"]});for(const p of r.content)if(p.type==="image")image(p);'},
+        {type:"custom_tool_call_output",call_id,output:[image]}];
+      return [{type:"function_call",name:recall==="tool"?"other":name,call_id,arguments:args},
+        {type:"function_call_output",call_id,output:[label,image]}];
+    };
+    old("read",...fetch("a"),...fetch(recall==="duplicate"?"a":"b"));
+    append("compacted",{replacement_history:[cut(3)]});
+  }
   const bound = f.upgrade(info(""),{}, {allowForkPrewarm:true});
   if (mismatch) { assert.ok(!bound.attempt); return; }
   assert.ok(bound.attempt?.verifiedFork);
@@ -568,8 +599,34 @@ function multiFork({ mismatch = false, alter = false } = {}) {
   };
   const question = prompt("one");
   return { ws, append, payload, prompt,
-    initial: payload("one", [alter ? {...cut(2), other:true} : cut(2),question]) };
+    initial: payload("one", [alter ? {...cut(2), other:true} : cut(recall?3:2),question]) };
 }
+
+test("a warm fork can retire only fully compacted, explicit and byte-identical CAM reads", async () => {
+  for (const recall of ["exact","id","mime","bytes","alias","tool","duplicate","revoked"]) {
+    const {ws,append,payload,prompt,initial}=multiFork({recall});
+    try {
+      if (recall!=="exact") {
+        await assert.rejects(ws.prepare(pack(initial)),/fork media requires HTTP/,recall);
+        continue;
+      }
+      const full=await ws.prepare(pack(initial));
+      assert.match(full.data.toString(),/IMG-002/);
+      assert.doesNotMatch(full.data.toString(),/IMG-003|data:image|fetched original/);
+      ws.checkSelection();
+      const response={type:"message",role:"assistant",id:"reply",content:[{type:"output_text",text:"ok"}]};
+      assert.equal(ws.observe(pack({type:"response.completed",response:{id:"r1",status:"completed",output:[response]}})),false);
+      append("response_item",response);
+      append("event_msg",{type:"task_complete",turn_id:"one"});
+      const body=pack(payload("two",[prompt("two")],"r1"));
+      const delta=await ws.prepare(body);
+      assert.equal(delta.stats.delta,true);
+      assert.deepEqual(delta.data,body);
+      append("turn_context",{turn_id:"two",disabled_plugin_ids:["codex-attachment-manager"]});
+      assert.throws(()=>ws.checkSelection(),/changed/);
+    } finally { ws.close(); }
+  }
+});
 
 test("a paged fork after two cuts keeps verified tools and the next text turn on the same connection", async () => {
   multiFork({mismatch:true});
@@ -611,6 +668,47 @@ test("a paged fork after two cuts keeps verified tools and the next text turn on
       } else ws.checkSelection();
     }
     ws.close();
+  }
+});
+
+test("a warm fork waits for the next text turn only after the prior verified end", async () => {
+  for (const scenario of ["start","context","text","no end","wrong start","wrong owner","disabled","cut","timeout"]) {
+    const {ws,append,payload,initial} = multiFork();
+    try {
+      await ws.prepare(pack(initial));
+      ws.checkSelection();
+      const answer = {type:"message",role:"assistant",id:"reply",content:[{type:"output_text",text:"ok"}]};
+      assert.equal(ws.observe(pack({type:"response.completed",response:{id:"r1",status:"completed",output:[answer]}})),false);
+      append("response_item",answer);
+      if (scenario !== "no end") append("event_msg",{type:"task_complete",turn_id:"one"});
+      const q = {...user,id:"prompt-two"};
+      const body = pack(payload("two",[q],"r1"));
+      const rows = [
+        ["event_msg",{type:"task_started",turn_id:"two"}],
+        ["turn_context",{turn_id:"two",disabled_plugin_ids:[]}],
+        ["response_item",q],
+      ];
+      const seen = ["start","context","text"].indexOf(scenario);
+      if (seen >= 0) {
+        for (const row of rows.slice(0,seen)) append(...row);
+        const pending = ws.prepare(body);
+        for (const row of rows.slice(seen)) append(...row);
+        const delta = await pending;
+        assert.equal(delta.stats.delta,true,scenario);
+        assert.deepEqual(delta.data,body);
+        ws.checkSelection();
+      } else {
+        if (scenario === "wrong start") append("event_msg",{type:"task_started",turn_id:"other"});
+        if (scenario === "wrong owner") append("event_msg",{...rows[0][1],turn_attribution:{thread_id:parent}});
+        if (scenario === "disabled") {
+          append(...rows[0]);
+          append("turn_context",{turn_id:"two",disabled_plugin_ids:["codex-attachment-manager"]});
+        }
+        if (scenario === "cut") append("compacted",{replacement_history:[cut(3)]});
+        await assert.rejects(ws.prepare(body),scenario === "timeout" ? /rollout pending/ :
+          /unverified fork history|unverified text turn/,scenario);
+      }
+    } finally { ws.close(); }
   }
 });
 

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { cachedFile, CONTENT_DIGEST } from "./disk-cache.ts";
 import type { ImageDigest } from "./images.ts";
 import { LruCache } from "./memory.ts";
-import { decodePng } from "./png.ts";
+import { decodePng, PngBudgetExceeded } from "./png.ts";
 
 const pixelHashes = new LruCache<string | null>(10_000);
 let pixelCacheDir: string | null = null;
@@ -35,12 +35,17 @@ function storePixelHash(contentId: string, hash: string | null): void {
   } catch { /* best effort; another process may have written it first */ }
 }
 
-export function pixelHashOfData(ref: Pick<ImageDigest, "contentId" | "mime">, value: string | (() => Buffer)): string | null {
+export function pixelHashOfData(ref: Pick<ImageDigest, "contentId" | "mime">, value: string | (() => Buffer), maxPixels?: number): string | null {
   if (ref.mime !== "image/png") return null;
   if (!pixelHashes.has(ref.contentId)) {
     let hash = storedPixelHash(ref.contentId);
     if (hash === undefined) {
-      try { hash = decodePng(typeof value === "string" ? Buffer.from(value, "base64") : value()).pixelSha256; } catch { hash = null; }
+      try { hash = decodePng(typeof value === "string" ? Buffer.from(value, "base64") : value(), maxPixels).pixelSha256; }
+      catch (error) {
+        // A local scheduling limit must not poison the shared fingerprint cache.
+        if (error instanceof PngBudgetExceeded) throw error;
+        hash = null;
+      }
       storePixelHash(ref.contentId, hash);
     }
     pixelHashes.set(ref.contentId, hash);
