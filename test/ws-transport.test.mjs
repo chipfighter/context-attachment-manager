@@ -462,7 +462,12 @@ test("incomplete or superseded rebuilds cannot grant a continuation", async () =
     if (mutation === "mismatched content") body.input[0].encrypted_content += "x";
     if (mutation === "extra field") body.input[0].unknown = true;
     if (mutation === "stale") f.append("compacted", { replacement_history: [cut(3)] });
-    if (mutation === "disabled") f.append("turn_context", { turn_id: "turn-3", disabled_plugin_ids: ["codex-attachment-manager"] });
+    if (mutation === "disabled") {
+      f.append("turn_context", { turn_id: "turn-3", disabled_plugin_ids: ["codex-attachment-manager"] });
+      await assert.rejects(ws.prepare(pack(body)), /disabled compacted turn/);
+      ws.close();
+      continue;
+    }
     const first = await ws.prepare(pack(body)).catch(e => {
       assert.match(e.message,/rollout pending|full rewrite failed|unverified/);
       return null;
