@@ -1249,6 +1249,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
     const { attempt, wsReason } = required && !forceHttp ? wsUpgrade(req, identity, {
       sessionsDir, dir: selectionDir, recovering,
       allowFork: !trial && !dumpDir && !process.env.CAM_MAX_BODY_MIB?.trim() && forkReplays.eligible(identity),
+      allowForkPrewarm: !trial && !dumpDir && !process.env.CAM_MAX_BODY_MIB?.trim(),
       official: route.host === UPSTREAM_HOST && !route.platform && path === CODEX_BASE + "responses",
       open: thread => wsRecovery.open(thread, started),
     }) : {};
@@ -1311,6 +1312,9 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
           key: String(req.headers["sec-websocket-key"]), offer: String(req.headers["sec-websocket-extensions"] ?? ""),
           threadId: thread, sessionsDir, dir: selectionDir, native: nativeRequest(req.headers, identity),
           recovering,
+          warmHttp: () => {
+            if (!trial && !dumpDir && retiredAt === null) rewriters.warm();
+          },
           projectTurn: turn => {
             if (retiredAt === null && !previousWriterAlive())
               projectIdentities.observe({host:"codex",session:thread,account:project?.account,turn},{});

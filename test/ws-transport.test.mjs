@@ -185,9 +185,9 @@ const parent = "11111111-2222-3333-4444-555555555555";
 const forkMeta = { forked_from_thread_id: parent };
 const metaKey = "x-codex-turn-metadata";
 const forkRequest = { ...request, client_metadata: { ...request.client_metadata, [metaKey]: JSON.stringify(forkMeta) } };
-function syntheticImage() {
+function syntheticImage(seed = 8) {
   const pixels = Buffer.alloc(256 * 256 * 4);
-  let value = 8;
+  let value = seed;
   for (let i = 0; i < pixels.length; i++) {
     value = (Math.imul(value, 1664525) + 1013904223) >>> 0;
     pixels[i] = i % 4 === 3 ? 255 : value >>> 24;
@@ -195,6 +195,165 @@ function syntheticImage() {
   return { type: "input_image", image_url: "data:image/png;base64," + encodePngRgba(256, 256, pixels).toString("base64") };
 }
 const photo = syntheticImage();
+
+test("warm the worker on a same-size refusal before any retry, never send the rejected input", async t => {
+  for (const collide of [true, false]) {
+    const f = fixture();
+    const input = [{ ...user, content: [...user.content, photo, syntheticImage(42)] }];
+    f.append("session_meta", { id: threadId, source: "cli" });
+    f.append("event_msg", { type: "task_started", turn_id: turnId });
+    f.append("turn_context", { turn_id: turnId, disabled_plugin_ids: [] });
+    f.append("response_item", input[0]);
+    let warmed = 0;
+    const b = bridge(t, { ...f, warmHttp() { warmed++; } });
+    const result = await b.send(collide ? { ...request, input } : { ...request, previous_response_id: "wrong" });
+    assert.equal(result.frame, "fallback");
+    if (collide) assert.equal(result.reason, "same-size images require HTTP");
+    assert.equal(warmed, collide ? 1 : 0);
+    assert.equal(b.writes.length, 0);
+  }
+});
+
+const metaField = "internal_chat_message_metadata_passthrough";
+const pack = value => Buffer.from(JSON.stringify(value));
+const primer = {
+  ...user, id: "base", role: "developer", [metaField]: { content_item_kinds: ["model.base_instructions"] },
+};
+const prime = {
+  ...request, generate: false, input: [primer], client_metadata: { thread_id: threadId, turn_id: "",
+    [metaKey]: JSON.stringify({ request_kind: "prewarm", turn_id: "" }) },
+};
+
+test("only an unambiguous, task-free base-instruction prewarm can pass", async () => {
+  const f = fixture();
+  const ws = new WsTurn(f);
+  for (const input of [[primer, user], [{ ...primer, content: [photo] }], [{ ...primer, role: "user" }],
+    [{ ...primer, content: [...primer.content, photo] }], [{ ...primer, [metaField]: {} }]]) {
+    await assert.rejects(ws.prepare(pack({ ...prime, input })), /unexpected warmup/);
+  }
+  for (const turn_id of [turnId, null, 0]) await assert.rejects(ws.prepare(pack({ ...prime,
+    client_metadata: { ...prime.client_metadata, turn_id } })), /unexpected warmup/);
+  await assert.rejects(ws.prepare(Buffer.from(JSON.stringify(prime).replace('"input":', '"input":[{}],"input":'))));
+  const result = await ws.prepare(pack(prime));
+  assert.equal(result.stats.frame, "warmup");
+  assert.deepEqual(result.data, pack(prime));
+  ws.close();
+});
+
+function textChain() {
+  const f = fixture();
+  f.append("session_meta", { id: threadId, source: "cli" });
+  const ws = new WsTurn(f);
+  const items = [];
+  function ask(i, image = false, disabled_plugin_ids = []) {
+    const turn_id = "turn-" + i;
+    const content = [{ type: "input_text", text: "turn " + i }, ...(image ? [photo] : [])];
+    const tags = { turn_id, content_item_kinds: image ? ["user.text", "user.image"] : ["user.text"] };
+    const message = { type: "message", id: "u" + i, role: "user", content, [metaField]: tags };
+    items.push(message);
+    f.append("event_msg", { type: "task_started", turn_id });
+    f.append("turn_context", { turn_id, disabled_plugin_ids });
+    f.append("response_item", { ...message, [metaField]: { ...tags,
+      content_item_metadata: content.map(() => ({ provenance: { type: "user" } })) } });
+    const turn = { turn_id, sampling_request_id: "11111111-2222-3333-4444-" + String(i).padStart(12, "0") };
+    return { type: "response.create", model: "local", input: [message],
+      client_metadata: { thread_id: threadId, turn_id, [metaKey]: JSON.stringify(turn) } };
+  }
+  function answer(i, text = "done", extra = {}, observe = true) {
+    const turn_id = "turn-" + i;
+    const msg = { type: "message", id: "answer-" + i, role: "assistant", content: [{ type: "output_text", text }] };
+    items.push(msg);
+    const close = observe && ws.observe(pack({ type: "response.completed",
+      response: { id: "r" + i, status: "completed", output: [msg], ...extra } }));
+    f.append("response_item", msg);
+    f.append("event_msg", { type: "task_complete", turn_id });
+    return close;
+  }
+  return { f, ws, items, ask, answer };
+}
+
+test("first image after text keeps the original and contributes to the replay proof", async () => {
+  const { ws, ask, answer } = textChain();
+  await ws.prepare(pack(prime));
+  ws.observe(pack({ type: "response.completed", response: { id: "p", status: "completed", output: [] } }));
+  await ws.prepare(pack({ ...ask(1), previous_response_id: "p" }));
+  assert.equal(answer(1), false);
+  const result = await ws.prepare(pack({ ...ask(2, true), previous_response_id: "r1" }));
+  assert.equal(result.stats.delta, true);
+  assert.equal(result.stats.wireImages, 1);
+  assert.equal(JSON.parse(result.data).input.flatMap(m => m.content).find(p => p.type === "input_image").image_url, photo.image_url);
+  const prefix = ws.flight.prefix;
+  assert.ok(prefix.fixedBytes >= photo.image_url.length - 32 && prefix.imageChain);
+  assert.ok(!prefix.text);
+  ws.checkSelection();
+  assert.equal(answer(2), true);
+  ws.close();
+});
+
+async function resumedUpload() {
+  const c = textChain();
+  c.ask(1, true);
+  c.answer(1, "draft", {}, false);
+  const request = c.ask(2);
+  const full = await c.ws.prepare(pack({ ...request, input: c.items }));
+  assert.equal(full.stats.wireImages, 0);
+  assert.match(full.data.toString(), /IMG-001/);
+  c.ws.checkSelection();
+  return c;
+}
+
+test("a stable omitted upload can keep a long series of verified text deltas", async () => {
+  const { ws, ask, answer } = await resumedUpload();
+  for (let i = 3; i <= 36; i++) {
+    assert.equal(answer(i - 1), false);
+    const request = { ...ask(i), previous_response_id: "r" + (i - 1) };
+    const next = await ws.prepare(pack(request));
+    assert.equal(next.stats.delta, true);
+    assert.deepEqual(next.data, pack(request));
+    ws.checkSelection();
+  }
+  ws.close();
+});
+
+test("changes to notes, selection, settings, lineage or compaction retire the upload proof", async () => {
+  for (const change of ["note", "auto-off", "disabled", "model", "compaction", "new image", "different user text"]) {
+    const { f, ws, ask, answer } = await resumedUpload();
+    answer(2, change === "note" ? "[//]: # (cam IMG-001 blue)" : "ok");
+    if (change === "auto-off") f.select(false);
+    if (change === "compaction") for (let n = 1; n <= 2; n++) f.append("compacted", { message: "summary " + n });
+    const req = ask(3, change === "new image", change === "disabled" ? ["codex-attachment-manager"] : []);
+    if (change === "model") req.model = "another";
+    if (change === "different user text") req.input[0].content[0].text = "changed";
+    await assert.rejects(ws.prepare(pack({ ...req, previous_response_id: "r2" })), undefined, change);
+    ws.close();
+  }
+});
+
+test("cross-turn preflight rejects late compaction, aborts and opt-outs, including for an upload", async () => {
+  for (const image of [false, true]) for (const [type, payload] of [
+    ["compacted", { message: "changed" }], ["event_msg", { type: "turn_aborted", turn_id: "turn-2" }],
+    ["turn_context", { turn_id: "turn-2", disabled_plugin_ids: ["codex-attachment-manager"] }],
+  ]) {
+    const { f, ws, ask, answer } = textChain();
+    await ws.prepare(pack(ask(1)));
+    answer(1);
+    await ws.prepare(pack({ ...ask(2, image), previous_response_id: "r1" }));
+    f.append(type, payload);
+    assert.throws(() => ws.checkSelection(), /changed/);
+    ws.close();
+  }
+});
+
+test("an interrupted or erroneous completion cannot authorize a new turn", async () => {
+  for (const extra of [{ error: {} }, { incomplete_details: {} }, null]) {
+    const { ws, ask, answer } = textChain();
+    await ws.prepare(pack(ask(1)));
+    if (!extra) ws.observe(pack({ type: "response.cancelled" }));
+    assert.equal(answer(1, "stop", extra), true);
+    ws.close();
+  }
+});
+
 const first = { ...user, id: "private-upload", content: [{ type: "input_text", text: "draft" }, photo] };
 const firstRequest = { ...forkRequest, input: [first, user] };
 

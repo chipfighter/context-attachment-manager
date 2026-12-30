@@ -54,6 +54,21 @@ type Flight = { warmup: boolean; prefix?: WsPrefix; calls: Set<string>; message:
   audio?:Omit<WsAudioEdit,"raw"|"counts"|"commit"> & {commit?:()=>boolean; pending?:boolean; created?:boolean; doneCall?:string} };
 const id = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length < 512;
 
+// Recent Codex versions prime a socket with the model's developer
+// instructions. No conversation item, tool output or attachment may
+// bypass the full request checks through a generate:false prewarm.
+function baseInstructions(input: Json[], turn: Json, meta: Json) {
+  if (input.length !== 1 || turn.request_kind !== "prewarm" || turn.turn_id !== "" || meta.turn_id !== "") return false;
+  const item=input[0], tag=item?.internal_chat_message_metadata_passthrough;
+  const part=item?.content?.[0];
+  return item?.type==="message" && item.role==="developer" && id(item.id) &&
+    Object.keys(item).length===5 && Array.isArray(item.content) && item.content.length===1 &&
+    part?.type==="input_text" && typeof part.text==="string" && part.text.length<=128*1024 &&
+    Object.keys(part).length===2 && tag && Object.keys(tag).length===1 &&
+    Array.isArray(tag.content_item_kinds) && tag.content_item_kinds.length===1 &&
+    tag.content_item_kinds[0]==="model.base_instructions";
+}
+
 function invalidResponseEvent(e: Json) {
   const completed = e.type === "response.completed";
   return typeof e.type !== "string" || /(?:^|\.)(?:failed|incomplete|cancelled|canceled|error)$/.test(e.type) ||
@@ -107,6 +122,12 @@ export class WsTurn {
   }
 
   checkSelection() {
+    // Revalidate in a fresh request scope after encoding. The read-only
+    // handle can be reused, never the snapshot from prepareInput.
+    return withHistoryCache(() => this.verifySelection(), this.page);
+  }
+
+  private verifySelection() {
     const prefix = this.flight?.prefix;
     if (prefix && !stillSelected(this.ctx, prefix)) throw new Refusal("selection changed");
     if (prefix && !stillReadable(this.ctx, prefix)) throw new Refusal("image reader changed");
@@ -142,7 +163,7 @@ export class WsTurn {
     if (meta?.thread_id !== this.ctx.threadId) throw new WsFailure("unsupported request", "frame-identity");
     if (hasUnsafeInteger(text)) throw Error("unsupported request");
     const details = meta["x-codex-turn-metadata"];
-    const turn = details ? (fork ? parseResponseObject(details) : JSON.parse(details)) : {};
+    const turn = details ? (fork || j.generate === false ? parseResponseObject(details) : JSON.parse(details)) : {};
     if ([turn.thread_id, meta.session_id, turn.session_id].some(v => v != null && v !== this.ctx.threadId))
       throw new WsFailure("thread changed", "frame-identity");
     if (fork ? !fork.frame(meta, turn) : turn.forked_from_thread_id || turn.parent_thread_id || turn.subagent_kind)
@@ -152,7 +173,9 @@ export class WsTurn {
     if (j.previous_response_id != null && (!prev || j.previous_response_id !== prev.id)) throw Error("unknown response");
     const flight: Flight = { warmup: j.generate === false, calls: new Set(), message: false };
     if (flight.warmup) {
-      if (large || prev || j.input.length || j.previous_response_id != null) throw new Refusal("unexpected warmup");
+      if (large || prev || (j.input.length && !baseInstructions(j.input,turn,meta)) || j.previous_response_id != null)
+        throw new Refusal("unexpected warmup");
+      if (!fork) parseResponseObject(text); // Reject duplicate keys before forwarding unchanged bytes.
       this.flight = flight;
       return { data, stats: { frame: "warmup" } as Json };
     }
@@ -290,7 +313,8 @@ export class WsTurn {
     }
     const wireImages = refs.length;
     this.sentImages ||= wireImages > 0;
-    if (!production || offer || out.changed || grouped || this.sentImages || flight.audio || (delta && !nextTurn))
+    if (!production || offer || (out.changed && !flight.prefix.text?.omittedLanguage) || grouped ||
+        this.sentImages || flight.audio || (delta && !nextTurn))
       delete flight.prefix.text;
     flight.usage = requestUsage(out.report, data.length, encoded.length);
     if (this.ctx.onResponseUsage && production && ctx.native && !transfer && !flight.audio && !out.report.nativeAudio)
@@ -373,13 +397,14 @@ export class WsTurn {
     }
     if (f.warmup && (e.type === "response.output_item.added" || e.type === "response.output_item.done" ||
         e.response?.output?.length)) throw Error("nonempty warmup");
+    if (f.prefix?.text && invalidResponseEvent(e)) delete f.prefix.text;
     if (f.prefix?.text) {
       if (e.type === "response.output_item.done") {
         const answer = textAnswer(e.item);
         if (!answer || f.answer) delete f.prefix.text;
         else f.answer = answer;
-      } else if ((e.type === "response.output_item.added" && (e.item?.type !== "message" || e.item.role !== "assistant")) ||
-          e.type === "response.failed" || e.type === "response.incomplete" || e.type === "error") delete f.prefix.text;
+      } else if (e.type === "response.output_item.added" && (e.item?.type !== "message" || e.item.role !== "assistant"))
+        delete f.prefix.text;
     }
     if (e.type === "response.output_item.done") {
       if (fork) {
@@ -490,7 +515,13 @@ export function negotiation(header: string, key: string, offer = "") {
   return { client: direction("client"), server: direction("server") };
 }
 
-type Bridge = Context & WsAttempt & { observeInput?: (json: string) => void; key: string; offer?: string; log: (stats: Json) => void };
+type Bridge = Context & WsAttempt & {
+  observeInput?: (json: string) => void;
+  warmHttp?: () => void;
+  key: string;
+  offer?: string;
+  log: (stats: Json) => void;
+};
 export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: Bridge) {
   let inputSeq = 0;
   const turn = new WsTurn(ctx.audioWs ? { ...ctx,
@@ -518,6 +549,9 @@ export function manageSocket(client: Duplex, socket: Duplex, head: Buffer, ctx: 
       error instanceof Refusal ? error.batch : undefined);
     socket.destroy();
     client.destroy();
+    // The host owns any retry. Overlap worker startup with its reconnect
+    // delay, without transferring a body, permission or thread assignment.
+    if (error instanceof Refusal && error.message === SAME_SIZE) ctx.warmHttp?.();
   };
   const start = (negotiated: ReturnType<typeof negotiation>) => {
     const decoder = new WsDecoder({ ...negotiated.client,
