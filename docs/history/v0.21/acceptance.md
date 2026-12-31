@@ -10,19 +10,19 @@
 
 | 证据 | 已观察到的结果 | 不能据此承诺 |
 |---|---|---|
-| [Antigravity App A1](../../../eval/validation/retrieval/antigravity-a1_CN.md) | 两组同轮 24 版均逐字节保留。下一问各取回 24 张原图，分版保存可省 48 份旧音视频，同名换版保留全部音视频 | 当前 App 自主工具选择、历史消失后的原声恢复、音画同步理解、实际缓存和跨端影音继承 |
-| [C6 视频版本与同步验证](../../../eval/validation/retrieval/codex-c6_CN.md) | 24 版、6 次旧版比较，实际 PTS、PNG 和 WAV 字节一致。连续 WS 历史位置重传为零。CLI 回环、应用工具进程和离线面板分别核验 | 真实服务视频能力、模型口型判断、桌面宿主内嵌播放权限、线上缓存及费用 |
-| [C5 增量验证](../../../eval/validation/retrieval/codex-c5_CN.md) | 真实 CLI 与模拟服务完成 3 次试听。独立 24 版对照中旧位置重传从 216 份降至 0，6 次成组回听顺序与字节正确，24 次续传前缀完整 | 真实服务永久保有原声、实际缓存命中率、听辨无损、能避免宿主压缩、已开放线上使用 |
-| [C4 单轮对照](../../../eval/validation/retrieval/codex-c4_CN.md) | 24 版，6 次对听，首次宽窗口上行请求体减少 23.9%，未命中增加 5,388 个 token。即时听辨全对，最终错误撤回 6 版，修正后已做离线重放 | 修正后不会误判、免费节省缓存、原生入口全接管、同轮自动压缩后可继续回听 |
-| [C3 实际创作链路](../../../eval/validation/retrieval/codex-c3_CN.md) | 4 个合成任务的 20 版均在覆盖前通过 CAM 试听，4 次跨轮对比均正确。单轮 8 版又重传 56 份 | 无条件接管原生调用、首次授权不用重载、长录音在任意预算下保真送达、已实现换批节流 |
-| [C2 同名覆盖与回听](../../../eval/validation/retrieval/codex-c2_CN.md) | 一次授权，64 次覆盖和 64 组对比。删源并换进程后，65 份整版及 130 个片段逐字节匹配 | 恢复未曾读取的中间版，绕过容量或身份限制，或正式工具已能向模型发送 |
-| [C0 兼容基线和 C1 插件入口](../../../eval/validation/retrieval/codex-c1_CN.md) | 12 例与安装版一致。合成项目中 4 次有引导都选用工具，HTTP、WS 回退和 WS 增量各成功一次，首次 WS 组合输出被拒。无引导一次走原生 | 普通项目默认授权、生产版已启用、任意并行或延迟回执都能还原、长期 WS 前缀安全 |
-| [短引用与原生音频](../../../eval/validation/retrieval/astra-audio_CN.md) | 有引导的 4 次在线听辨均选择实验工具。隔离 CLI 26 分钟对照中本地音频压缩 2 次降到 0 次 | 自动接管所有原生调用，或生产插件能直接读取任意项目文件 |
-| [多轮混音](../../../eval/validation/retrieval/astra-edit_CN.md) | 6 会话有 5 个完成，22 次新试听全部通过工具。按同轨迹保留旧音频比较，压缩后 HTTP 正文减少 71.3% | 账户费用、真实 WS 流量或等待时间同比降低 |
-| [单轮 24 版](../../../eval/validation/retrieval/astra-cycle_CN.md) | 30 份新回执对应原件，3 次指定旧版同时送达，实发比同轨迹全保留少 68.0%，实测缓存命中 94.41% | 有无插件两次真实创作的缓存差值，或所有细微听感判断不受影响 |
-| [单轮固定盲听与 60 批压力](../../../eval/validation/retrieval/astra-cycle_CN.md) | 4 个条件下跨版比较 24/24，满 10 留 2 有一次音高错误，发生在首次换批前。离线模拟中增量重建次数因策略不同而变化 | 已有普适最优批次，或离线增量估计等于服务端缓存命中 |
+| [Antigravity App A1](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/antigravity-a1_CN.md) | 两组同轮 24 版均逐字节保留。下一问各取回 24 张原图，分版保存可省 48 份旧音视频，同名换版保留全部音视频 | 当前 App 自主工具选择、历史消失后的原声恢复、音画同步理解、实际缓存和跨端影音继承 |
+| [C6 视频版本与同步验证](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c6_CN.md) | 24 版、6 次旧版比较，实际 PTS、PNG 和 WAV 字节一致。连续 WS 历史位置重传为零。CLI 回环、应用工具进程和离线面板分别核验 | 真实服务视频能力、模型口型判断、桌面宿主内嵌播放权限、线上缓存及费用 |
+| [C5 增量验证](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c5_CN.md) | 真实 CLI 与模拟服务完成 3 次试听。独立 24 版对照中旧位置重传从 216 份降至 0，6 次成组回听顺序与字节正确，24 次续传前缀完整 | 真实服务永久保有原声、实际缓存命中率、听辨无损、能避免宿主压缩、已开放线上使用 |
+| [C4 单轮对照](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c4_CN.md) | 24 版，6 次对听，首次宽窗口上行请求体减少 23.9%，未命中增加 5,388 个 token。即时听辨全对，最终错误撤回 6 版，修正后已做离线重放 | 修正后不会误判、免费节省缓存、原生入口全接管、同轮自动压缩后可继续回听 |
+| [C3 实际创作链路](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c3_CN.md) | 4 个合成任务的 20 版均在覆盖前通过 CAM 试听，4 次跨轮对比均正确。单轮 8 版又重传 56 份 | 无条件接管原生调用、首次授权不用重载、长录音在任意预算下保真送达、已实现换批节流 |
+| [C2 同名覆盖与回听](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c2_CN.md) | 一次授权，64 次覆盖和 64 组对比。删源并换进程后，65 份整版及 130 个片段逐字节匹配 | 恢复未曾读取的中间版，绕过容量或身份限制，或正式工具已能向模型发送 |
+| [C0 兼容基线和 C1 插件入口](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c1_CN.md) | 12 例与安装版一致。合成项目中 4 次有引导都选用工具，HTTP、WS 回退和 WS 增量各成功一次，首次 WS 组合输出被拒。无引导一次走原生 | 普通项目默认授权、生产版已启用、任意并行或延迟回执都能还原、长期 WS 前缀安全 |
+| [短引用与原生音频](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/astra-audio_CN.md) | 有引导的 4 次在线听辨均选择实验工具。隔离 CLI 26 分钟对照中本地音频压缩 2 次降到 0 次 | 自动接管所有原生调用，或生产插件能直接读取任意项目文件 |
+| [多轮混音](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/astra-edit_CN.md) | 6 会话有 5 个完成，22 次新试听全部通过工具。按同轨迹保留旧音频比较，压缩后 HTTP 正文减少 71.3% | 账户费用、真实 WS 流量或等待时间同比降低 |
+| [单轮 24 版](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/astra-cycle_CN.md) | 30 份新回执对应原件，3 次指定旧版同时送达，实发比同轨迹全保留少 68.0%，实测缓存命中 94.41% | 有无插件两次真实创作的缓存差值，或所有细微听感判断不受影响 |
+| [单轮固定盲听与 60 批压力](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/astra-cycle_CN.md) | 4 个条件下跨版比较 24/24，满 10 留 2 有一次音高错误，发生在首次换批前。离线模拟中增量重建次数因策略不同而变化 | 已有普适最优批次，或离线增量估计等于服务端缓存命中 |
 | [视频与前缀实验](../media-cache.md) | 图文与 WAV 路径有合成对照，立即省略存在额外未命中开销 | 所有 Codex 入口均支持原生视频工具，或收到图像就分析了音轨 |
-| [Antigravity 双向视觉交接](../../../eval/validation/handoff/antigravity_CN.md) | 已在两端核验选择、原图、改选和回到起稿端的 PNG 流程 | 音视频旧版、跨端授权、桌面直接拖放均已通过 |
+| [Antigravity 双向视觉交接](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/handoff/antigravity_CN.md) | 已在两端核验选择、原图、改选和回到起稿端的 PNG 流程 | 音视频旧版、跨端授权、桌面直接拖放均已通过 |
 
 ## 不允许用平均分掩盖的失败
 

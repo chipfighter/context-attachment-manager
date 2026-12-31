@@ -2,7 +2,7 @@
 
 > **历史资料**　保留当时的判断和验证条件。查现行行为请看[产品规格](../spec.md)。
 
-2026-12-14 · [#33](https://github.com/chipfighter/context-attachment-manager/issues/33) 第二版评审稿 · 对照版本 v0.16.1。v0.17.0 采用[原尺寸增量传输和同组多图 HTTP 回退](../../eval/validation/transport/README_CN.md)。下文保留早期设计，按重复量省略生成图的策略未启用。
+2026-12-14 · [#33](https://github.com/chipfighter/context-attachment-manager/issues/33) 第二版评审稿 · 对照版本 v0.16.1。v0.17.0 采用[原尺寸增量传输和同组多图 HTTP 回退](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/transport/README_CN.md)。下文保留早期设计，按重复量省略生成图的策略未启用。
 
 [阶段 0 实测记录](https://github.com/chipfighter/context-attachment-manager/blob/v0.19.0/eval/issue33/README_CN.md)包含工具断联、历史完整性、双压缩取图、传输基线和音频回放。[阶段 1A 隔离验证](https://github.com/chipfighter/context-attachment-manager/blob/v0.19.0/eval/issue33/phase1a_CN.md)记录了改动、完整引擎回放和真机配对数据。以下仍保留第二版的试验设计。
 

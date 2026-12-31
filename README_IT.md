@@ -113,7 +113,7 @@ Dopo un turno con immagini, la parte restante di quel turno viene rielaborata un
 
 ## Risultati
 
-Nel [test con Codex](eval/README.md) abbiamo chiesto di trovare alcuni ordini nello stesso gruppo di schermate molto simili tra loro, con e senza CAM. Con CAM il numero totale di token in ingresso è diminuito, ma sono aumentati quelli non presenti nella cache. Questi dati non dimostrano un risparmio sui costi.
+Nel [confronto su lunghe sessioni multimodali reali di Codex](eval/codex-long-sessions.md), Codex nativo ha impiegato 21 richieste e 8 min 13 s per una revisione video, mentre CAM ha completato il lavoro in 5 richieste e 1 min 45 s (−75,6% di token in ingresso). In un’altra grande sessione diramata, la compattazione automatica di Codex nativo si è interrotta 5 volte senza risposta finale, mentre CAM ha concluso in ~126 s recuperando l’originale e due anteprime identici byte per byte. Su 3.773 risposte misurate nei due progetti, il tasso ponderato di hit della cache è stato del 97,71%. Vedi l’[indice delle valutazioni](eval/README.md) per dettagli e limiti.
 
 <a name="faq"></a>
 

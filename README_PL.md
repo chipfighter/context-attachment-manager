@@ -113,7 +113,7 @@ Po turze z obrazami trzeba raz przetworzyć ponownie jej pozostałą część. M
 
 ## Wyniki
 
-W [teście Codex](eval/README.md) poprosiliśmy o znalezienie konkretnych zamówień w tym samym zestawie podobnych zrzutów ekranu, z CAM i bez niego. Po włączeniu CAM łączna liczba tokenów wejściowych spadła, ale wzrosła liczba tych, których nie było w pamięci podręcznej. Wyniki nie dowodzą, że koszty spadły.
+W [porównaniu długich rzeczywistych sesji multimodalnych Codex](eval/codex-long-sessions.md) standardowy Codex potrzebował 21 żądań i 8 min 13 s na przegląd wideo, podczas gdy CAM ukończył zadanie w 5 żądaniach i 1 min 45 s (−75,6% tokenów wejściowych). W innej dużej rozgałęzionej sesji automatyczna kompakcja w standardowym Codex przerwała się 5 razy bez odpowiedzi końcowej, a CAM zakończył pracę w ~126 s, odzyskując oryginał i dwa podglądy co do bajtu. W 3 773 zmierzonych odpowiedziach obu projektów ważony współczynnik trafień cache wyniósł 97,71%. Szczegóły i ograniczenia znajdziesz w [indeksie ewaluacji](eval/README.md).
 
 <a name="faq"></a>
 

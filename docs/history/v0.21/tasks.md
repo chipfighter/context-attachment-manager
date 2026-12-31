@@ -6,19 +6,19 @@
 
 **第一个可交付范围是 Codex 已授权音频、原有图片共存和按需回听。** 原生视频、WS 增量展开及双向交接分别放行。
 
-[C0/C1 进展与复现](../../../eval/validation/retrieval/codex-c1_CN.md)　C0 已固定 v0.20.0 基线。C1 仅在独立测试中继内验证了授权目录、主线程和可唯一定位的单回执。实际测试支持继续 C2。普通路径没有授权证据，沙箱内传 Base64 留下本地副本，并发和异步回执保持关闭。生产插件未增加媒体发送。首发优先验证 HTTP 和 WS 回退，单次真实增量成功不替代 C5 验收。
+[C0/C1 进展与复现](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c1_CN.md)　C0 已固定 v0.20.0 基线。C1 仅在独立测试中继内验证了授权目录、主线程和可唯一定位的单回执。实际测试支持继续 C2。普通路径没有授权证据，沙箱内传 Base64 留下本地副本，并发和异步回执保持关闭。生产插件未增加媒体发送。首发优先验证 HTTP 和 WS 回退，单次真实增量成功不替代 C5 验收。
 
-[C2 进展与复现](../../../eval/validation/retrieval/codex-c2_CN.md)　目录授权、不可变快照、按修订及采样范围回读、有序组、本轮回执、事务恢复和图片只读映射已在 Windows 离线验证。
+[C2 进展与复现](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c2_CN.md)　目录授权、不可变快照、按修订及采样范围回读、有序组、本轮回执、事务恢复和图片只读映射已在 Windows 离线验证。
 
-[C3 进展与复现](../../../eval/validation/retrieval/codex-c3_CN.md)　正式 MCP 和代理已接入官方 Astra、Code Mode 和受控 WAV。4 次真实混音任务完成 20 版、24 次调用，跨轮对听 4/4。首次授权后可能需完整重启 Codex。WS 先回退 HTTP，尚未启用直接增量。
+[C3 进展与复现](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c3_CN.md)　正式 MCP 和代理已接入官方 Astra、Code Mode 和受控 WAV。4 次真实混音任务完成 20 版、24 次调用，跨轮对听 4/4。首次授权后可能需完整重启 Codex。WS 先回退 HTTP，尚未启用直接增量。
 
-[C4 单轮对照](../../../eval/validation/retrieval/codex-c4_CN.md)　已接入受控 HTTP 的同轮换批、终态确认及原声回读。开发默认满 10 留 2，另保留有效比较组。初次宽窗口对照出现总结撤回，已修正历史交付标记并完成离线复现。修正后的模型回归、同轮压缩后续听和跨媒体联合定价仍待验证。
+[C4 单轮对照](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c4_CN.md)　已接入受控 HTTP 的同轮换批、终态确认及原声回读。开发默认满 10 留 2，另保留有效比较组。初次宽窗口对照出现总结撤回，已修正历史交付标记并完成离线复现。修正后的模型回归、同轮压缩后续听和跨媒体联合定价仍待验证。
 
-[C5 增量验证](../../../eval/validation/retrieval/codex-c5_CN.md)　默认关闭的 WS 增量已通过 CLI 本地回环和 24 版同轨迹离线对照。连续连接没有重传历史位置，切到 HTTP 再建 WS 后重传 13 份。终态写入成功后才发布继承状态。线上听辨、实际缓存及自适应策略仍待验证，暂不切换默认路径。
+[C5 增量验证](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c5_CN.md)　默认关闭的 WS 增量已通过 CLI 本地回环和 24 版同轨迹离线对照。连续连接没有重传历史位置，切到 HTTP 再建 WS 后重传 13 份。终态写入成功后才发布继承状态。线上听辨、实际缓存及自适应策略仍待验证，暂不切换默认路径。
 
-[C6 视频版本与同步验证](../../../eval/validation/retrieval/codex-c6_CN.md)　独立 MP4 授权、版本保存、同秒双版预览、本机播放、原生结构保护和有序视频片段工具已实现。真实 CLI 经本机模拟服务完成 3 次看片，另做 24 版四组离线对照。受控视频向模型发送、线上同步判断与命中率仍未放行。
+[C6 视频版本与同步验证](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c6_CN.md)　独立 MP4 授权、版本保存、同秒双版预览、本机播放、原生结构保护和有序视频片段工具已实现。真实 CLI 经本机模拟服务完成 3 次看片，另做 24 版四组离线对照。受控视频向模型发送、线上同步判断与命中率仍未放行。
 
-[Antigravity App A1](../../../eval/validation/retrieval/antigravity-a1_CN.md)　离线验证已覆盖三类原生媒体、24 版覆盖与分版对照、改名、重读失败和跨端身份边界。App 2.42.0 仅确认安装版本，当前会话实测待补。同名旧版音视频仍依赖请求历史，A2 需先解决版本回读。
+[Antigravity App A1](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/antigravity-a1_CN.md)　离线验证已覆盖三类原生媒体、24 版覆盖与分版对照、改名、重读失败和跨端身份边界。App 2.42.0 仅确认安装版本，当前会话实测待补。同名旧版音视频仍依赖请求历史，A2 需先解决版本回读。
 
 ## Codex
 

@@ -6,7 +6,7 @@
 
 本方案的成功条件是本次需要的正确素材能完整送达、退出的内容能按原版本找回，并减少可避免的重传和重复计算。质量和授权是必须满足的条件，不能折算为节省的字节。
 
-**当前实现**　[C4 单轮对照](../../../eval/validation/retrieval/codex-c4_CN.md)后，受控 HTTP 采用固定满 10 留 2，另保留有效的多片段比较。下文的满 6 留 2 为较省流量的候选。选择依据是相同的 24 版上宽窗口少换批 3 次，未命中输入少 8,719 个 token。历史位置仅在确认后标明已交付。图片和日志仍先执行既有策略。[C5 增量验证](../../../eval/validation/retrieval/codex-c5_CN.md)已覆盖受控 WS 同轮增量与切换，默认关闭。[C6 视频版本与同步验证](../../../eval/validation/retrieval/codex-c6_CN.md)增加帧数及像素预算、同步轨道、跨页版本校验和 WS 继承量。跨媒体联合选择和自动调宽仍属后续设计。
+**当前实现**　[C4 单轮对照](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c4_CN.md)后，受控 HTTP 采用固定满 10 留 2，另保留有效的多片段比较。下文的满 6 留 2 为较省流量的候选。选择依据是相同的 24 版上宽窗口少换批 3 次，未命中输入少 8,719 个 token。历史位置仅在确认后标明已交付。图片和日志仍先执行既有策略。[C5 增量验证](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c5_CN.md)已覆盖受控 WS 同轮增量与切换，默认关闭。[C6 视频版本与同步验证](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c6_CN.md)增加帧数及像素预算、同步轨道、跨页版本校验和 WS 继承量。跨媒体联合选择和自动调宽仍属后续设计。
 
 ## 1. 两次容量判断发生在不同位置
 
@@ -95,7 +95,7 @@ type Projection = {
 
 ## 4. 按使用场景决定保留量
 
-[单轮对照](../../../eval/validation/retrieval/astra-cycle_CN.md)中，最新组策略比全保留少传 84.7%，但未命中输入从 9,620 增至 24,275。满 6 留 2 少传 60.2%，未命中 13,543。满 10 留 2 少传约 48.1%，未命中 11,116。不同策略只各跑一次。下表给出可重复的首版候选，不把实验参数当作通用最优值。
+[单轮对照](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/astra-cycle_CN.md)中，最新组策略比全保留少传 84.7%，但未命中输入从 9,620 增至 24,275。满 6 留 2 少传 60.2%，未命中 13,543。满 10 留 2 少传约 48.1%，未命中 11,116。不同策略只各跑一次。下表给出可重复的首版候选，不把实验参数当作通用最优值。
 
 **先选传输路径，再选保留范围。** 先核对能否继承上一响应。WS 仍可续传时只检查实际增量、可继承内容和服务端总体限制，不因假设全量重放放不下就中断健康连接。需要移除既有前缀时必须先证明可以合法重建。若原前缀已不合法且无法重建，则停止发送。选定路径后执行硬限制与跨轮规则。后续自适应试验可以在 6 组边界比较是否延后至 10 组。
 

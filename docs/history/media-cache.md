@@ -8,7 +8,7 @@
 
 **首次返回的一组素材需要完整送达。任务本来就要压缩时，最值得继续验证的是在压缩完成后省略旧媒体。** 对体积过大的请求，仍需在压缩前采取措施。现有数据不足以选出适合所有任务的固定阈值。
 
-第一次两组实验没有触发上下文压缩。读完立即成组省略，两条路径的请求体传输量都减少约 71%。第一次改写历史时，图文路径多出约 980 个未命中输入 token，原生音频路径多出约 1,000 个。后续能重新命中缓存。详见[首次实测报告](../../eval/archive/media-cache/README_CN.md)和[逐次数据](../../eval/archive/media-cache/results.csv)。
+第一次两组实验没有触发上下文压缩。读完立即成组省略，两条路径的请求体传输量都减少约 71%。第一次改写历史时，图文路径多出约 980 个未命中输入 token，原生音频路径多出约 1,000 个。后续能重新命中缓存。详见[首次实测报告](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/archive/media-cache/README_CN.md)和[逐次数据](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/archive/media-cache/results.csv)。
 
 常规 Codex 验证现用 `gpt-6.2-sol`、`low`。只有本次原生媒体实验使用经用户同意的 `gpt-6.3-astra`、`low`。历史测量保留当时的模型名，提示词专项自测清单见 [AGENTS.md](../../AGENTS.md)。
 
@@ -36,7 +36,7 @@
 
 **更直接的比较是压缩后的同一句文字请求。** 第 6 步的四次配对中，联动与全保留每次命中数量完全相同（图文 4,224、原生音频 4,352）。联动每次少处理 1,547 至 1,666 个未命中 token。计入随后两步的回看与文字请求，图文未命中从 20,475 降至 15,841，原生音频从 13,501 降至 10,299。
 
-若最关心上传量，立即省略在两条路径均节省约 72%，但原生音频全程多出 12,554 个未命中 token。现阶段建议优先保护正在使用的素材，等已有的压缩完成后再回收旧内容，体积压力大时才提前处理。每组只有两次重复，实验没有测主动提前压缩、模型自主选择片段或完整 MP4。详见[对照报告与复现命令](../../eval/archive/media-cache/policies.md)和[144 条逐请求数据](../../eval/archive/media-cache/policies.csv)。
+若最关心上传量，立即省略在两条路径均节省约 72%，但原生音频全程多出 12,554 个未命中 token。现阶段建议优先保护正在使用的素材，等已有的压缩完成后再回收旧内容，体积压力大时才提前处理。每组只有两次重复，实验没有测主动提前压缩、模型自主选择片段或完整 MP4。详见[对照报告与复现命令](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/archive/media-cache/policies.md)和[144 条逐请求数据](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/archive/media-cache/policies.csv)。
 
 ## 一次返回 18 张图片
 

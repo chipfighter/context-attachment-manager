@@ -113,7 +113,7 @@ Görselli bir turun kalan kısmı bir kez yeniden işlenir. Model her yeni görs
 
 ## Test sonuçları
 
-[Codex testinde](eval/README.md) CAM açıkken ve kapalıyken Codex’ten birbirine benzeyen aynı ekran görüntüleri arasından belirli siparişleri bulmasını istedik. CAM açıkken toplam girdi token sayısı azaldı, ancak önbellekten okunmayan girdi token sayısı arttı. Bu sonuçlar maliyetin düştüğünü göstermiyor.
+[Gerçek uzun çok kipli Codex oturumları karşılaştırmasında](eval/codex-long-sessions.md), bir video incelemesi standart Codex ile 21 istek ve 8 dk 13 sn sürerken CAM ile 5 istek ve 1 dk 45 sn’de tamamlandı (toplam girdi tokenı −%75,6). Büyük dallanmış başka bir oturumda standart Codex otomatik sıkıştırma sırasında 5 kez kesilip sonuca ulaşamazken CAM ~126 sn’de tamamladı ve orijinal ile iki önizlemeyi bayt bayt doğrulayarak geri getirdi. İki gerçek projedeki 3.773 ölçümlü yanıtta ağırlıklı önbellek isabet oranı %97,71 oldu. Ayrıntılar ve sınırlar için [değerlendirme dizinine](eval/README.md) bakın.
 
 <a name="faq"></a>
 

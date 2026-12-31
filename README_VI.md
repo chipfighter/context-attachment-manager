@@ -113,7 +113,7 @@ Sau một lượt có ảnh, phần còn lại của lượt đó được xử 
 
 ## Kết quả thử nghiệm
 
-Trong [bài thử với Codex](eval/README.md), chúng tôi yêu cầu Codex tìm các đơn hàng cụ thể trong cùng một bộ ảnh chụp màn hình gần giống nhau khi bật và khi tắt CAM. Khi bật CAM, tổng số token đầu vào giảm nhưng số token đầu vào không có trong bộ nhớ đệm lại tăng. Kết quả này chưa chứng minh được rằng chi phí giảm.
+Trong [so sánh các phiên Codex đa phương thức dài thực tế](eval/codex-long-sessions.md), một tác vụ rà soát video mất 21 yêu cầu và 8 phút 13 giây trên Codex gốc, trong khi dùng CAM chỉ mất 5 yêu cầu và 1 phút 45 giây (giảm 75,6% tổng token đầu vào). Ở một phiên phân nhánh lớn khác, Codex gốc bị gián đoạn 5 lần khi tự nén và không ra câu trả lời cuối, còn CAM hoàn tất trong ~126 giây và khôi phục nguyên bản cùng hai bản xem trước khớp từng byte. Trên 3.773 phản hồi đo được của hai dự án thực tế, tỷ lệ trúng cache có trọng số đạt 97,71%. Xem chi tiết và giới hạn tại [mục lục đánh giá](eval/README.md).
 
 <a name="faq"></a>
 

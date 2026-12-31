@@ -2,7 +2,7 @@
 
 [English](README.md) · [评测索引](../README_CN.md)
 
-这里定义正式对照的方法。已有案例见[评测索引](../README_CN.md)，不计入新算法的成绩。一个版本可以只做回归检查。v0.20 的[截图暂留、重放与回读实验](../archive/README_CN.md#v020)按主题归档。各报告保留原路径和当时的测试条件。
+这里定义正式对照的方法。当前以真实重度多模态长会话的对照与测绘为主，见[评测索引](../README_CN.md)。一个版本可以只做回归检查。`v0.24.0` 及之前的合成数据基准与历史实验已归档至 Git 标签 [`v0.24.0`](https://github.com/chipfighter/context-attachment-manager/tree/v0.24.0/eval)。
 
 ## 按改动选测试
 

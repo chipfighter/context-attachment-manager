@@ -2,46 +2,32 @@
 
 **English** · [简体中文](README_CN.md)
 
-The reports below verify specific tasks on the builds tested. No result here establishes a general improvement in retrieval accuracy, cost or speed across agents. For a new comparison, start with the [benchmark protocol and test budget](benchmarks/README.md).
+This directory keeps **real-world, long-running multimodal session** comparisons and longitudinal telemetry. Earlier synthetic benchmarks and scripted fixture reports (`v0.20`–`v0.24.0`, including small synthetic images, scripted audio/video clips and caching heuristics removed in `v0.21`) were retired from the working tree and remain preserved in Git tag [`v0.24.0`](https://github.com/chipfighter/context-attachment-manager/tree/v0.24.0/eval). For new comparison guidelines, see the [benchmark protocol](benchmarks/README.md).
 
-## What we verified
+## Real-world paired comparison (`v0.24.0`)
 
-The audio, video and version retrieval reports below are in Chinese. Native playback uses audio from the conversation. The project tests used separately authorized local files.
+On 2026-12-30, stock Codex and Codex + CAM were compared head-to-head on two real heavy creative projects from the same history cutoffs using Codex CLI `0.180.0-alpha.5.1`, GPT-6.3 Astra (`max`), and the official service. Full report: [Real-world long multimodal session review](codex-long-sessions.md).
 
-| Test | Evidence and limits |
-| --- | --- |
-| [Codex native chat audio](validation/retrieval/native-audio_CN.md) | The final live Astra run took seven requests. Playback matched the original bytes both within the turn and after manual compaction. The compaction request carried no audio. |
-| [Codex project WAV recovery · C2](validation/retrieval/codex-c2_CN.md) | In an offline test, all 64 comparisons passed after 64 overwrites under one grant. After deleting the synthetic source and starting a new process, the test recovered 65 versions and 130 requested clips. |
-| [Codex autonomous mixing · C3](validation/retrieval/codex-c3_CN.md) | Astra used CAM to audition 20 exports before overwriting them in four synthetic projects. All four requested comparisons with older versions were correct. Eight edits in one turn still caused 56 extra audio transmissions. |
-| [Codex HTTP replay across 24 edits · C4](validation/retrieval/codex-c4_CN.md) | The live trial kept the two most recent groups after ten, plus active comparisons. Compressed uploads fell 23.9% versus C3 and uncached input rose by 5,388 tokens. All six immediate comparisons were correct. The final summary withdrew six ratings in error. Only offline tests covered the revised delivery notice. |
-| [Codex video versions and sync · C6](validation/retrieval/codex-c6_CN.md) | The panel plays saved MP4s locally. In an offline replay of 24 edits, all six comparisons matched the decoded originals in frames, audio and timing. No live model took part. |
-| [Antigravity App images, MP3 and MP4](validation/retrieval/antigravity-a1_CN.md) | In two offline 24-edit replays, all media stayed intact during editing. The next prompt omitted 48 audio and video results for separate files and none for overwritten files. Both runs recovered 24 images. Live model behavior and cache hits remain untested on the current App. |
+| Real project | Stock Codex | Codex + CAM | Key observations |
+| --- | --- | --- | --- |
+| **Project A** (Turn 44, after 5 compactions: compare revised video visuals & design next segment) | **21 requests** (10 `wait` polls), **8 min 13 s** wait (492.58 s), 1,731,701 total input | **5 requests** (0 `wait`), **1 min 45 s** wait (104.80 s), 422,737 total input | **6 min 28 s faster (−78.7%)**; total input **−75.6%**; 20:1:100 weighted units **−37.58%** (Q2 alone ~13 s slower) |
+| **Project B** (Turn 71, huge fork with 141 image slots: review chosen poster) | **5 auto-compaction stream drops** over ~401 s; stopped without an answer | Compaction finished in ~100 s; complete answer in **126.41 s** with original + 2 previews | First body **192.92 MB → 1.93 MB**; all 3 retrieved images byte-identical to originals; stock did not finish |
 
-## Experiments and prototypes
+> Each arm ran once on real long histories. Do not generalize these figures to short chats or treat weighted token estimates as fixed subscription bill discounts.
 
-[Early Codex routing · C0/C1](validation/retrieval/codex-c1_CN.md) established 12 baseline cases. All four guided trials chose the experimental tool. Three delivered audio, and one incorrectly rejected a combined result. One unguided trial used the native route.
+## Multi-version telemetry across both real sessions (`v0.21.3` → `v0.24.0`)
 
-[Incremental WebSocket audio · C5](validation/retrieval/codex-c5_CN.md) and [model-facing video delivery in C6](validation/retrieval/codex-c6_CN.md) are off by default. Across 24 audio edits, continuous WebSocket delivery sent no extra clips. Switching to HTTP and back caused 13 retransmissions. The video trial uploaded 87.4% fewer bytes over continuous WebSocket than HTTP replay with a 32 MiB target. Both tests ran offline. Live cache behavior and model judgments remain untested.
+Longitudinal read-only telemetry across 3,620–3,773 metered main-thread responses on the same two real projects. Full report: [Multi-version telemetry across two real long Codex sessions](codex-history-telemetry.md).
 
-The earlier Astra prototypes tested [short references and local compaction](validation/retrieval/astra-audio_CN.md), [autonomous editing and playback](validation/retrieval/astra-edit_CN.md) and [retention across 24 edits](validation/retrieval/astra-cycle_CN.md). They used experimental tools. Their results apply only to those prototypes.
+| Dimension | Measured summary | Scope & caveats |
+| --- | --- | --- |
+| **Long-term cache hit rate** | **97.71%** weighted across 3,773 responses (median **99.54%** per response); **98.67%** continuous-use sample (3,527 reqs) | Only 41 dips (1.13%) caused 54.78% of uncached input; no turn-1 parallel stock control |
+| **Cross-version retrieval fidelity** | `v0.21.3`–`v0.23.0` end-of-turn delivery **96.8%–99.6%**; **394/394 (100%)** delivered images byte-identical to originals; 97 retrieved across compactions | Includes 64 unique old IDs no longer present in active post-compaction history |
+| **HTTP reduction & oversized survival** | 971 matched zstd HTTP bodies **103.88 GB → 12.17 GB (−88.3%)**; **257 requests > 256 MiB** shrunk into budget and completed | Largest matched bodies: **362.89 → 92.27 MB**, **457.93 → 23.88 MB**; not equivalent to net stock traffic delta |
+| **`v0.24.0` latency improvements** | 22 real slow requests **−18.1%** local prep; cold post-compaction prep on 1.41 GB history 10.12 s → **7.22 s** (warm **1.18 s**); 41-req fork WS delta **794.46 MB → 11.69 MB** | Subsequent live local prep held at **0.34–0.81 s** after initial load |
 
-## Screenshots, log retrieval and handoff
+## Archived synthetic evaluations
 
-These results apply to the builds in each report. Codex no longer uses the v0.20 cache predictor to keep screenshots across turns. Cost and cache figures from those runs do not carry over to v0.21.
-
-| Test | Evidence and limits |
-| --- | --- |
-| [Codex CLI log retrieval](benchmarks/v20-log-host_CN.md) (Chinese) | After a forced disconnect under a simulated 1 MiB limit, stock replay returned 413. With a real CLI and MCP loopback, CAM retrieved lines 175–177 from the second batch with the original line breaks. |
-| [Live Codex, pickup locker review](validation/retrieval/v20-pilot.md) | Both delivered all ten answers. CAM recovered one log line and the right original image without hints. A response guard required a resume for the final turn. Total input fell 2.69% and the credit equivalent rose 19.69%. |
-| [Codex, short chats and long tasks](benchmarks/v20-general_CN.md) (Chinese) | Offline replay with a simulated 3 MiB request limit. CAM completed 84 screenshots and 21 log steps. Without CAM, the request carrying screenshot 11 was rejected. Both finished at 64 MiB. Estimated costs varied with cache reuse and retrieval. |
-| [Codex, 14-turn order review](validation/retrieval/v20-review_CN.md) (Chinese) · [data](validation/retrieval/v20-review.json) | Both arms answered all 14 turns correctly in one paired trial. The candidate used 14.5% less input. The cache hit rate fell by 5.03 percentage points and metered credit equivalents rose by 33.4%. One 429 had no usage report. |
-| [Codex, similar orders](validation/retrieval/README.md) · [data](validation/retrieval/cache.json) | Three pairs reused the same 50 screenshots. With CAM, total input fell 40.4–42.0% while uncached input rose 27.2–94.0%. The revised runs also used more output. One pair forced HTTP. These counts do not establish savings. |
-| [Codex, version selection](validation/retrieval/README.md#three-versions-of-the-same-order) | In a separate 24-page fixture, Codex asked which batch we meant, then retrieved only page 11. We checked this with and without forced compaction. |
-| [Codex, transport](validation/transport/README_CN.md) · [index after compaction](validation/transport/stable-index_CN.md) (Chinese) | The transport comparison used CAM on both sides. The index check used one pair of sessions. Upload bytes, cache reads and answer quality are separate outcomes. |
-| [Codex and Gemini in Antigravity App](validation/handoff/antigravity.md) | Two live models exchanged a design choice and checked originals on Windows using the App's conversation API. |
-| [Local projects and automatic review](validation/handoff/projects.md) | Four client types, 12 directions, version choices and concurrent updates. Separate coverage for live Codex, live Gemini, simulated Claude replies and a Node.js agent. |
-| [Codex and Claude Code](validation/handoff/integration.md) | Live Codex, real Claude Code client, simulated Claude responses. This verifies tool calls and delivery. Claude's independent selection remains untested in this case. |
-
-The [SDK example](../sdk/examples/orders.mjs) uses simulated providers. A [separate host check](https://github.com/chipfighter/context-attachment-manager/blob/v0.19.0/eval/production/README.md#handoff-and-usability) used host-supplied order labels and a live Codex model. It did not measure automatic feature writing.
-
-[Historical experiments](archive/README.md) cover v0.20 screenshot retention, retrieval and reconnects, plus earlier keyframe, Claude and media trials.
+- Earlier synthetic benchmarks and scripted validation reports (`v0.20`–`v0.24.0`, including order/locker fixtures, synthetic audio/video C1–C6, A1 offline replay and synthetic handoff checks) remain archived in Git tag [`v0.24.0/eval`](https://github.com/chipfighter/context-attachment-manager/tree/v0.24.0/eval).
+- Pre-`v0.20` historical experiments remain in [`v0.19.0/eval`](https://github.com/chipfighter/context-attachment-manager/tree/v0.19.0/eval).
+- Offline regression tests and local diagnostics are documented in [spike/README.md](../spike/README.md).

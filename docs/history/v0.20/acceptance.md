@@ -2,43 +2,43 @@
 
 [产品方案](plan.md) · [开发任务](tasks.md) · [通用评测方法](../../../eval/benchmarks/README_CN.md)
 
-**整体验收**　[与第十七轮和原生对照](../../../eval/benchmarks/v20-general_CN.md)。普通请求 8 组无额外调用。两条独立任务 24 组与前版一致，缓存持续命中时有 7/8 组仍比原生贵。105 步任务在 3 MiB 上限下只有 CAM 完成。补测压缩后真实换批位置、旧副本回执和混合压力下的诊断保留。费用仍为估算。
+**整体验收**　[与第十七轮和原生对照](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-general_CN.md)。普通请求 8 组无额外调用。两条独立任务 24 组与前版一致，缓存持续命中时有 7/8 组仍比原生贵。105 步任务在 3 MiB 上限下只有 CAM 完成。补测压缩后真实换批位置、旧副本回执和混合压力下的诊断保留。费用仍为估算。
 
-**第十七轮**　[同一历史的不同结局](../../../eval/benchmarks/v20-session-wire_CN.md)中，持续命中且无日志回读的 WS 两处提前结束累计费用下降 21.51%、17.14%，立即回看下降 25.05%、20.06%。跑到底合计较上版高 0.37%，较原生高 29.93%。音频保住最后撤图的降幅，票务的 WS 撤图费用回升。104 组完整对照中 94 组费用持平，10 组上升。64 个独立结局中 8 组下降、32 组持平、24 组小幅上升。紧容量完成数 CAM 50/50、原生 8/50。结果仅用于离线评估。
+**第十七轮**　[同一历史的不同结局](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-session-wire_CN.md)中，持续命中且无日志回读的 WS 两处提前结束累计费用下降 21.51%、17.14%，立即回看下降 25.05%、20.06%。跑到底合计较上版高 0.37%，较原生高 29.93%。音频保住最后撤图的降幅，票务的 WS 撤图费用回升。104 组完整对照中 94 组费用持平，10 组上升。64 个独立结局中 8 组下降、32 组持平、24 组小幅上升。紧容量完成数 CAM 50/50、原生 8/50。结果仅用于离线评估。
 
-**第十六轮**　[逐轮核价](../../../eval/benchmarks/v20-session-wire_CN.md)复用 40 组原任务和 64 组位置对照。日志不可回读且持续命中时，WS 两条原任务的明确撤图费用分别下降 34.25% 和 37.22%，最贵用户轮分别持平和下降 7.00%。整批仍比原生高 29.46%。HTTP 撤图轮持平，最贵用户轮分别下降 14.78% 和 25.73%。另验证提前停止与立即回看，停止时出现明显额外费用。所有数字均为离线模拟。
+**第十六轮**　[逐轮核价](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-session-wire_CN.md)复用 40 组原任务和 64 组位置对照。日志不可回读且持续命中时，WS 两条原任务的明确撤图费用分别下降 34.25% 和 37.22%，最贵用户轮分别持平和下降 7.00%。整批仍比原生高 29.46%。HTTP 撤图轮持平，最贵用户轮分别下降 14.78% 和 25.73%。另验证提前停止与立即回看，停止时出现明显额外费用。所有数字均为离线模拟。
 
-**第十五轮**　[两条连续任务和位置对照](../../../eval/benchmarks/v20-session-wire_CN.md)覆盖 40 组原任务及 64 组同素材变体。无回读的原任务 WS 持续命中时对原生由高 45.16% 降至高 30.40%，两分钟失效由高 12.46% 降至高 4.79%。可回读时原两任务结果逐项不变。持续命中的音频追问峰值上升，加入图后文稿也有小幅退步。紧容量下 CAM 完成 50/50，原生 8/50。未经在线计费验证。
+**第十五轮**　[两条连续任务和位置对照](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-session-wire_CN.md)覆盖 40 组原任务及 64 组同素材变体。无回读的原任务 WS 持续命中时对原生由高 45.16% 降至高 30.40%，两分钟失效由高 12.46% 降至高 4.79%。可回读时原两任务结果逐项不变。持续命中的音频追问峰值上升，加入图后文稿也有小幅退步。紧容量下 CAM 完成 50/50，原生 8/50。未经在线计费验证。
 
-**第十四轮**　[同一会话反复切换](../../../eval/benchmarks/v20-session-wire_CN.md)用两条 17 轮和 16 轮的连续任务，分别核验三次图像回看、一次日志查行和一次明确撤图。持续命中时 WS 合计由比原生高 47.84% 变为低 1.83%，两条单独为低 5.95% 和高 1.90%。缺乏日志回读能力时仍高 45.16%。原有 15 条合计从高 35.71% 变为低 2.39%，其中 11 条仍高于原生。紧容量回归 CAM 50/50、原生 8/50。费用均为模拟计价，继续保留缺报、无回读和不同缓存价格的反例。
+**第十四轮**　[同一会话反复切换](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-session-wire_CN.md)用两条 17 轮和 16 轮的连续任务，分别核验三次图像回看、一次日志查行和一次明确撤图。持续命中时 WS 合计由比原生高 47.84% 变为低 1.83%，两条单独为低 5.95% 和高 1.90%。缺乏日志回读能力时仍高 45.16%。原有 15 条合计从高 35.71% 变为低 2.39%，其中 11 条仍高于原生。紧容量回归 CAM 50/50、原生 8/50。费用均为模拟计价，继续保留缺报、无回读和不同缓存价格的反例。
 
-**第十三轮**　[反馈校准回放](../../../eval/benchmarks/v20-feedback-wire_CN.md)在 HTTP 和 WS 各跑 15 条新任务、11 种回执条件，每组任务全部完成，15 处视觉核对全部通过。相对上一版，两种传输均有 7 种估算费用降低、3 种持平、持续命中高 0.02%。WS 在两分钟失效和始终命中下分别比原生贵 1.59% 和 35.71%。另跑 22 条旧任务和变速追问，确认取图保护和突然失效时的反例。紧容量回归仍为 CAM 50/50、原生 8/50。真实 CLI 仅接本地模拟上游，实际计费与跨平台收益待验证。
+**第十三轮**　[反馈校准回放](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-feedback-wire_CN.md)在 HTTP 和 WS 各跑 15 条新任务、11 种回执条件，每组任务全部完成，15 处视觉核对全部通过。相对上一版，两种传输均有 7 种估算费用降低、3 种持平、持续命中高 0.02%。WS 在两分钟失效和始终命中下分别比原生贵 1.59% 和 35.71%。另跑 22 条旧任务和变速追问，确认取图保护和突然失效时的反例。紧容量回归仍为 CAM 50/50、原生 8/50。真实 CLI 仅接本地模拟上游，实际计费与跨平台收益待验证。
 
-**第十二轮**　[停顿与自然失效](../../../eval/benchmarks/v20-idle-wire_CN.md)分为 14 条开发任务、8 条独立复核和 24 个单因素变体。每种传输的 28 次视觉核对都通过，额外取图从 22 次降到 16 次。12 种缓存假设下 WS 总量较上一轮低 1.38%–6.50%，每项任务最高追问费用的均值低 1.20%–10.22%。核实了 HTTP 和 WS 真实发送、接收、时钟恢复、声明改变、已确认增量、取消与再取图。原有 50 组紧容量对照仍全部送达，原生完成 8 组。另测[延迟声明时的日志重连](../../../eval/benchmarks/v20-log-host_CN.md)。实际缓存窗口、跨模型通用性和在线费用均未测。
+**第十二轮**　[停顿与自然失效](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-idle-wire_CN.md)分为 14 条开发任务、8 条独立复核和 24 个单因素变体。每种传输的 28 次视觉核对都通过，额外取图从 22 次降到 16 次。12 种缓存假设下 WS 总量较上一轮低 1.38%–6.50%，每项任务最高追问费用的均值低 1.20%–10.22%。核实了 HTTP 和 WS 真实发送、接收、时钟恢复、声明改变、已确认增量、取消与再取图。原有 50 组紧容量对照仍全部送达，原生完成 8 组。另测[延迟声明时的日志重连](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-log-host_CN.md)。实际缓存窗口、跨模型通用性和在线费用均未测。
 
-**第十一轮**　[短任务与截图转文字](../../../eval/benchmarks/v20-switch-wire_CN.md)需分别验收默认延迟发现、显式工具、完整重发全冷、持续写作和用户明确撤图。WebSocket 16 条任务合计估算命中率原生 85.21%、本轮 85.20%，费用本轮高 3.30%。单看短任务费用高 5.42%。[真实 CLI 离线回环](../../../eval/benchmarks/v20-declarations-host_CN.md)的第二轮纯文字输入恢复至约 2 KiB，后续上传首图由 HTTP 送达。沿用第十轮五档容量时，CAM 两种传输均完成 25/25，原生各完成 4/25。另复查 260 张图入口、压缩与重连、旧日志取回和子代理取图隔离。强制释放和全冷场景仍有额外成本，模型质量与实际账单待验证。
+**第十一轮**　[短任务与截图转文字](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-switch-wire_CN.md)需分别验收默认延迟发现、显式工具、完整重发全冷、持续写作和用户明确撤图。WebSocket 16 条任务合计估算命中率原生 85.21%、本轮 85.20%，费用本轮高 3.30%。单看短任务费用高 5.42%。[真实 CLI 离线回环](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-declarations-host_CN.md)的第二轮纯文字输入恢复至约 2 KiB，后续上传首图由 HTTP 送达。沿用第十轮五档容量时，CAM 两种传输均完成 25/25，原生各完成 4/25。另复查 260 张图入口、压缩与重连、旧日志取回和子代理取图隔离。强制释放和全冷场景仍有额外成本，模型质量与实际账单待验证。
 
-**第十轮**　[日志超限回放](../../../eval/benchmarks/v20-log-wire_CN.md)含五条长任务和两条短对照。紧预算下两种传输都送达 137/137 份结果，各有四次回读和一次直接核对。原生 WebSocket 与 HTTP 分别送达 100 和 69 份。五档容量复测均保留首次结果、精确核对和拒收路径。另有[真实 Codex CLI 与 MCP 回环](../../../eval/benchmarks/v20-log-host_CN.md)和[六组副本模拟](../../../eval/benchmarks/v20-copy-policy_CN.md)。宽松容量下含追问的 WebSocket 估算仍比原生高 12.74%。真实模型的回读决策、任务质量和费用未测。
+**第十轮**　[日志超限回放](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-log-wire_CN.md)含五条长任务和两条短对照。紧预算下两种传输都送达 137/137 份结果，各有四次回读和一次直接核对。原生 WebSocket 与 HTTP 分别送达 100 和 69 份。五档容量复测均保留首次结果、精确核对和拒收路径。另有[真实 Codex CLI 与 MCP 回环](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-log-host_CN.md)和[六组副本模拟](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-copy-policy_CN.md)。宽松容量下含追问的 WebSocket 估算仍比原生高 12.74%。真实模型的回读决策、任务质量和费用未测。
 
 验收应同时检查首次输出、相同请求重试、成功确认后再次断线、按行及按字面查询、超长行跨页、再取同图与固定项。缺少读取入口、跨任务、禁用轮次、回执不可用、记录变动、并行及截断输出不得获得新的省略权限。若必发内容本身过大，保留拒绝及失败原因，不得为了完成率伪造回读或重跑用户命令。
 
-**第九轮**　Windows 全量离线 1,233 项通过。五条[强制断线任务](../../../eval/benchmarks/v20-tight-wire_CN.md)在紧预算下，原生、第八轮和第九轮分别送完 0、0、4 条。编辑器的后段日志自身超过上限。真实 Codex CLI 连接本机 1 MiB 模拟服务，原生接收 3 个工具结果后失败。已知和未知上限的 CAM 都收齐 11 个结果并完成文字追问。没有重复工具执行。[84 张图的课程检查](../../../eval/benchmarks/v20-endurance_CN.md)在 15 个断线点和 3 次取图下送完 112 次请求。宽松条件下每图按 960 / 520 个 token 估算，桌面图组相对原生分别低 13.14% 和高 2.52%。保留未完成、直接停止和立即回看的反例。模型决策和实际费用待验证。
+**第九轮**　Windows 全量离线 1,233 项通过。五条[强制断线任务](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-tight-wire_CN.md)在紧预算下，原生、第八轮和第九轮分别送完 0、0、4 条。编辑器的后段日志自身超过上限。真实 Codex CLI 连接本机 1 MiB 模拟服务，原生接收 3 个工具结果后失败。已知和未知上限的 CAM 都收齐 11 个结果并完成文字追问。没有重复工具执行。[84 张图的课程检查](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-endurance_CN.md)在 15 个断线点和 3 次取图下送完 112 次请求。宽松条件下每图按 960 / 520 个 token 估算，桌面图组相对原生分别低 13.14% 和高 2.52%。保留未完成、直接停止和立即回看的反例。模型决策和实际费用待验证。
 
-**第八轮**　Windows 全量离线 1,190 项通过。[真实帧编码与本地回环](../../../eval/benchmarks/v20-replay-wire_CN.md)在 512 KiB 模拟目标下让图库从 14/37 走到 37/37，仪表盘反复断线时仍止于 41/44。640 KiB 下三条轨迹均可送完。WS 和 HTTP 交替、失败响应、压缩、原图字节、下一轮副本与选择隔离均有回归。另复跑 260 张图入口。所有上限实验使用合成请求和本地模拟上游，未观察真实模型。[长工具链](../../../eval/benchmarks/v20-text-exit_CN.md)在直接结束和临界日志下仍有退步，不改变单图规则。
+**第八轮**　Windows 全量离线 1,190 项通过。[真实帧编码与本地回环](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-replay-wire_CN.md)在 512 KiB 模拟目标下让图库从 14/37 走到 37/37，仪表盘反复断线时仍止于 41/44。640 KiB 下三条轨迹均可送完。WS 和 HTTP 交替、失败响应、压缩、原图字节、下一轮副本与选择隔离均有回归。另复跑 260 张图入口。所有上限实验使用合成请求和本地模拟上游，未观察真实模型。[长工具链](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-text-exit_CN.md)在直接结束和临界日志下仍有退步，不改变单图规则。
 
-**第七轮**　Windows 全量离线 1,172 项通过。[追问与重连成本](../../../eval/benchmarks/v20-revisit_CN.md)新增 30 条短对话、9 条长任务。模拟 5 MiB 出站上限时，WS 原生、现行、应急省略实验分别完成 3、7、9 条。单独移动商品图库断线位置的结果只算灵敏度检查。上轮追问候选相对原生估算贵 9.36%，追加统一退图后贵 14.86%。WS 主动重连减少时仍有更贵的样例。保持离线，不打开新默认策略。
+**第七轮**　Windows 全量离线 1,172 项通过。[追问与重连成本](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-revisit_CN.md)新增 30 条短对话、9 条长任务。模拟 5 MiB 出站上限时，WS 原生、现行、应急省略实验分别完成 3、7、9 条。单独移动商品图库断线位置的结果只算灵敏度检查。上轮追问候选相对原生估算贵 9.36%，追加统一退图后贵 14.86%。WS 主动重连减少时仍有更贵的样例。保持离线，不打开新默认策略。
 
-**第六轮**　Windows 全量离线 1,149 项通过。[入口、WS 与短追问验证](../../../eval/benchmarks/v20-continuity_CN.md)中，260 张图的合成请求在默认预算下由本地模拟上游收到一次，显式 256 MiB 或全部固定时收到零次。持续增量、断线和每步重放单独检查。9 条长任务、16 条短对话仍为合成估计。暂不追加真机。
+**第六轮**　Windows 全量离线 1,149 项通过。[入口、WS 与短追问验证](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-continuity_CN.md)中，260 张图的合成请求在默认预算下由本地模拟上游收到一次，显式 256 MiB 或全部固定时收到零次。持续增量、断线和每步重放单独检查。9 条长任务、16 条短对话仍为合成估计。暂不追加真机。
 
-**第五轮**　Windows 全量离线 1,136 项通过。[长任务自动化回放](../../../eval/benchmarks/v20-automation_CN.md)增加 18 条长任务和 12 条日常对话。首批 12 条长任务限制完整出站为 5 MiB 时，模拟原生完成 4 条，现行和新候选均完成 12 条。另测实际请求编码、增量和重连。限额为假设，脚本送达不等于模型真实完成。
+**第五轮**　Windows 全量离线 1,136 项通过。[长任务自动化回放](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-automation_CN.md)增加 18 条长任务和 12 条日常对话。首批 12 条长任务限制完整出站为 5 MiB 时，模拟原生完成 4 条，现行和新候选均完成 12 条。另测实际请求编码、增量和重连。限额为假设，脚本送达不等于模型真实完成。
 
-**第四轮**　Windows 全量离线 1,115 项通过。[组合策略](../../../eval/benchmarks/v20-router_CN.md)在同一任务内切换，分别检查首次损失的命中、净增未命中、连续文字段和任务结束后再释放一次的费用。九条项目任务上的追加方案相对原生模拟仍贵 10.73%，命中率低 1.85 个百分点。暂不追加真机。
+**第四轮**　Windows 全量离线 1,115 项通过。[组合策略](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-router_CN.md)在同一任务内切换，分别检查首次损失的命中、净增未命中、连续文字段和任务结束后再释放一次的费用。九条项目任务上的追加方案相对原生模拟仍贵 10.73%，命中率低 1.85 个百分点。暂不追加真机。
 
-**第三轮**　Windows 全量离线 1,095 项通过。[混合任务预测](../../../eval/benchmarks/v20-mixed_CN.md)中，留出长任务主候选比原生模拟合计低 12.57%，但 28 条中有 9 条更贵，命中率低 2.47 个百分点。留出短任务比原生模拟贵 7.42%，命中率低 2.13 个百分点。未达到稳定收益，不增加真机用量，不改变默认策略。
+**第三轮**　Windows 全量离线 1,095 项通过。[混合任务预测](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-mixed_CN.md)中，留出长任务主候选比原生模拟合计低 12.57%，但 28 条中有 9 条更贵，命中率低 2.47 个百分点。留出短任务比原生模拟贵 7.42%，命中率低 2.13 个百分点。未达到稳定收益，不增加真机用量，不改变默认策略。
 
-**第二轮**　Windows 全量离线 1,076 项通过。[保留时机](../../../eval/benchmarks/v20-retention_CN.md)未稳定改善，暂不追加真机用量。[大图容量](../../../eval/benchmarks/v20-capacity_CN.md)以逐步解码验证原件和答案，首先比较是否发完。原生失败不得推定为费用优势，CAM 失败也不能只统计其成功的前几步。
+**第二轮**　Windows 全量离线 1,076 项通过。[保留时机](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-retention_CN.md)未稳定改善，暂不追加真机用量。[大图容量](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-capacity_CN.md)以逐步解码验证原件和答案，首先比较是否发完。原生失败不得推定为费用优势，CAM 失败也不能只统计其成功的前几步。
 
-**首轮**　Windows 全量离线 1,047 项通过。真机只做了[一对 14 轮任务](../../../eval/validation/retrieval/v20-review_CN.md)，两组均完成。候选命中率 89.05%，直连 94.08%。按有记录的用量折算高 33.4%，经济性未通过。第 7 轮 HTTP 429 后首次停止，核对失败记录并预留 0.5 credits 后从同一会话第 8 轮继续。无额外会话或重复答题。文末的旧版离线检查只作起点。
+**首轮**　Windows 全量离线 1,047 项通过。真机只做了[一对 14 轮任务](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/v20-review_CN.md)，两组均完成。候选命中率 89.05%，直连 94.08%。按有记录的用量折算高 33.4%，经济性未通过。第 7 轮 HTTP 429 后首次停止，核对失败记录并预留 0.5 credits 后从同一会话第 8 轮继续。无额外会话或重复答题。文末的旧版离线检查只作起点。
 
 ## 一、先约定什么叫“更好”
 
@@ -103,7 +103,7 @@
 
 **避免重复计费。** 分别汇总两条轨迹中每个响应的互斥计费项。保留、移除、召回是归因标签。跨档差价、多个图片共同影响的后续历史、压缩和重建如果已反映在请求总额中，不再另加一次。若只能观察到原先命中的一部分内容，不能把图片之后的全部 token 都当成新增未命中。
 
-**历史线索。** [2026-12-12 媒体实验](../../../eval/archive/media-cache/policies.md)中，按[逐次记录](../../../eval/archive/media-cache/policies.csv)与各自的全保留组比较，第 4 步达到阈值时四对请求多出 3,536～3,789 个未命中输入 token。第 6 步在压缩后省略则少了 1,547～1,666 个。两组的比较时点不同，每条路径每种策略只重复两次，素材由脚本指定。这只能解释为何要测上述对照，不能证明哪种时机最省钱。
+**历史线索。** [2026-12-12 媒体实验](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/archive/media-cache/policies.md)中，按[逐次记录](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/archive/media-cache/policies.csv)与各自的全保留组比较，第 4 步达到阈值时四对请求多出 3,536～3,789 个未命中输入 token。第 6 步在压缩后省略则少了 1,547～1,666 个。两组的比较时点不同，每条路径每种策略只重复两次，素材由脚本指定。这只能解释为何要测上述对照，不能证明哪种时机最省钱。
 
 <a id="release"></a>
 ## 四、额度与发布决定
@@ -112,7 +112,7 @@
 
 ### 算法冻结后的配对验收
 
-**结果与偏差**　[十轮真机报告](../../../eval/validation/retrieval/v20-pilot_CN.md)记录了两组的实际 Token 用量。原生一次跑完。CAM 自主查回准确的日志行和原图，答完第九题时测试脚本按原 18 次响应保护中断。实际回读比预演多两次工具发现。执行中改用两组合计最多 36 次响应，在原会话仅续接第十轮。两组最终共 34 次响应，合计 2.0853125 credits 等值。回读和交付通过，全程无人干预未通过。以下保留事前计划及停止条件。
+**结果与偏差**　[十轮真机报告](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/v20-pilot_CN.md)记录了两组的实际 Token 用量。原生一次跑完。CAM 自主查回准确的日志行和原图，答完第九题时测试脚本按原 18 次响应保护中断。实际回读比预演多两次工具发现。执行中改用两组合计最多 36 次响应，在原会话仅续接第十轮。两组最终共 34 次响应，合计 2.0853125 credits 等值。回读和交付通过，全程无人干预未通过。以下保留事前计划及停止条件。
 
 冻结构建 `1343c5a484b3`。只比较原生 Codex 直连和加载该构建与 MCP 的 Codex 各一个新会话。使用相同的 CLI、标准速度、`gpt-6.2-sol`、`medium`、指令、合成素材和工具。记录实际模型和推理档位，不用旧版固定为 `low` 的订单脚本替代。两组按默认容量工作，不压低上限，不人为清空缓存。
 
@@ -121,7 +121,7 @@
 1. 先用本地模拟上游核实宿主实际工具格式和可见性。确认旧图与测量记录可以进入历史，测量原文未被客户端截短，且目标行不在摘录中。若宿主把命令包装成无法验证的形式，先停在离线阶段。
 2. 先跑 CAM 组，检查实际出站是否已省略目标图和目标行。单独核对模型发起的 `cam_read_log`、`cam_view_image`、返回原文、原始像素及最后答案。未触发省略、答案提前出现在笔记中、工具未调用、回答错误分别记录。不得以猜对或已经可见计为自主回读成功。原生组可直接使用完整历史。两组均记录人工干预、额外请求和完整交付情况。
 3. 按每次已上报响应核对总输入、其中缓存读、输出与主机会话累计值。输出包括已计入的推理用量，不重复相加。按同一任务完整运行核算包含回读在内的总费用。若未完成、发生缺报或重试无法对账，只报已知用量及失败原因，不给节省率。订阅实际扣额仅在能独立核实时报告。
-4. 根据[上次配对](../../../eval/validation/retrieval/v20-review_CN.md)和本轮离线请求量，预估两组合计 28–44 万输入，其中未命中约 2.6–5.4 万，输出约 2,000–6,000。按 [Codex Standard 单价](https://learn.chatgpt.com/docs/pricing#token-rates)（2026-12-21）每百万未命中输入、缓存读取、输出分别为 50、2.5、250 credits，约 2.44–5.17 credits 等值。这是预算区间，未测真实推理消耗。
+4. 根据[上次配对](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/v20-review_CN.md)和本轮离线请求量，预估两组合计 28–44 万输入，其中未命中约 2.6–5.4 万，输出约 2,000–6,000。按 [Codex Standard 单价](https://learn.chatgpt.com/docs/pricing#token-rates)（2026-12-21）每百万未命中输入、缓存读取、输出分别为 50、2.5、250 credits，约 2.44–5.17 credits 等值。这是预算区间，未测真实推理消耗。
 5. 每组按 3 credits 等值、25 万输入、3,500 输出、18 次响应中先到者停止，两组合计以 6 credits 等值为停止线。按可见回执检查，已发出的请求可能越线。遇到限流、意外重试、无法对账或缺少必要的回读条件停止，不自动重跑。保留失败记录。每组结束后归档临时任务。
 
 **后续复测**　原始脚本在第九轮触发保护的记录保留。已在 [CLI 离线回环](../../../spike/transport/v20-pilot-host.ts)中加入两次查找工具的步骤，复现 19 和 15 次响应。后续运行的[测试计量器](../../../spike/src/eval-v20-pilot-meter.ts)在原 36 次总量内预分配 20 和 16 次，两组费用与输入输出限制不变。只做了离线复验，不能将本次结果改记为一次自动完成。
@@ -150,6 +150,6 @@ node --test --test-concurrency=1 spike/src/claude-cache.test.ts spike/src/claude
 node --test --test-concurrency=1 spike/src/visual-antigravity-wire.test.ts spike/src/visual-antigravity-rewrite.test.ts spike/src/sdk.test.ts spike/src/sdk-protocol.test.ts spike/src/sdk-tool.test.ts
 ```
 
-- [三对订单记录](../../../eval/validation/retrieval/cache.json)中，第 2～5 批共 12 次请求有 3 次零命中，其余仍有部分命中。不能把每次省略都算成完全未命中。
+- [三对订单记录](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/cache.json)中，第 2～5 批共 12 次请求有 3 次零命中，其余仍有部分命中。不能把每次省略都算成完全未命中。
 - 调用 [words.ts](../../../plugin/src/core/words.ts) 统计现有中文特征说明、自动选图说明与独立的批量短说明，分别为 1,893、571、584 个字符，英文分别为 5,519、1,759、1,605。各路径注入时点不同，不能把字符数当作首次输入 token 或费用。
 - 用 [notes.ts](../../../plugin/src/core/notes.ts) 解析改稿案例的五条合成评价，索引保留五条。当前 `compactLine` 只展示后三条，第二条关于眼睛的评价未显示。该检查没有测模型能否从宿主保留的其他消息恢复这句话。

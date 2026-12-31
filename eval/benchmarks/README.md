@@ -2,7 +2,7 @@
 
 [简体中文](README_CN.md) · [Evaluation index](../README.md)
 
-This directory defines how to run a formal comparison. Cases in `eval/validation/` describe earlier builds. A release can ship with regression checks alone. The [v0.20 archive](../archive/README.md#v020) groups the screenshot retention, replay and retrieval trials by topic. The reports remain at their original paths.
+This directory defines how to run a formal comparison. Current reports focus on real long-running multimodal sessions—see the [evaluation index](../README.md). A release can ship with regression checks alone. Earlier synthetic benchmarks and historical trials remain archived in Git tag [`v0.24.0`](https://github.com/chipfighter/context-attachment-manager/tree/v0.24.0/eval).
 
 ## Choose the smallest test that answers the question
 

@@ -143,7 +143,7 @@ La compactación del propio agente, y el borrado de resultados antiguos de herra
 
 ## Resultados
 
-En la [prueba con Codex](eval/README.md), le pedimos que buscara pedidos concretos en el mismo conjunto de capturas de pantalla muy parecidas, con y sin CAM. Con CAM se usaron menos tokens de entrada en total, pero más tokens de entrada sin caché. Estos datos no demuestran que se ahorre dinero.
+En la [comparativa de sesiones largas reales de Codex](eval/codex-long-sessions.md), Codex sin CAM necesitó 21 solicitudes y 8 min 13 s en una revisión de vídeo, frente a 5 solicitudes y 1 min 45 s con CAM (−75,6 % de tokens de entrada). En otra sesión ramificada de gran tamaño, Codex nativo falló 5 veces durante la compactación automática sin dar respuesta final, mientras que CAM terminó en ~126 s y recuperó el original y dos vistas previas byte a byte. En 3.773 respuestas medidas de ambos proyectos, la tasa ponderada de aciertos de caché fue del 97,71 %. Consulta el [índice de evaluaciones](eval/README.md) para ver detalles y límites.
 
 <a name="faq"></a>
 
