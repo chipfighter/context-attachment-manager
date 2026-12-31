@@ -5,7 +5,7 @@ import type { Readable, Writable } from "node:stream";
 import { workerData, type MessagePort } from "node:worker_threads";
 
 type Config = { shell: string; cwd: string; env: Record<string, string | undefined>; maxBytes: number; port: MessagePort };
-type Request = { line: string; signal: Int32Array };
+type Request = { line?: string; stop?: boolean; signal: Int32Array };
 type Pending = {
   signal: Int32Array;
   resolve: (reply: { ok: boolean; data?: ArrayBuffer }) => void;
@@ -117,8 +117,32 @@ function ensureChild() {
   return proc;
 }
 
-port.on("message", ({ line, signal }: Request) => {
+port.on("message", ({ line, stop, signal }: Request) => {
   clearIdle();
+  if (stop) {
+    const done = () => {
+      Atomics.store(signal, 0, 1);
+      Atomics.notify(signal, 0);
+    };
+    const proc = child;
+    if (!proc || proc.exitCode !== null) {
+      stopChild();
+      done();
+      return;
+    }
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(guard);
+      done();
+    };
+    const guard = setTimeout(finish, 1500);
+    guard.unref();
+    proc.once("close", finish);
+    stopChild();
+    return;
+  }
   const reply = (res: { ok: boolean; data?: ArrayBuffer }) => {
     if (res.data) port.postMessage(res, [res.data]);
     else port.postMessage(res);
@@ -128,7 +152,7 @@ port.on("message", ({ line, signal }: Request) => {
   try {
     const proc = ensureChild();
     pending = { signal, resolve: reply };
-    proc.stdin.write(line, "ascii");
+    proc.stdin.write(line!, "ascii");
   } catch {
     stopChild();
     reply({ ok: false });

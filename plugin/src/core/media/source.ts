@@ -76,10 +76,17 @@ let readerWorker: { worker: Worker; port: MessagePort; key: string; warm: boolea
 const readerSignal = new Int32Array(new SharedArrayBuffer(4));
 let exitHookInstalled = false;
 
-function stopReaderWorker() {
+function stopReaderWorker(waitForChild = false) {
   if (!readerWorker) return;
   const old = readerWorker;
   readerWorker = null;
+  if (waitForChild) {
+    try {
+      Atomics.store(readerSignal, 0, 0);
+      old.port.postMessage({ stop: true, signal: readerSignal });
+      Atomics.wait(readerSignal, 0, 0, 2_000);
+    } catch {}
+  }
   try { old.port.close(); } catch {}
   void old.worker.terminate();
 }
@@ -88,10 +95,10 @@ function getReaderWorker() {
   const cfg = windowsShell();
   const key = `${cfg.shell}\0${cfg.cwd}\0${cfg.env.TMP ?? ""}\0${cfg.env.TEMP ?? ""}`;
   if (readerWorker && readerWorker.key === key) return readerWorker;
-  stopReaderWorker();
+  stopReaderWorker(true);
   if (!exitHookInstalled) {
     exitHookInstalled = true;
-    process.once("beforeExit", stopReaderWorker);
+    process.once("beforeExit", () => stopReaderWorker(true));
   }
   const { port1, port2 } = new MessageChannel();
   port1.unref();
