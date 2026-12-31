@@ -8,8 +8,7 @@ Node.js 24+。完整离线回归包括根目录的 `test/` 用例和 `spike/` �
 
 ```sh
 node --test --test-concurrency=1 "test/*.test.mjs"
-cd spike
-node --test --test-concurrency=1
+node spike/scripts/run-unit-tests.mjs
 ```
 
 从仓库根目录可用 `node --test spike/src/layers.test.ts spike/src/contract.test.ts` 选择单项，也可运行以下命令检查导航和严格类型。第二条使用 [SDK 开发依赖](../sdk/package.json)中的 TypeScript 与 Node 声明，运行前先确认已安装。
@@ -23,9 +22,9 @@ node sdk/node_modules/typescript/bin/tsc --project spike/tsconfig.json --typeRoo
 | --- | --- |
 | [src/](src/) | `*.test.ts` 是回归用例。共用夹具、宿主探针与提示词自测也在这里。只运行所需入口，不能把所有 `.ts` 当成离线测试。 |
 | [transport/](transport/) | Codex 与媒体传输测试夹具及本地回环工具。 |
-| [scripts/](scripts/) | [面板预览](scripts/panel-dev.ts)和[自测任务归档](scripts/archive-test-threads.ts)。 |
+| [scripts/](scripts/) | [单元测试入口](scripts/run-unit-tests.mjs)、[面板预览](scripts/panel-dev.ts)和[自测任务归档](scripts/archive-test-threads.ts)。 |
 
-`src/*.test.ts` 会漏掉 `transport/` 下的测试。完整回归用上面的递归命令。改 SDK 分发时另在 [sdk](../sdk/) 安装开发依赖并运行 `npm run test:pack`。安装和升级另有[插件冒烟测试](src/plugin-smoke.ts)与[安装脚本冒烟测试](src/scripts-smoke.ts)，依赖外部 CLI 和环境，不能用单元测试代替。
+`src/*.test.ts` 会漏掉 `transport/` 下的测试。完整回归用上面的 `run-unit-tests.mjs`（Windows 上自动将普通单测并行、引擎生命周期与耗时敏感用例串行；macOS/Linux 直接递归执行）。改 SDK 分发时另在 [sdk](../sdk/) 安装开发依赖并运行 `npm run test:pack`。安装和升级另有[插件冒烟测试](src/plugin-smoke.ts)与[安装脚本冒烟测试](src/scripts-smoke.ts)，依赖外部 CLI 和环境，不能用单元测试代替。
 
 排查并发卡顿时，用[代理隔离测试](src/codex-http-isolation.test.ts)暂停一条会话的历史读取。另一条会话和健康检查必须在解除暂停前完成。再检查流式失败、手动排除、上传取消、413 拒绝和成功回执。测试只启动本机模拟上游。
 
@@ -78,7 +77,7 @@ node --test --test-concurrency=1 "spike/src/media-*.test.ts"
 node --test --test-concurrency=1 "spike/src/*antigravity*.test.ts" spike/src/platforms.test.ts
 ```
 
-需要 FFmpeg、FFprobe 与无头浏览器检查时，可按需设置 `CAM_TEST_VIDEO=1`、`CAM_TEST_VIDEO_PANEL=1` 或在 Windows 上设置 `CAM_TEST_ASTRA_VOICE=1`。
+需要 FFmpeg、FFprobe 与无头浏览器检查时，可按需设置 `CAM_TEST_VIDEO=1` 或 `CAM_TEST_VIDEO_PANEL=1`。
 
 ### 本机项目协作
 
@@ -109,7 +108,7 @@ node spike/src/project-claude-probe.ts
 
 [Codex 选稿](src/review-codex-probe.ts)默认依次测中英文，在独立目录检查跨会话取回、改选和无关提问。[Claude Code 选稿](src/review-claude-probe.ts)可改用 `--lang en`，检查新会话收到的摘要和指定原图。两者均模拟身份信息。媒体测试需分开核对文件、工具结果和发往上游的请求。例如 Claude Code 保存了本机 WAV，模拟上游只收到文字引用。[Antigravity 音频回放](src/project-ag-replay.test.ts)另查请求中实际附带的音频。
 
-Codex 与 Antigravity 的 `--online` 会使用真实订阅额度。Antigravity 的 `--preflight` 也涉及真实登录和服务发现。两者均不属于离线回归。
+Codex 的 `--online` 会使用真实订阅额度，不属于离线回归。
 
 在线选稿脚本只接受 Windows 上**独立、已登录、仅用于这项测试**的 Codex 配置目录。将其绝对路径写入 `CAM_REVIEW_CODEX_HOME`，保持日常 `CODEX_HOME` 不变。确认使用订阅额度并关闭自动充值后，运行 `node spike/src/review-codex-probe.ts --online zh` 或 `--online en`。脚本拒绝日常目录、活动会话和陌生归档。每种语言新建四个测试会话，最多发出 14 次模型请求，结果留在 Git 忽略的 `local/review-live-codex`。未完成归档、缺少签收、选错图或取回额外图片均计为失败。
 

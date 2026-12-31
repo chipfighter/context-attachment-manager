@@ -230,7 +230,7 @@ HTTP、完整 WebSocket 请求和 MCP 回听共用[主任务身份检查](../plu
 
 [来源](../plugin/src/core/media/source.ts)固定物理项目，Windows 通过[本机句柄](../plugin/src/core/media/windows-reader.ts)逐级打开相对路径，核对真实路径、卷、文件身份及链接数，拒绝共享写入。优先使用系统盘标准安装位置的 PowerShell 7 编译同一读取器。该位置没有安装时使用 Windows PowerShell。两者均不从 PATH 查找，编译或读取失败时停止本次读取。仅在明确读取当前文件时走此路径。[WAV](../plugin/src/core/media/wav.ts)按 PCM 采样帧解析半开区间，整份安全原件保留字节，非必要块不随片段发送。内部保存的整份原件仍可能含原文件元数据。
 
-[版本库](../plugin/src/core/media/store.ts)使用[独立 SQLite 数据库](../plugin/src/core/media/database.ts)，按授权、主任务和历史分支隔离。读取不持有写锁。新内容、版本、组内出现和回执在一次事务内发布。内容按摘要去重，连续 A → B → A 对应三个修订和两份内容。版本和回执都校验其对应记录，旧版缺失时不打开现路径补位。清理先单独提交撤权，再删除记录。原件配额与请求发送窗口互相独立。[跨媒体图片视图实验](../spike/src/media-images.ts)只从既有请求索引派生，不写入音频库。
+[版本库](../plugin/src/core/media/store.ts)使用[独立 SQLite 数据库](../plugin/src/core/media/database.ts)，按授权、主任务和历史分支隔离。读取不持有写锁。新内容、版本、组内出现和回执在一次事务内发布。内容按摘要去重，连续 A → B → A 对应三个修订和两份内容。版本和回执都校验其对应记录，旧版缺失时不打开现路径补位。清理先单独提交撤权，再删除记录。原件配额与请求发送窗口互相独立。
 
 ### 受控试听的实际发送
 
