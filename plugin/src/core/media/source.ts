@@ -1,17 +1,19 @@
 // A pin identifies the directory already chosen by the user. It conveys no
 // authority by itself. Only the trusted grant store may supply one to a read.
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readlinkSync,
   readSync, realpathSync, statfsSync, type BigIntStats } from "node:fs";
 import { join, parse, sep } from "node:path";
+import { MessageChannel, receiveMessageOnPort, Worker, type MessagePort } from "node:worker_threads";
 import { inspectWav } from "./wav.ts";
 import { windowsReader } from "./windows-reader.ts";
 
 export type ProjectRoot = Readonly<{ path: string; dev: string; ino: string; born: string }>;
 const windows = process.platform === "win32";
 const MAX = 64 * 1024 * 1024;
+const SMALL_SNAPSHOT_MAX = 4 * 1024 * 1024;
 
 function check(ok: unknown): asserts ok {
   if (!ok) throw Error("Project WAV unavailable or changed");
@@ -45,7 +47,7 @@ function expected(root: ProjectRoot) {
 
 // Keep script text fixed. Pass names as data, use only system PowerShell,
 // and never substitute a path-only read if system policy blocks Add-Type.
-function windowsCommand(path: string, pin?: string, file?: string, inbox?: string, revision?: string) {
+function windowsShell() {
   const { SystemRoot, TMP, TEMP } = process.env;
   check(SystemRoot && /^[A-Za-z]:[\\/]/.test(SystemRoot));
   const cwd = join(SystemRoot, "System32");
@@ -56,20 +58,74 @@ function windowsCommand(path: string, pin?: string, file?: string, inbox?: strin
   const installed = lstatSync(pwsh, { throwIfNoEntry: false });
   if (installed) check(installed.isFile() && realpathSync.native(pwsh).toLowerCase() === pwsh.toLowerCase());
   const shell = installed ? pwsh : join(cwd, "WindowsPowerShell", "v1.0", "powershell.exe");
+  return { shell, cwd, env: { SystemRoot, TMP, TEMP, CAM_READER: windowsReader } };
+}
+
+function windowsCommand(path: string, pin?: string, file?: string, inbox?: string, revision?: string) {
+  const { shell, cwd, env: base } = windowsShell();
   const command = "$ErrorActionPreference='Stop'\nAdd-Type -TypeDefinition $env:CAM_READER\n" +
     (revision ? "[ProjectWav]::Capture($env:CAM_ROOT, $env:CAM_PIN, $env:CAM_WAV, $env:CAM_INBOX, $env:CAM_REVISION)"
       : "[ProjectWav]::Run($env:CAM_ROOT, $env:CAM_PIN, $env:CAM_WAV)");
   const args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command];
-  const env = { SystemRoot, TMP, TEMP, CAM_ROOT: path, CAM_PIN: pin, CAM_WAV: file, CAM_READER: windowsReader,
-    CAM_INBOX: inbox, CAM_REVISION: revision };
+  const env = { ...base, CAM_ROOT: path, CAM_PIN: pin, CAM_WAV: file, CAM_INBOX: inbox, CAM_REVISION: revision };
   return { shell, args, cwd, env };
 }
 
-function windowsSource(path: string, pin?: string, file?: string) {
-  const { shell, args, cwd, env } = windowsCommand(path, pin, file);
-  return execFileSync(shell, args, {
-    cwd, env, windowsHide: true, timeout: 15000, maxBuffer: MAX, stdio: ["ignore", "pipe", "ignore"],
+const workerUrl = new URL("./windows-worker.ts", import.meta.url);
+let readerWorker: { worker: Worker; port: MessagePort; key: string; warm: boolean } | null = null;
+const readerSignal = new Int32Array(new SharedArrayBuffer(4));
+let exitHookInstalled = false;
+
+function stopReaderWorker() {
+  if (!readerWorker) return;
+  const old = readerWorker;
+  readerWorker = null;
+  try { old.port.close(); } catch {}
+  void old.worker.terminate();
+}
+
+function getReaderWorker() {
+  const cfg = windowsShell();
+  const key = `${cfg.shell}\0${cfg.cwd}\0${cfg.env.TMP ?? ""}\0${cfg.env.TEMP ?? ""}`;
+  if (readerWorker && readerWorker.key === key) return readerWorker;
+  stopReaderWorker();
+  if (!exitHookInstalled) {
+    exitHookInstalled = true;
+    process.once("beforeExit", stopReaderWorker);
+  }
+  const { port1, port2 } = new MessageChannel();
+  port1.unref();
+  const worker = new Worker(workerUrl, {
+    execArgv: [],
+    workerData: { ...cfg, maxBytes: MAX, port: port2 },
+    transferList: [port2],
   });
+  worker.unref();
+  worker.once("exit", () => { if (readerWorker?.worker === worker) readerWorker = null; });
+  readerWorker = { worker, port: port1, key, warm: false };
+  return readerWorker;
+}
+
+const encodeField = (value?: string) => value ? Buffer.from(value, "utf8").toString("base64") : "-";
+
+function windowsSource(path: string, pin?: string, file?: string, inbox?: string, revision?: string): Buffer {
+  const entry = getReaderWorker();
+  const { port } = entry;
+  const line = [path, pin, file, inbox, revision].map(encodeField).join(" ") + "\n";
+  // Drain any stale message before issuing a new synchronous request.
+  while (receiveMessageOnPort(port)) {}
+  Atomics.store(readerSignal, 0, 0);
+  port.postMessage({ line, signal: readerSignal });
+  // Allow extra time for the one-time PowerShell + Add-Type startup under CPU load.
+  const waited = Atomics.wait(readerSignal, 0, 0, entry.warm ? 15_000 : 30_000);
+  if (waited === "timed-out") {
+    stopReaderWorker();
+    throw Error("Project WAV unavailable or changed");
+  }
+  const msg = receiveMessageOnPort(port) as { message?: { ok: boolean; data?: ArrayBuffer } } | undefined;
+  entry.warm = true;
+  check(msg?.message?.ok && msg.message.data);
+  return Buffer.from(msg.message.data);
 }
 
 export function pinProject(work: string): ProjectRoot {
@@ -235,22 +291,28 @@ async function* streamSnapshot(root: ProjectRoot, name: string, inbox: ProjectRo
     check(version(verify(), MAX_BLOB_BYTES) === stamp);
     if (windows) {
       const revision = [id(before), before.size, before.mtimeNs].join(":");
-      const { shell, args, cwd, env } = windowsCommand(root.path, expected(root), name,
-        inbox && expected(inbox), revision);
-      const child = spawn(shell, args, { cwd, env, windowsHide: true, timeout: 300000, stdio: ["ignore", "pipe", "ignore"] });
-      const complete = new Promise<boolean>(resolve => {
-        child.once("error", () => resolve(false));
-        child.once("close", code => resolve(code === 0));
-      });
-      try {
-        let bytes = 0;
-        for await (const chunk of child.stdout) {
-          bytes += chunk.length;
-          check(bytes <= Number(before.size));
-          yield chunk as Buffer;
-        }
-        check(await complete && bytes === Number(before.size));
-      } finally { if (child.exitCode === null) child.kill(); }
+      if (before.size <= BigInt(SMALL_SNAPSHOT_MAX)) {
+        const data = windowsSource(root.path, expected(root), name, inbox && expected(inbox), revision);
+        check(data.length === Number(before.size));
+        yield data;
+      } else {
+        const { shell, args, cwd, env } = windowsCommand(root.path, expected(root), name,
+          inbox && expected(inbox), revision);
+        const child = spawn(shell, args, { cwd, env, windowsHide: true, timeout: 300000, stdio: ["ignore", "pipe", "ignore"] });
+        const complete = new Promise<boolean>(resolve => {
+          child.once("error", () => resolve(false));
+          child.once("close", code => resolve(code === 0));
+        });
+        try {
+          let bytes = 0;
+          for await (const chunk of child.stdout) {
+            bytes += chunk.length;
+            check(bytes <= Number(before.size));
+            yield chunk as Buffer;
+          }
+          check(await complete && bytes === Number(before.size));
+        } finally { if (child.exitCode === null) child.kill(); }
+      }
     } else {
       yield* posixSnapshot(root, inbox, join(inbox?.path ?? root.path, name), name, stamp, Number(before.size));
     }

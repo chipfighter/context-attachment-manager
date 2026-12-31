@@ -48,8 +48,8 @@ jobs:
       - name: Root regression tests
         # Manual release verification can check out a tag from before this suite.
         if: ${{ github.event_name != 'workflow_dispatch' || !inputs.commit || hashFiles('test/*.test.mjs') != '' }}
-        # Keep the large history fixtures and local engines from competing for memory.
-        run: node --test --test-concurrency=1 "test/*.test.mjs"
+        # Keep memory bounded while utilizing two workers across isolated fixtures.
+        run: node --test --test-concurrency=2 "test/*.test.mjs"
       - name: Build and install the SDK in an isolated consumer
         working-directory: sdk
         run: |
