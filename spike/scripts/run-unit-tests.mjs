@@ -1,7 +1,8 @@
-// Run all spike unit tests. On Windows, run parallel-safe tests concurrently
-// first (interleaved so PowerShell-heavy media/project tests do not pile up on
-// every worker at once), then run engine-lifecycle and timing-sensitive tests
-// serially so bounded startup timeouts stay reliable.
+// Run all spike unit tests across platforms.
+// - macOS/Linux: utilize all available vCPUs (Node defaults to cores - 1).
+// - Windows: run parallel-safe suites interleaved at up to 4-way concurrency,
+//   run engine-lifecycle suites at 2-way concurrency (they use disjoint port
+//   ranges in proxy-test-ports.ts), and keep proxy-perf.test.ts isolated.
 import { spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { availableParallelism } from "node:os";
@@ -10,9 +11,8 @@ import { fileURLToPath } from "node:url";
 
 const spikeDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-// Tests that spawn detached engines, verify tight process-lifecycle deadlines,
-// exercise WMI startup, or assert wall-clock performance margins.
-const windowsSerial = new Set([
+// Tests that spawn detached engines or check tight process-lifecycle deadlines.
+const windowsBounded = new Set([
   "src/engine.test.ts",
   "src/engine-guard.test.ts",
   "src/engine-scope.test.ts",
@@ -20,9 +20,12 @@ const windowsSerial = new Set([
   "src/plugin-server.test.ts",
   "src/plugin-server-lifetime.test.ts",
   "src/proxy-http.test.ts",
-  "src/proxy-perf.test.ts",
   "src/proxy-recovery.test.ts",
-  "src/wmi-start.test.ts",
+]);
+
+// Wall-clock performance test kept strictly isolated on Windows.
+const windowsIsolated = new Set([
+  "src/proxy-perf.test.ts",
 ]);
 
 function run(args) {
@@ -35,8 +38,7 @@ function run(args) {
 }
 
 // Split the sorted list into `lanes` contiguous slices and deal round-robin so
-// alphabetically adjacent PowerShell-heavy suites (e.g. media-*, project-*) run
-// alongside fast in-process suites instead of piling onto every worker at once.
+// alphabetically adjacent heavy suites run alongside fast in-process suites.
 function interleave(items, lanes) {
   const size = Math.ceil(items.length / lanes);
   const out = [];
@@ -49,8 +51,9 @@ function interleave(items, lanes) {
   return out;
 }
 
+const cores = Math.max(2, availableParallelism());
 if (process.platform !== "win32") {
-  run([]);
+  run([`--test-concurrency=${cores}`]);
   process.exit(0);
 }
 
@@ -60,10 +63,11 @@ const files = readdirSync(spikeDir, { recursive: true, encoding: "utf8" })
   .map((entry) => posix.normalize(entry))
   .sort();
 
-const parallel = files.filter((file) => !windowsSerial.has(file));
-const serial = files.filter((file) => windowsSerial.has(file));
+const parallel = files.filter((file) => !windowsBounded.has(file) && !windowsIsolated.has(file));
+const bounded = files.filter((file) => windowsBounded.has(file));
+const isolated = files.filter((file) => windowsIsolated.has(file));
 
-const concurrency = Math.max(2, Math.min(4, availableParallelism()));
+const concurrency = Math.min(4, cores);
 const scheduled = interleave(parallel, concurrency);
 
 console.log(`[unit-tests] Windows parallel batch: ${scheduled.length} files (concurrency=${concurrency})`);
@@ -71,7 +75,12 @@ if (scheduled.length > 0) {
   run([`--test-concurrency=${concurrency}`, ...scheduled]);
 }
 
-console.log(`[unit-tests] Windows serial batch: ${serial.length} files (concurrency=1)`);
-if (serial.length > 0) {
-  run(["--test-concurrency=1", ...serial]);
+console.log(`[unit-tests] Windows engine batch: ${bounded.length} files (concurrency=2)`);
+if (bounded.length > 0) {
+  run(["--test-concurrency=2", ...bounded]);
+}
+
+console.log(`[unit-tests] Windows isolated batch: ${isolated.length} files (concurrency=1)`);
+if (isolated.length > 0) {
+  run(["--test-concurrency=1", ...isolated]);
 }

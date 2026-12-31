@@ -96,9 +96,14 @@ public static class ProjectWav {
         return info;
     }
 
-    static byte[] Read(SafeFileHandle handle, string path, uint volume) {
-        Info before = Inspect(handle, path, false);
+    static byte[] ReadBytes(SafeFileHandle handle, string path, uint volume, bool snapshot, string expectedFile) {
+        Info before = Inspect(handle, path, false, snapshot);
         Check(before.Volume == volume);
+        if (snapshot) {
+            Check(before.Id + ":" + before.Size + ":" +
+                ((before.Modified - 116444736000000000L) * 100L) == expectedFile);
+            Check(before.Size <= 4194304u);
+        }
         byte[] data = new byte[before.Size];
         using (var file = new FileStream(handle, FileAccess.Read)) {
             int offset = 0;
@@ -108,7 +113,7 @@ public static class ProjectWav {
                 offset += n;
             }
             Check(file.ReadByte() == -1);
-            Info after = Inspect(handle, path, false);
+            Info after = Inspect(handle, path, false, snapshot);
             Check(before.Id == after.Id && before.Modified == after.Modified && before.Size == after.Size);
         }
         return data;
@@ -132,7 +137,7 @@ public static class ProjectWav {
         }
     }
 
-    public static void Capture(string root, string expectedId, string relative, string inbox, string expectedFile) {
+    static byte[] Execute(string root, string expectedId, string relative, string inbox, string expectedFile, bool streamOut) {
         var drive = new DriveInfo(root.Substring(0, 3));
         // BY_HANDLE_FILE_INFORMATION's 64-bit file ID is insufficient on ReFS.
         Check(drive.DriveType == DriveType.Fixed && drive.DriveFormat == "NTFS");
@@ -149,8 +154,9 @@ public static class ProjectWav {
             }
             string id = Inspect(chain.Peek(), root, true).Id;
             if (String.IsNullOrEmpty(relative)) {
-                Console.Write(id);
-                return;
+                byte[] keyBytes = Encoding.ASCII.GetBytes(id);
+                if (streamOut) { Console.OpenStandardOutput().Write(keyBytes, 0, keyBytes.Length); return null; }
+                return keyBytes;
             }
 
             Check(id == expectedId);
@@ -160,9 +166,10 @@ public static class ProjectWav {
                     chain.Push(Child(chain.Peek(), "CAM-Inbox", true));
                     Check(Inspect(chain.Peek(), path, true).Id == inbox);
                 }
-                using (var capture = Child(chain.Peek(), relative, false))
-                    Stream(capture, Path.Combine(path, relative), volume, expectedFile);
-                return;
+                using (var capture = Child(chain.Peek(), relative, false)) {
+                    if (streamOut) { Stream(capture, Path.Combine(path, relative), volume, expectedFile); return null; }
+                    return ReadBytes(capture, Path.Combine(path, relative), volume, true, expectedFile);
+                }
             }
             string[] parts = relative.Split('\\');
             for (int i = 0; i < parts.Length - 1; ++i) {
@@ -171,11 +178,51 @@ public static class ProjectWav {
                 Check(Inspect(chain.Peek(), path, true).Volume == volume);
             }
             using (var file = Child(chain.Peek(), parts[parts.Length - 1], false)) {
-                byte[] bytes = Read(file, Path.Combine(root, relative), volume);
-                Console.OpenStandardOutput().Write(bytes, 0, bytes.Length);
+                byte[] bytes = ReadBytes(file, Path.Combine(root, relative), volume, false, null);
+                if (streamOut) { Console.OpenStandardOutput().Write(bytes, 0, bytes.Length); return null; }
+                return bytes;
             }
         } finally {
             while (chain.Count > 0) chain.Pop().Dispose();
+        }
+    }
+
+    public static void Capture(string root, string expectedId, string relative, string inbox, string expectedFile) {
+        Execute(root, expectedId, relative, inbox, expectedFile, true);
+    }
+
+    static string Decode(string token) {
+        return token == "-" ? null : Encoding.UTF8.GetString(Convert.FromBase64String(token));
+    }
+
+    // Reuse the compiled in-memory class across requests. Every request opens fresh
+    // handles from the volume root and releases them in finally.
+    public static void Loop() {
+        var reader = new StreamReader(Console.OpenStandardInput(), Encoding.ASCII);
+        var output = Console.OpenStandardOutput();
+        var header = new byte[5];
+        string line;
+        while ((line = reader.ReadLine()) != null) {
+            if (line.Length == 0) continue;
+            byte[] payload = null;
+            bool ok = false;
+            try {
+                string[] f = line.Split(' ');
+                Check(f.Length == 5);
+                payload = Execute(Decode(f[0]), Decode(f[1]), Decode(f[2]), Decode(f[3]), Decode(f[4]), false);
+                ok = payload != null;
+            } catch {
+                ok = false;
+            }
+            header[0] = ok ? (byte)1 : (byte)0;
+            uint len = ok ? (uint)payload.Length : 0u;
+            header[1] = (byte)(len & 0xff);
+            header[2] = (byte)((len >> 8) & 0xff);
+            header[3] = (byte)((len >> 16) & 0xff);
+            header[4] = (byte)((len >> 24) & 0xff);
+            output.Write(header, 0, 5);
+            if (ok && payload.Length > 0) output.Write(payload, 0, payload.Length);
+            output.Flush();
         }
     }
 }

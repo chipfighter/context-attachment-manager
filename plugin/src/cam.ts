@@ -220,6 +220,19 @@ async function main(): Promise<void> {
   const port = Number(process.argv.includes("--port") ? process.argv[process.argv.indexOf("--port") + 1] : process.env.CAM_ENGINE_PORT ?? DEFAULT_PORT);
 
   if (command === "stats") return stats(process.argv.slice(3));
+  // v0.11 (user 2026-11-02: an AI reading this repository installs for the platform it runs in, and never the wrong
+  // one): which platform this shell runs in (platforms.ts), and what to run next.
+  if (command === "detect") {
+    const found = detectPlatform();
+    const next = !found.platform ? (found.matches.includes("codebuddy") ? `CodeBuddy's agent, without WorkBuddy's marks. In WorkBuddy: node "${join(import.meta.dirname, "cam.ts")}" connect workbuddy --apply. The CodeBuddy CLI on its own has no adapter yet; ask the user which it is.` : "Not sure which agent this is: ask the user, then follow that agent's section of INSTALL.md.")
+      : found.platform === "codex" ? "Follow the Codex section of INSTALL.md."
+      : found.platform === "claude" ? "Follow the Claude Desktop section of INSTALL.md."
+      : found.platform === "dsh" ? `dsh plugin --profile ${process.env.DSH_PROFILE || "<your profile>"} add "${join(import.meta.dirname, "adapters", "dsh")}"`
+      : found.platform === "hermes" ? `Copy "${join(import.meta.dirname, "adapters", "hermes")}" to "${join(process.env.HERMES_HOME || join(homedir(), ".hermes"), "plugins", "context-attachment-manager")}", then run: hermes plugins enable context-attachment-manager`
+      : `node "${join(import.meta.dirname, "cam.ts")}" connect ${found.platform} --apply`;
+    console.log(JSON.stringify({ command, platform: found.platform, matches: found.matches, next }, null, 2));
+    return;
+  }
   if (command === "project") {
     const { projectControl } = await import("./project-control.ts");
     return projectControl(process.argv.slice(3), dataDir(), lang);
@@ -341,19 +354,6 @@ async function main(): Promise<void> {
       language: { speaks: currentLang(), codexSetting: codexUiLocale(), panelReport: storedLang() },
       dataDir: dataDir(),
     }, null, 2));
-    return;
-  }
-  // v0.11 (user 2026-11-02: an AI reading this repository installs for the platform it runs in, and never the wrong
-  // one): which platform this shell runs in (platforms.ts), and what to run next.
-  if (command === "detect") {
-    const found = detectPlatform();
-    const next = !found.platform ? (found.matches.includes("codebuddy") ? `CodeBuddy's agent, without WorkBuddy's marks. In WorkBuddy: node "${join(import.meta.dirname, "cam.ts")}" connect workbuddy --apply. The CodeBuddy CLI on its own has no adapter yet; ask the user which it is.` : "Not sure which agent this is: ask the user, then follow that agent's section of INSTALL.md.")
-      : found.platform === "codex" ? "Follow the Codex section of INSTALL.md."
-      : found.platform === "claude" ? "Follow the Claude Desktop section of INSTALL.md."
-      : found.platform === "dsh" ? `dsh plugin --profile ${process.env.DSH_PROFILE || "<your profile>"} add "${join(import.meta.dirname, "adapters", "dsh")}"`
-      : found.platform === "hermes" ? `Copy "${join(import.meta.dirname, "adapters", "hermes")}" to "${join(process.env.HERMES_HOME || join(homedir(), ".hermes"), "plugins", "context-attachment-manager")}", then run: hermes plugins enable context-attachment-manager`
-      : `node "${join(import.meta.dirname, "cam.ts")}" connect ${found.platform} --apply`;
-    console.log(JSON.stringify({ command, platform: found.platform, matches: found.matches, next }, null, 2));
     return;
   }
   // v0.11: a platform using the core alone (platforms.ts, ADAPTERS.md): registers the route from the engine to where its

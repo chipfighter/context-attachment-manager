@@ -91,13 +91,66 @@ function codeMode(q:Json, namespace:boolean, video=false){
     (t?.type==="namespace"&&t.name==="functions"&&Array.isArray(t.tools)&&t.tools.some(exec))));
 }
 
+const audioWorkerUrl = new URL("./audio-worker.ts", import.meta.url);
+const idleAudioWorkers: { worker: Worker; timer: ReturnType<typeof setTimeout>; onExit: () => void }[] = [];
+
+function takeAudioWorker(): Worker {
+  const entry = idleAudioWorkers.pop();
+  if (entry) {
+    clearTimeout(entry.timer);
+    entry.worker.off("exit", entry.onExit);
+    entry.worker.ref();
+    return entry.worker;
+  }
+  return new Worker(audioWorkerUrl, { execArgv: [], workerData: { pooled: true } });
+}
+
+function releaseAudioWorker(worker: Worker) {
+  if (idleAudioWorkers.length >= 2) {
+    void worker.terminate();
+    return;
+  }
+  worker.unref();
+  const onExit = () => {
+    clearTimeout(entry.timer);
+    const i = idleAudioWorkers.indexOf(entry);
+    if (i >= 0) idleAudioWorkers.splice(i, 1);
+  };
+  const entry = {
+    worker,
+    onExit,
+    timer: setTimeout(() => {
+      onExit();
+      void worker.terminate();
+    }, 60_000),
+  };
+  entry.timer.unref();
+  worker.once("exit", onExit);
+  idleAudioWorkers.push(entry);
+}
+
 function prepareInWorker(data:Json): Promise<Issued | { call:MediaScope & {call:string}; action:string; feedback:MediaFeedback } | null> {
   return new Promise(resolve=>{
-    const worker=new Worker(new URL("./audio-worker.ts",import.meta.url),{workerData:data});
-    const timer=setTimeout(()=>{void worker.terminate();resolve(null);},mediaPrepareMs[data.action==="prepare-video"?"video":"audio"]);
-    worker.once("message",value=>resolve(value));
-    worker.once("error",()=>resolve(null));
-    worker.once("exit",()=>{clearTimeout(timer);resolve(null);});
+    const worker = takeAudioWorker();
+    let settled = false;
+    const finish = (value: any, reusable: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      worker.off("message", onMessage);
+      worker.off("error", onFail);
+      worker.off("exit", onFail);
+      if (reusable) releaseAudioWorker(worker);
+      else void worker.terminate();
+      resolve(value);
+    };
+    const onMessage = (value: any) => finish(value, true);
+    const onFail = () => finish(null, false);
+    const timer = setTimeout(() => finish(null, false), mediaPrepareMs[data.action === "prepare-video" ? "video" : "audio"]);
+    worker.once("message", onMessage);
+    worker.once("error", onFail);
+    worker.once("exit", onFail);
+    worker.postMessage(data);
   });
 }
 
