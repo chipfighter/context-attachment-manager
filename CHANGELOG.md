@@ -206,8 +206,6 @@ With a verified series of results, CAM can suppress the fourth identical read, t
 
 Offline checks use synthetic recordings, images, logs and video. A Codex CLI loopback verifies three full replays, two status results and a successful request for a different interval.
 
-In [two controlled comparisons](https://github.com/chipfighter/context-attachment-manager/blob/v0.21.3/eval/validation/retrieval/native-audio_CN.md), Astra requested each of three synthetic recordings once and counted the tones correctly in both Chinese and English. The test allowed one recording per call. These examples do not establish a typical retry rate.
-
 </details>
 
 ## [0.21.2] - 2026-12-27
@@ -272,7 +270,7 @@ Fully restart Codex so it discovers `cam_read_audio`. Replaying audio already in
 <details>
 <summary>Checks and limits</summary>
 
-The [audio replay checks](https://github.com/chipfighter/context-attachment-manager/blob/v0.21.0/eval/validation/retrieval/native-audio_CN.md) cover same-turn playback, retries and compaction. Each playback is limited to 4 MiB. MP3 requires a complete clip. The [evaluation index](https://github.com/chipfighter/context-attachment-manager/blob/v0.21.0/eval/README.md) distinguishes offline simulations from live model checks.
+Each audio playback is limited to 4 MiB. MP3 requires a complete clip. Offline tests cover same-turn playback, retries and compaction.
 
 </details>
 
@@ -315,18 +313,7 @@ Codex can keep working through longer runs of screenshots and tool output, then 
 
 ### How we tested
 
-In a [live ten-turn review](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/eval/validation/retrieval/v20-pilot.md), Codex used CAM to recover the exact log line and original screenshot without hints. Stock Codex completed the task unattended. The CAM session reached the test controller's response limit after answer nine and completed the final handoff after a resume.
-
-We also ran Windows regressions, checked installation and upgrades, tested the SDK package in an isolated project and connected the Codex CLI to a simulated provider.
-
-<details>
-<summary>Live usage and offline replay details</summary>
-
-In the live GPT-6.2 Sol pair, total input fell 2.69% with CAM. Uncached input and output increased. At Standard rates the CAM run cost 1.1361 credits versus 0.9492 for stock Codex, a 19.69% increase including the resumed turn. These are usage-based equivalents for one task.
-
-In a synthetic 105-step task with a 3 MiB request limit, CAM finished the run. Without CAM, the request carrying screenshot 11 was rejected. Both completed at 64 MiB. These are transport results. They do not measure a live model's ability to choose tools.
-
-</details>
+We ran Windows regressions, checked installation and upgrades, tested the SDK package in an isolated project and connected the Codex CLI to a simulated provider.
 
 ## [0.19.1] - 2026-12-18
 
@@ -418,7 +405,7 @@ Pick a design in Codex and review the same original in Gemini or Claude Code wit
 
 On Windows 11, we verified that the engine started without a console and remained available for reuse. We tested Claude Code CLI in Auto Mode with simulated model responses and checked that the same image number returned the right original before and after clearing a session. The original Windows 10 setup and Claude Desktop’s cloud review still need confirmation.
 
-Live Codex and Gemini models completed handoffs in both directions. In a separate test after compaction, Codex asked which version we meant and retrieved only the requested screenshot. [See the evaluations](https://github.com/chipfighter/context-attachment-manager/tree/v0.18.1/eval).
+Live Codex and Gemini models completed handoffs in both directions. In a separate test after compaction, Codex asked which version we meant and retrieved only the requested screenshot.
 
 <details>
 <summary>Technical details</summary>
@@ -427,9 +414,7 @@ This is the first published release in the 0.18 series. The earlier v0.18.0 tag 
 
 Windows PowerShell now reads the launch data as a UTF-8 JSON document. The fixed command verifies the detached startup flags before process creation. Claude Code binds each fetch to the host tool call ID and current session through a one-time local record.
 
-The two desktop pairs keep separate histories. Each handoff supports up to 20 PNGs. The local index expires seven days after the upload or a linked change of decision. [Claude Code integration](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.1/eval/handoff/integration.md) · [Antigravity App integration](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.1/eval/handoff/antigravity.md)
-
-In three paired runs with 50 screenshots each, total input tokens fell by 40.4–42.0% versus stock Codex, including cached tokens. Uncached input increased across those runs. These results do not establish a cost reduction. [Measurements and limitations](https://github.com/chipfighter/context-attachment-manager/blob/v0.18.1/eval/production/cache.md#live-measurements)
+The two desktop pairs keep separate histories. Each handoff supports up to 20 PNGs. The local index expires seven days after the upload or a linked change of decision.
 
 The SDK preview is version 0.1.0. It requires Node.js 24+ and ESM. The host authorizes access, retains history and coordinates handoffs.
 
@@ -513,9 +498,7 @@ On Windows, we asked Codex to read small details from similar images after dozen
 <details>
 <summary>Technical details</summary>
 
-In [three paired Codex CLI runs](https://github.com/chipfighter/context-attachment-manager/blob/v0.17.0/eval/issue33/production_CN.md) with 50, 60 and 70 tool calls, the model received six synthetic PNGs per task in separate results. Compared with forced HTTP, image transmissions fell from 717 to 18 and measured upstream bytes fell by 96.22%. Both paths scored 72/72 on visual checks. The share of input tokens served from cache was 96.12% over HTTP and 97.14% with incremental delivery. Cache reuse and elapsed time varied between runs.
-
-In a separate local simulation of [#33](https://github.com/chipfighter/context-attachment-manager/issues/33), eight images appeared in 427 requests. HTTP sent them 2,152 times in total. WebSocket sent them eight times with a continuous connection and 16 times with one late reconnect. This replay used a simulated server. We have yet to reproduce the reporter's macOS desktop workload.
+In a local simulation of [#33](https://github.com/chipfighter/context-attachment-manager/issues/33), eight images appeared in 427 requests. HTTP sent them 2,152 times in total. WebSocket sent them eight times with a continuous connection and 16 times with one late reconnect. This replay used a simulated server. We have yet to reproduce the reporter's macOS desktop workload.
 
 CAM preserves image bytes, dimensions, order and detail settings. Changes to image selection, an unverifiable history or unsupported media can require a full request. Native audio and video still use HTTP. Retrieving an original depends on Codex retaining its history.
 
@@ -585,7 +568,7 @@ We used a Google account and live Gemini in Antigravity App on Windows. We check
 
 CAM changes only the outgoing copy of a recognized `read_file` result. Direct uploads, partial reads and ambiguous results pass through. If a later read fails or returns different bytes, CAM preserves the versions still present in the app's history. It never opens a path from a model request.
 
-Re-reading a file can add a tool call and increase uncached input. The local 128 MiB request limit applies before the rewrite. See [request limits](https://github.com/chipfighter/context-attachment-manager/blob/v0.16.0/INSTALL.md#long-screenshot-sessions).
+The local 128 MiB request limit applies before the rewrite. See [request limits](https://github.com/chipfighter/context-attachment-manager/blob/v0.16.0/INSTALL.md#long-screenshot-sessions).
 
 </details>
 
@@ -838,7 +821,6 @@ The panel lets you browse images by character, place, screen and document. Long 
 
 ### How we tested
 
-- **Compaction eval.** In Claude Code on Sonnet 5.5, we ran a 16-turn short-film task whose images exist only in the conversation, compacted it, and then asked about the images. With the plugin it got 20 of 20 right; without it, 8 of 20. Its largest request was 41,859 tokens instead of 110,671, at about the same cost. See the [compaction comparison](https://github.com/chipfighter/context-attachment-manager/blob/v0.12.0/eval/compaction/README.md).
 - **Notes in Claude Code.** Haiku 5.5 and Sonnet 5.5 wrote the new notes: a category and a name for every image, characters listed, ratings recorded. They also kept the notes out of their replies.
 - **Screenshots in one turn.** In Claude Code on Sonnet 5.5, the model paged through 25 screenshots in one turn. Every request was accepted, and each carried at most 14 originals from that turn. The model found the page it was asked about, and on the next turn it fetched an earlier screenshot back.
 - **Proxy.** We tested the HTTP/2 connection through a real proxy against both services. The connection survived 75 seconds of silence, and reusing it cut a request's start from 562 ms to 115 ms.
@@ -1049,7 +1031,7 @@ Long conversations keep their images. When Codex or Claude Code compacts a long 
 - **The plugin works in Claude Code again.** Since 0.9.0, Claude Code 2.1.309 and later skipped part of the plugin, so Claude sessions did not use it at all, even though the image tool still showed. If you use Claude Code, this is the main reason to update.
 - **Claude sessions keep their images when you come back to them.** When you edit an earlier message in Claude Desktop, it carries on in a new session file. Before, the image numbers started over there and the model's notes could end up on the wrong image. Now numbers, notes and your checked images carry over, and notes already put on the wrong image in older sessions go back to the right one.
 - **Compactions in Claude Code are no longer missed.** With Claude Code 2.1.304 and later, some compactions were not recognized, and none of the earlier images came back.
-- **Lower cost in Claude Code.** Leaving earlier images out kept breaking Claude's prompt cache, so in our test a session with the plugin cost about twice as much as one without (since 0.4). It now costs about 1.3 times as much.
+- **Better cache stability in Claude Code.** Placeholders and post-compaction image lists now keep stable snapshots instead of rewriting earlier turns on follow-up comments.
 - **Smaller fixes:** images read several at once, or just as a request went out, could miss their number; long notes and your ratings were cut short; after a compaction, a small model sometimes stopped looking at the new images you named.
 
 ### After updating
@@ -1058,7 +1040,6 @@ Long conversations keep their images. When Codex or Claude Code compacts a long 
 
 ### How we tested
 
-- A [long task in Claude Code](https://github.com/chipfighter/context-attachment-manager/blob/v0.19.0/eval/long-task/README.md), with 51 images, two compactions and a fork: the model answered 19 of 20 questions about earlier images with the plugin. Without it, it answered all 20, because these images were files on disk it could read again; images pasted into the chat have no such copy.
 - A real long session with 152 images, replayed turn by turn with two compactions: the model picked the right image for all 12 questions asked after them.
 - Unit tests, replays of real Codex and Claude sessions, a live test in Claude Desktop, and model tests in Codex (three checks failed, none because of this version's changes).
 

@@ -57,14 +57,14 @@ Across **971 matched successful zstd-encoded HTTP requests** retained with full 
 - A 269.0 MB mixed audio-video history rejected in offline replays of `v0.22.4` and `v0.22.5` passed in `v0.23.0` after shrinking to **94.7 MB**. Earlier builds also logged 17 local HTTP 413 rejections at CAM's own 256 MiB ingress limit (including retries).
 - These columns compare inbound and outbound bytes of the same HTTP requests; they cannot be treated as 91.7 GB saved relative to uninstalling CAM (stock may use incremental sockets, compact earlier or fail earlier).
 
-## 4. Local preparation and tool latency (`v0.23.0` baseline → `v0.24.0`)
+## 4. Historical pre-optimization latency (`v0.23.0`) vs. `v0.24.0`
 
-Across **1,074 successful HTTP 200 requests** matched with worker timings (`workerMs`), post-read rewrite time (`rewriteMs`) and total proxy time (`ms`):
+**Key takeaway:** In `v0.24.0`, post-startup live local preparation dropped to **0.34–0.81 s** per request (see [paired live comparison](codex-long-sessions.md#5-project-b--surviving-auto-compaction-on-a-huge-fork)). The table below records the **earlier `v0.23.0` pre-optimization baseline** (1,074 successful HTTP 200 requests through 2026-12-30 13:04 UTC+9) that motivated the `v0.24.0` hot-field and worker-reuse work:
 
-| Scope | Requests | Local prep P50 / P95 | Post-read rewrite P50 / P95 | Total proxy P50 / P95 | Local prep share of proxy |
+| Historical pre-`v0.24.0` scope | Requests | Local prep P50 / P95 | Post-read rewrite P50 / P95 | Total proxy P50 / P95 | Local prep share of proxy |
 |---|---:|---:|---:|---:|---:|
-| Combined history | 1,074 | 6.40 s / 23.39 s | 2.42 s / 4.52 s | 29.56 s / 75.84 s | 22.48% |
-| `v0.23.0` window | 368 | 6.51 s / 27.28 s | 2.15 s / 5.18 s | 28.04 s / 72.42 s | 25.10% |
+| Combined history (`v0.21.3`–`v0.23.0`) | 1,074 | 6.40 s / 23.39 s | 2.42 s / 4.52 s | 29.56 s / 75.84 s | 22.48% |
+| `v0.23.0` window (pre-optimization) | 368 | 6.51 s / 27.28 s | 2.15 s / 5.18 s | 28.04 s / 72.42 s | 25.10% |
 | `v0.23.0` · Project A | 253 | 6.26 s / 27.30 s | 2.65 s / 5.92 s | 35.66 s / 76.40 s | 22.06% |
 | `v0.23.0` · Project B | 115 | 6.60 s / 27.28 s | 0.26 s / 0.81 s | 19.14 s / 54.12 s | 35.30% |
 

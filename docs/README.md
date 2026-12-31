@@ -7,7 +7,7 @@
 | 产品应当怎样表现，什么不能改坏 | [规格](spec.md)定义现行范围、约束和验收。涉及取图、交接或配置时先核对权限边界。 |
 | 工作树实际上怎样运行 | [设计](design.md)按任务列实现与测试。结合 `git status -sb`、`git diff`、`git diff --cached` 和相关源码核对，留意未跟踪文件。 |
 | 某版本是否已经发布这项能力 | 对照[发布记录](../CHANGELOG.md)和对应标签的源码。工作树的 [Codex 清单](../plugin/.codex-plugin/plugin.json)和 [Claude 清单](../.claude-plugin/plugin.json)给出插件版本，[SDK](../sdk/package.json)单独编号。清单版本相同，提交内容也可能不同。 |
-| 如何安装，哪些接入实测过 | [安装与恢复](../INSTALL.md)、[适配器](../ADAPTERS.md)、[SDK](../sdk/README.md)。[评测索引](../eval/README_CN.md)记录真实长会话对照与跨版本测绘（早期合成数据报告归档于 `v0.24.0` 标签）。 |
+| 如何安装，哪些接入实测过 | [安装与恢复](../INSTALL.md)、[适配器](../ADAPTERS.md)、[SDK](../sdk/README.md)。[评测索引](../eval/README_CN.md)记录真实长会话对照与跨版本测绘。 |
 | 为什么当初这样做 | 追溯时查[历史索引](history/README.md)。旧记录中的决定、待办、版本号和测试结果只对应当时的任务。 |
 
 例如，核对某次发布之后新增了什么，可把下面的标签换成实际目标。先确认标签在本地存在，比较提交后再看未提交改动。
@@ -25,12 +25,12 @@ git diff v0.20.1 -- plugin/src sdk/src
 | 场景 | 当前默认行为 | 验证范围与待办 |
 | --- | --- | --- |
 | [同端改稿续接](projects_CN.md#review) | 自动选图和交接开启时，同一账号、客户端和项目目录可在新会话中接续选稿与反馈，无需建库。 | [开关与保留期限](projects_CN.md#privacy)及[跨会话回归](../spike/src/review-continuation.test.ts)。 |
-| [本机项目库](projects_CN.md#access) | 默认关闭。四种客户端可按授权核对文件版本和决定。[共享选稿和反馈](projects_CN.md#share-review)需另行授权。 | [技术设计](design.md#project-catalog)、[文件和决定验证记录](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/handoff/projects_CN.md)及[选稿共享回归](../spike/src/review-exchange.test.ts)。 |
+| [本机项目库](projects_CN.md#access) | 默认关闭。四种客户端可按授权核对文件版本和决定。[共享选稿和反馈](projects_CN.md#share-review)需另行授权。 | [技术设计](design.md#project-catalog)及[选稿共享回归](../spike/src/review-exchange.test.ts)。 |
 | 同轮重复读取 | [触发条件与适用范围](spec.md#read-loops)按工具和宿主区分。Codex 可返回重复状态，Claude Code 和兼容的 Chat 代理可在发送前折叠副本。 | [实现与离线回归](design.md#read-loops)核对调用和实际结果。模型是否继续调用由宿主和模型决定。 |
-| Codex 对话内的音频 | 主任务开启自动选择且可用 `cam_read_audio` 时，可从原始记录回听，无需项目授权。 | [同轮与压缩后回听](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/native-audio_CN.md)已核对原声字节。宿主未记录的音频无法恢复。 |
-| Codex 项目 WAV | 默认关闭。授权后，官方 Astra 主任务可在自动模式下用 [`cam_listen`](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c3_CN.md) 试听。完整 HTTP 请求按组换批，满 10 组后保留最近 2 组，另保护有效对比组。 | [C4](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c4_CN.md) 修正交付标记后待复测模型总结和缓存。[C5 的 WS 音频增量](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c5_CN.md)仅做过离线验证，默认关闭。 |
-| Codex 项目 MP4 | 需单独授权，可在面板保存版本、回看与比较。向模型发送受控视频片段默认关闭。 | [C6](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c6_CN.md) 已离线核对画面和原声，待验证线上模型的音画同步判断。 |
-| Antigravity App | 同轮保留完整音视频。下一问可省略符合重读条件的 `read_file` 整段 MP3、MP4，发现同名换版或重读失败时保留原件。 | [A1](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/antigravity-a1_CN.md) 已做离线回放，待在当前 App 验证工具调用和实际用量。 |
+| Codex 对话内的音频 | 主任务开启自动选择且可用 `cam_read_audio` 时，可从原始记录回听，无需项目授权。 | 同轮与压缩后回听已核对原声字节。宿主未记录的音频无法恢复。 |
+| Codex 项目 WAV | 默认关闭。授权后，官方 Astra 主任务可在自动模式下用 `cam_listen` 试听。完整 HTTP 请求按组换批，满 10 组后保留最近 2 组，另保护有效对比组。 | 修正交付标记后待复测模型总结和缓存。WS 音频增量仅做过离线验证，默认关闭。 |
+| Codex 项目 MP4 | 需单独授权，可在面板保存版本、回看与比较。向模型发送受控视频片段默认关闭。 | 已离线核对画面和原声，待验证线上模型的音画同步判断。 |
+| Antigravity App | 同轮保留完整音视频。下一问可省略符合重读条件的 `read_file` 整段 MP3、MP4，发现同名换版或重读失败时保留原件。 | 已做离线回放，待在当前 App 验证工具调用和实际用量。 |
 
 [v0.21 阶段方案](history/v0.21/plan.md)已归档。[后续设想](history/v0.21/tasks.md)中的跨端共享决定（X1）和按需核对音视频（X2）现在通过独立项目授权提供。原图片交接权限仍不覆盖音视频。Antigravity 原生历史的旧版与区间回读（A2）仍未实现。更早的方案见[历史索引](history/README.md)。
 

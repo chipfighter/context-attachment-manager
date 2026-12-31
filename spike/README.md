@@ -59,7 +59,7 @@ node --test --test-concurrency=1 spike/src/local-marketplace.test.ts spike/src/p
 
 排查 Codex 重试时，先用[请求索引测试](src/codex-request-index.test.ts)核对发出的历史范围。若完整请求正确，差异只出现在增量传输或断线后，再查 [WebSocket 测试](src/codex-ws.test.ts)和传输回放。
 
-验证同轮压缩后的原图补发时，同时检查上游收到的图片、累计请求字节和编号取回。以下命令使用合成数据，后两条启动本机模拟上游。对照旧版使用 `--source` 指定含 `plugin/src/proxy.ts` 的旧版源码目录。见[测试条件与结果](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/transport/compaction-resend_CN.md)。
+验证同轮压缩后的原图补发时，同时检查上游收到的图片、累计请求字节和编号取回。以下命令使用离线夹具，后两条启动本机模拟上游。对照旧版使用 `--source` 指定含 `plugin/src/proxy.ts` 的旧版源码目录。
 
 ```sh
 node --test --test-concurrency=1 spike/src/codex-compaction-resend.test.ts spike/src/codex-compaction-reader.test.ts spike/src/codex-ws-compaction-resend.test.ts spike/src/codex-history-replay.test.ts spike/src/claude-compaction.test.ts spike/src/platform-compaction.test.ts
@@ -69,23 +69,18 @@ node spike/src/eval-compaction-resend.ts --no-reader
 
 ### 对话音频与项目媒体
 
-[对话音频](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/native-audio_CN.md)用 `node --test --test-concurrency=1 "spike/src/native*.test.ts"` 覆盖来源、按毫秒回读、重试、压缩、工具授权、HTTP 和 WS 清单。Windows 上的 `node spike/transport/native-audio-live.ts --offline --compact` 使用隔离的客户端、本地 MCP 和模拟响应。在线入口另行使用订阅额度。
+对话音频用 `node --test --test-concurrency=1 "spike/src/native*.test.ts"` 覆盖来源、按毫秒回读、重试、压缩、工具授权、HTTP 和 WS 清单。Windows 上的 `node spike/transport/native-audio-live.ts --offline --compact` 使用隔离的客户端、本地 MCP 和模拟响应。在线入口另行使用订阅额度。
 
 [连续读取](../docs/spec.md#read-loops)可用 `node --test --test-concurrency=1 spike/src/read-loop.test.ts spike/src/codex-log-security.test.ts spike/src/media-relay.test.ts spike/src/claude-read-loop.test.ts spike/src/platform-image-loop.test.ts` 验证。同一脚本的 `node spike/transport/native-audio-live.ts --offline --loop` 在隔离的 Codex CLI 中依次检查正常回听、重复状态和改区间后恢复。仅支持离线运行，和 `--compact` 分开测试。
 
-[Codex C0/C1](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c1_CN.md)冻结现版行为，并在 Windows 隔离安装内验证插件身份、权限和两种传输。`node spike/transport/c0-baseline.ts` 无需安装。用 `node spike/transport/c1-host.ts --offline grant` 测 HTTP，`node spike/transport/c1-edges.ts` 测引擎重启、并发与等待，`node spike/transport/c1-ws-plugin.ts` 测 WS 回退与增量。三者均使用本地模拟上游。在线模式会消耗额度。
+项目 WAV 与视频媒体链路可用以下命令进行离线回归（均使用本机模拟上游与隔离目录，不触碰真实授权和素材）：
 
-[Codex C2](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c2_CN.md)用 `node spike/transport/c2-overwrite.ts` 在独立测试目录生成 65 份 WAV。加 `--installed` 从构建一致的本机安装副本运行。两种方式都不触碰真实授权和素材。`spike/src/media-*.test.ts` 覆盖身份、崩溃恢复、配额、撤权、片段和只读图片映射。
+```sh
+node --test --test-concurrency=1 "spike/src/media-*.test.ts"
+node --test --test-concurrency=1 "spike/src/*antigravity*.test.ts" spike/src/platforms.test.ts spike/transport/a1-replay.test.ts
+```
 
-[Codex C3](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c3_CN.md)用 `node --test spike/src/media-relay.test.ts spike/src/media-rpc.test.ts spike/src/media-http.test.ts spike/src/media-wire.test.ts` 验证授权、工具结果和 HTTP 回放。用 `node spike/transport/c1-ws-host.ts --audio-http` 在本地模拟上游核对 WS 发送前的线程级回退。`c3-live.ts` 另需合成项目身份和真实模型额度，`c3-report.ts` 只复核指定的本机结果。
-
-[Codex C4](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c4_CN.md)用 `node spike/transport/c4-window.ts` 比较 8 版和 60 版的离线负载。Windows 上设置 `CAM_TEST_ASTRA_VOICE=1` 后可用 `node --test spike/src/media-cycle.test.ts` 离线重放 24 版和乱序回读。用 `node spike/transport/c4-report.ts run-AAAAAA run-BBBBBB` 复核本地对照结果。另行运行 `c4-live.ts` 会消耗额度。
-
-[Codex C5](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c5_CN.md)用 `node spike/transport/c5-replay.ts` 在 Windows 上重放相同的 24 版混音，比较 HTTP、连续 WS 与切换连接。需要系统语音和 FFmpeg。用 `node spike/transport/c5-host.ts` 运行桌面 CLI 的隔离回环，模拟身份与服务端。用 `node --test spike/src/media-ws-audio.test.ts spike/src/media-ws.test.ts` 验证容量、授权、断线及确认。实验开关由测试进程设置，无需修改客户端配置。
-
-[Codex C6](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c6_CN.md)用 `node spike/transport/c6-replay.ts` 和 `node spike/transport/c6-replay.ts --default-http` 复现 24 版视频的上行与完整性对照。用 `node spike/transport/c5-host.ts --video` 验证实际 CLI 与隔离插件。FFmpeg 与 FFprobe 测试使用 `CAM_TEST_VIDEO=1`，另设 `CAM_TEST_VIDEO_PANEL=1` 可在本机无头浏览器检查面板。
-
-[Antigravity App A1](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/antigravity-a1_CN.md)用 `node spike/transport/a1-replay.ts` 对照 24 版覆盖与另存，验证旧件来自请求历史、原生重读还是图片索引。用 `node --test --test-concurrency=1 "spike/src/*antigravity*.test.ts" spike/src/platforms.test.ts spike/transport/a1-replay.test.ts` 复查图片、原生 MP3 和 MP4、流式传输及交接身份。`CAM_TEST_VIDEO=1` 启用 FFmpeg 渲染。
+需要 FFmpeg、FFprobe 与无头浏览器检查时，可按需设置 `CAM_TEST_VIDEO=1`、`CAM_TEST_VIDEO_PANEL=1` 或在 Windows 上设置 `CAM_TEST_ASTRA_VOICE=1`。
 
 ### 本机项目协作
 
@@ -116,45 +111,9 @@ node spike/src/project-claude-probe.ts
 
 [Codex 选稿](src/review-codex-probe.ts)默认依次测中英文，在独立目录检查跨会话取回、改选和无关提问。[Claude Code 选稿](src/review-claude-probe.ts)可改用 `--lang en`，检查新会话收到的摘要和指定原图。两者均模拟身份信息。媒体测试需分开核对文件、工具结果和发往上游的请求。例如 Claude Code 保存了本机 WAV，模拟上游只收到文字引用。[Antigravity 音频回放](src/project-ag-replay.test.ts)另查请求中实际附带的音频。
 
-[验证记录](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/handoff/projects_CN.md)区分客户端模拟、真实模型、浏览器和未覆盖项目。Codex 与 Antigravity 的 `--online` 会使用真实订阅额度。Antigravity 的 `--preflight` 也涉及真实登录和服务发现。两者均不属于离线回归。
+Codex 与 Antigravity 的 `--online` 会使用真实订阅额度。Antigravity 的 `--preflight` 也涉及真实登录和服务发现。两者均不属于离线回归。
 
-在线选稿脚本只接受 Windows 上**独立、已登录、仅用于这项测试**的 Codex 配置目录。将其绝对路径写入 `CAM_REVIEW_CODEX_HOME`，保持日常 `CODEX_HOME` 不变。确认使用订阅额度并关闭自动充值后，运行 `node spike/src/review-codex-probe.ts --online zh` 或 `--online en`。脚本拒绝日常目录、活动会话和陌生归档。每种语言新建四个合成会话，最多发出 14 次模型请求，结果留在 Git 忽略的 `local/review-live-codex`。未完成归档、缺少签收、选错图或取回额外图片均计为失败。
-
-### 合成音频实验
-
-[Astra 音频实验](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/astra-audio_CN.md)包括工具钩子、真实 MCP 的文字引用与原生音频对照、压缩重启后回听和 26 分钟合成负载。默认使用本机模拟上游。在线听辨另有显式入口。
-
-[FFmpeg 创作实验](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/astra-edit_CN.md)用合成对白、敲门声和雨声验证多轮回听、同名覆盖、片段比较与实际请求体积。用 `node spike/transport/astra-edit.ts --offline` 排练本机回环。
-
-[单轮音频实验](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/astra-cycle_CN.md)比较 24 版盲听、单轮自主制作和 60 批容量压力。用 `node spike/transport/astra-edit.ts --cycle-offline check batch` 排练单轮盲听，用 `node spike/transport/astra-window-load.ts` 离线测量请求体积。在线入口消耗额度。
-
-### 截图与日志回放
-
-[历史评测索引](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/archive/README_CN.md)保留 v0.20 的试验背景和版本。下列脚本读取当前工作树。重现旧数据时使用相应标签，避免把旧版缓存策略的结果用作当前版本的预期。
-
-用 `node spike/src/eval-v20-pilot.ts` 排练[冻结后的配对计划](../docs/history/v0.20/acceptance.md#pilot)。它只用合成数据和脚本回答，核验图片和日志的省略、回读与预算公式，不启动模型或接受在线参数。
-
-用 `node spike/transport/v20-pilot-host.ts` 启动隔离的 Codex CLI，使用虚拟凭据和本地模拟上游核验采集工具、真实 MCP 和第 117 行回读。根据[真机发现的差异](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/v20-pilot_CN.md)，该回环现已包含两次工具发现，预期 CAM 19 次响应、原生 15 次。
-
-[通用场景验收](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-general_CN.md)用 `node spike/src/eval-v20-ordinary.ts --full` 检查短对话。可加 `--baseline` 和可信的旧源码目录，脚本会加载其中的插件与测试代码。用 `node spike/src/eval-v20-holdout.ts --full` 检查独立长任务，默认按两分钟失效计价，可加 `--profile hot` 或 `--profile missing`。
-
-[连续长会话](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-session-wire_CN.md)用 `node spike/src/eval-v20-session-wire.ts --full` 复现两条任务。加 `--http` 切换传输，加 `--no-reader` 验证日志读取服务不可用时的行为。用 `--profile hot` 只测持续命中。
-
-用 `node spike/src/eval-v20-session-context.ts --full` 在相同时间线上移动一次含源码和长文稿的整理工作，支持同样的传输、回读和计费选项。按同一位置的原生组对照。
-
-对同一组参数生成的两份完整报告，运行 `node spike/src/eval-v20-session-peaks.ts previous.json current.json`。逐项核对原生请求、全程计价、回读数和撤图结果，按用户轮聚合工具费用。另看 `worstStop`，即在各个可能的停止点，本轮相对上版最大的累计费用差额。
-
-用 `node spike/src/eval-v20-session-forks.ts --no-reader` 复跑原两条任务的中途停止及立即回看，默认持续命中。可加 `--http`、换 `--profile` 或去掉 `--no-reader`。每个结局从头独立运行，核对分支前的逐请求历史、目标原图、指定日志行和全程计价。各结局含重复前缀，不能相加。
-
-复现 v0.20 的[回执校准实验](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-feedback-wire_CN.md)请使用 `v0.20.0` 标签下的代码和脚本。当前版本用 `node spike/src/eval-v20-feedback-wire.ts --full` 比较原生与 CAM 的发送内容和估算费用。分别追加 `--http`、`--cadence` 或 `--validation` 复核 HTTP、变速追问或旧任务。
-
-用 `node spike/transport/v20-feedback-host.ts` 连接隔离的 Codex CLI 和本地模拟上游。脚本核对用量缺报、持续命中、持续零命中三组请求，确保四轮文字追问均省略上轮截图。
-
-[空闲窗口实验](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-idle-wire_CN.md)用模拟时间复现暂停与恢复。主命令为 `node spike/src/eval-v20-idle-wire.ts --full`，另加 `--holdout` 验证独立任务或 `--sweep` 改变单次停顿时长。不同的缓存窗口只参与事后计价。
-
-短对话可分别复现[模型请求与估算](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-switch-wire_CN.md)和[真实客户端工具声明](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-declarations-host_CN.md)。前者的 `--extended` 追加连续 16 轮修订和最后一次明确撤图，后者的 `--transitions` 检查纯文字跨轮后再调用工具和首次上传图片。
-
-Codex 重放可单跑[日志与工具回读](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-log-wire_CN.md)、[同轮取图副本](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-copy-policy_CN.md)和[隔离 CLI 回环](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-log-host_CN.md)。前两项只用合成数据。最后一项还需要本机 Codex CLI，配合本机模拟上游，按 `--mcp` 和 `--unknown` 分别验证真实 stdio 工具和未知容量。
+在线选稿脚本只接受 Windows 上**独立、已登录、仅用于这项测试**的 Codex 配置目录。将其绝对路径写入 `CAM_REVIEW_CODEX_HOME`，保持日常 `CODEX_HOME` 不变。确认使用订阅额度并关闭自动充值后，运行 `node spike/src/review-codex-probe.ts --online zh` 或 `--online en`。脚本拒绝日常目录、活动会话和陌生归档。每种语言新建四个测试会话，最多发出 14 次模型请求，结果留在 Git 忽略的 `local/review-live-codex`。未完成归档、缺少签收、选错图或取回额外图片均计为失败。
 
 ## 文字变更
 
@@ -166,8 +125,6 @@ Codex 重放可单跑[日志与工具回读](https://github.com/chipfighter/cont
 ## 可选的真机自测
 
 以下脚本用于观察真实模型的行为，使用已登录的 Codex 账户并消耗额度。提交贡献不要求拥有特定模型或运行这组脚本。可在 PR 中列出已验证的场景和仍待核实的行为。
-
-十轮自提柜任务先运行上面的隔离回环。`node spike/transport/v20-pilot-live.ts --preflight` 只核验登录和路由。改为 `--online` 会创建两个付费测试会话，使用 GPT-6.2 Sol、标准速度、medium。每组 3 credits 等值、25 万输入、3,500 输出，先到即停。实测后将两组合计 36 次响应预分配为 CAM 20 次、原生 16 次。按回执检查，正在处理的请求可能越线。脚本不自动续跑，启动一次会新建一组数据。原始记录只留在本机。是否答对、取回目标是否一致、是否需要人工干预需另核实。
 
 | 相关改动 | 自测脚本 | 核对结果 |
 | --- | --- | --- |
@@ -185,64 +142,6 @@ v08 和 v10 统计 HTTP 请求和 WebSocket 输入帧，连接事件不算一次
 
 ## 评测
 
-v0.20 的逐响应账本、用量阈值、固定题目和已归档的合成用量摘要可离线核对。下面的脚本不调用模型。
+真实重度多模态长会话的对照实测与跨版本测绘见 [eval](../eval/README_CN.md)。日常开发先运行相关的离线回归；需要发布性能结论时，按[评测方法](../eval/benchmarks/README_CN.md)基于真实长会话或代表性重负载定好预算、口径和停止条件再运行对照。
 
-```sh
-node --test spike/src/plan-scale.test.ts spike/src/codex-screenshot-prefix.test.ts spike/src/codex-side-chat.test.ts spike/src/compact-ratings.test.ts
-node --test spike/src/eval-v20-ledger.test.ts spike/src/eval-v20-timing.test.ts spike/src/eval-v20-long.test.ts
-node spike/transport/issue33-prefix-replay.ts
-node spike/src/eval-v20-timing-report.ts
-node --test --test-concurrency=1 spike/src/eval-v20-retention.test.ts spike/src/codex-retention.test.ts spike/src/codex-feature-runs.test.ts spike/src/codex-ws-capacity.test.ts spike/src/eval-v20-capacity.test.ts
-node spike/src/eval-v20-retention-report.ts
-node --test --test-concurrency=1 spike/src/eval-v20-workloads.test.ts spike/src/eval-v20-cue.test.ts spike/src/eval-v20-mixed.test.ts
-node spike/src/eval-v20-mixed-report.ts
-node spike/src/eval-v20-mixed-report.ts --holdout --full
-node spike/src/eval-v20-mixed-report.ts --orders
-node --test --test-concurrency=1 spike/src/eval-v20-router.test.ts spike/src/eval-v20-field.test.ts spike/src/eval-v20-projects.test.ts
-node spike/src/eval-v20-router-report.ts --field
-node spike/src/eval-v20-router-report.ts --projects --full
-node spike/src/eval-v20-router-report.ts --orders
-node --test --test-concurrency=1 spike/src/eval-v20-boundary.test.ts spike/src/codex-boundary.test.ts spike/src/eval-v20-wire-long.test.ts spike/src/eval-v20-automation.test.ts spike/src/eval-v20-boundary-trials.test.ts
-node spike/src/eval-v20-wire-long.ts
-node spike/src/eval-v20-automation-report.ts
-node spike/src/eval-v20-automation-report.ts --extra
-node --test --test-concurrency=1 spike/src/codex-ingress.test.ts spike/src/eval-v20-continuity.test.ts spike/src/eval-v20-continuity-policy.test.ts spike/src/eval-v20-wire-policy.test.ts
-node spike/src/eval-v20-ingress.ts --large
-node spike/src/eval-v20-wire-policy.ts
-node spike/src/eval-v20-continuity-report.ts
-node --test --test-concurrency=1 spike/src/eval-v20-followups.test.ts spike/src/eval-v20-journeys.test.ts spike/src/eval-v20-ws-cost.test.ts spike/src/eval-v20-revisit.test.ts
-node spike/src/eval-v20-revisit-report.ts --full
-node spike/src/eval-v20-ws-cost.ts --full
-node --test --test-concurrency=1 spike/src/codex-replay.test.ts spike/src/codex-replay-recall.test.ts spike/src/eval-v20-replay-wire.test.ts spike/src/eval-v20-text-exit.test.ts
-node spike/src/eval-v20-replay-wire.ts --full
-node spike/src/eval-v20-replay-http.ts
-node spike/src/eval-v20-text-exit.ts --full
-node --test --test-concurrency=1 spike/src/codex-tight-replay.test.ts spike/src/codex-tight-recall.test.ts spike/src/codex-tight-ingress.test.ts spike/src/codex-replay-pressure.test.ts
-node spike/src/eval-v20-tight-wire.ts --full
-node spike/src/eval-v20-tight-wire.ts --holdout
-node spike/src/eval-v20-tight-wire.ts --large
-node spike/src/eval-v20-ws-ingress.ts --large
-node spike/src/eval-v20-replay-http.ts --reject
-node spike/src/eval-v20-endurance.ts --large
-node spike/src/eval-v20-endurance.ts --large --wide
-node spike/src/eval-v20-late-notes.ts --full
-node spike/src/eval-v20-natural-report.ts --holdout
-node spike/src/eval-v20-exit-forks.ts --holdout --natural
-node spike/transport/v20-replay-host.ts --enforce
-node spike/transport/v20-replay-host.ts --unknown
-node spike/src/eval-v20-capacity-report.ts --large --full
-```
-
-[动态保留](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-retention_CN.md)按有效输入估算经济性。[混合任务](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-mixed_CN.md)比较连续截图、反复查看和转文字时的预测收益。[组合策略](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-router_CN.md)增加自然用语和同轮工具动作，检查首次改写和转文字后整段费用。[容量回放](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-capacity_CN.md)按实际编码字节和模拟限额判断能否发送。[长任务自动化](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-automation_CN.md)分别比较完成率、短对话开销、增量重发及宿主压缩。容量对照和费用对照单列，失败不折算为节省。
-
-[截图追问与重连成本](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-revisit_CN.md)分别核对脚本完成、统一退图、额外图像输入与重连后保留的共同前缀。帧报告使用实际编码数据和估算 token，脚本报告另测已知上限与断线位置。
-
-[完整重放保护](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-replay-wire_CN.md)验证实际 WS 帧、zstd 请求、引擎重启和本地 MCP 取回。HTTP 脚本会启动临时引擎和回环上游。[长工具链转文字](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-text-exit_CN.md)比较不同退图时点的估算费用。均使用合成数据。
-
-[第九轮回环](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-tight-wire_CN.md)使用已安装的 Codex CLI、临时目录和本机模拟服务，默认接受所有有效重放。`--enforce` 实际拒绝超限请求，原生组预期在第 4 个结果失败。`--unknown` 只跑默认预算的 CAM，不预告服务端上限。不会使用真实模型账户。[百步任务与缓存](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-endurance_CN.md)列出大图、普通追问和各项隔离实验的具体口径。
-
-[14 轮真机对照](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/v20-review_CN.md)另有配置预检和消耗额度的运行入口。仅 `--v20` 配对的原生组直连，历史订单脚本默认仍使用代理透传作传输对照。重试、失败与用量缺失不能按零处理。
-
-日常先做相关离线回归。有模型行为风险时补小规模配对验证。重要算法变更、发布性能结论或小样本无法判定时，按[评测方法](../eval/benchmarks/README_CN.md)先定预算和停止条件再扩大范围。真实长会话对照与测绘放在 [eval](../eval/README_CN.md)，早期 `v0.24.0` 及之前的合成数据报告保留在 Git 标签 `v0.24.0`。
-
-只引用版本、路径、模型和任务相符的证据。模拟服务只验证链路，单例不能推出普遍成功率。保留失败和零命中，缺失用量记未知。比较时同时检查取图与任务正确性、全程成本和缓存读写。总输入、上传字节和命中率都不能单独证明省钱。
+只引用版本、路径、模型和任务相符的证据。模拟服务只验证链路，单例不能推出普遍成功率。保留失败和零命中，缺失用量记未知。比较时同时检查取图与任务正确性、端到端耗时、请求次数和缓存读写。

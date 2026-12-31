@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README_CN.md)
 
-This directory keeps **real-world, long-running multimodal session** comparisons and longitudinal telemetry. Earlier synthetic benchmarks and scripted fixture reports (`v0.20`–`v0.24.0`, including small synthetic images, scripted audio/video clips and caching heuristics removed in `v0.21`) were retired from the working tree and remain preserved in Git tag [`v0.24.0`](https://github.com/chipfighter/context-attachment-manager/tree/v0.24.0/eval). For new comparison guidelines, see the [benchmark protocol](benchmarks/README.md).
+This directory reports **real-world, long-running multimodal session** comparisons and longitudinal telemetry. For new comparison guidelines, see the [benchmark protocol](benchmarks/README.md).
 
 ## Real-world paired comparison (`v0.24.0`)
 
@@ -26,8 +26,4 @@ Longitudinal read-only telemetry across 3,620–3,773 metered main-thread respon
 | **HTTP reduction & oversized survival** | 971 matched zstd HTTP bodies **103.88 GB → 12.17 GB (−88.3%)**; **257 requests > 256 MiB** shrunk into budget and completed | Largest matched bodies: **362.89 → 92.27 MB**, **457.93 → 23.88 MB**; not equivalent to net stock traffic delta |
 | **`v0.24.0` latency improvements** | 22 real slow requests **−18.1%** local prep; cold post-compaction prep on 1.41 GB history 10.12 s → **7.22 s** (warm **1.18 s**); 41-req fork WS delta **794.46 MB → 11.69 MB** | Subsequent live local prep held at **0.34–0.81 s** after initial load |
 
-## Archived synthetic evaluations
-
-- Earlier synthetic benchmarks and scripted validation reports (`v0.20`–`v0.24.0`, including order/locker fixtures, synthetic audio/video C1–C6, A1 offline replay and synthetic handoff checks) remain archived in Git tag [`v0.24.0/eval`](https://github.com/chipfighter/context-attachment-manager/tree/v0.24.0/eval).
-- Pre-`v0.20` historical experiments remain in [`v0.19.0/eval`](https://github.com/chipfighter/context-attachment-manager/tree/v0.19.0/eval).
-- Offline regression tests and local diagnostics are documented in [spike/README.md](../spike/README.md).
+Offline regression tests and local diagnostics are documented in [spike/README.md](../spike/README.md).
