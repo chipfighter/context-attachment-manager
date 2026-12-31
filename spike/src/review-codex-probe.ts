@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { codexHome } from "../../plugin/src/adapters/codex/codexconfig.ts";
-import { systemEnv } from "../transport/v20-replay-host.ts";
+import { systemEnv } from "../transport/host-loopback.ts";
 import { dedicatedHome } from "./review-codex-probe-profile.ts";
 
 const [mode, lang, ...extra] = process.argv.slice(2);

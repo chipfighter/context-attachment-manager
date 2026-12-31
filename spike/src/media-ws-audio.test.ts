@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { WsTurn } from "../../plugin/src/adapters/codex/ws.ts";
 import { audioFixture } from "./media-relay-fixture.ts";
-import { sample } from "../transport/astra-clips.ts";
+import { sample } from "../transport/audio-clips.ts";
 import { line } from "./testfixtures.ts";
 
 type Json = Record<string,any>;

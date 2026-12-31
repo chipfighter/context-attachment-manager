@@ -13,7 +13,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { startProjectPanel } from "../../plugin/src/project-panel.ts";
 import { png } from "./testkit.ts";
 import { pdfFile } from "./pdf-fixtures.ts";
-import { videoEdges } from "../transport/c6-scene.ts";
+import { videoEdges } from "../transport/media-video-fixture.ts";
 import { ProjectStore } from "../../plugin/src/core/project/store.ts";
 
 const root = resolve(import.meta.dirname, "../..");

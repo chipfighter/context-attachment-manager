@@ -6,7 +6,7 @@ import test from "node:test";
 import { rewriteCodexStream } from "../../plugin/src/adapters/codex/http-stream.ts";
 import { codexRequestReader } from "../../plugin/src/adapters/codex/request-reader.ts";
 import { BodyTooLarge } from "../../plugin/src/core/engine/request-body.ts";
-import { capacityFixture } from "./eval-v20-capacity.ts";
+import { capacityFixture } from "./codex-capacity-fixture.ts";
 
 test("verified history still has to fit after the streamed rewrite adds placeholders", () => {
   using root = mkdtempDisposableSync(join(tmpdir(), "cam-stream-limit-"));

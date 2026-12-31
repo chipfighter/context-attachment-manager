@@ -7,12 +7,12 @@ import { tmpdir } from "node:os";
 import { planWindow } from "../../plugin/src/core/media/window.ts";
 import { decodeVideo } from "../../plugin/src/core/media/video-decode.ts";
 import { videoFixture } from "./media-video-fixture.ts";
-import { videoEdges } from "../transport/c6-scene.ts";
+import { videoEdges } from "../transport/media-video-fixture.ts";
 
 type Json=Record<string,any>;
 const file="take.mp4";
 const skip=process.env.CAM_TEST_VIDEO!=="1"||!["win32","linux"].includes(process.platform);
-const temporary=()=>mkdtempDisposableSync(join(realpathSync.native(tmpdir()),"cam-c6-cycle-"));
+const temporary=()=>mkdtempDisposableSync(join(realpathSync.native(tmpdir()),"cam-video-cycle-"));
 const frames=(row:Json[])=>row.filter(p=>p.type==="input_image").map(p=>Buffer.from(p.image_url.split(",")[1],"base64"));
 const tracks=(row:Json[])=>row.filter(p=>p.type==="input_audio").map(p=>Buffer.from(p.audio_url.split(",")[1],"base64"));
 const continuations=(row:Json[])=>row.filter(p=>p.text?.includes("Next clip parameters"))

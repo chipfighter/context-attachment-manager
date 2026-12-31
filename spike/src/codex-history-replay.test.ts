@@ -11,7 +11,7 @@ import { rolloverIndex } from "../../plugin/src/adapters/codex/screenshot-groups
 import { buildIndex, readVerifiedThreadHistory, verifiedImages } from "../../plugin/src/adapters/codex/thread-index.ts";
 import { callTool,toolsFor } from "../../plugin/src/mcp-codex.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
-import { capacityFixture, capacityPng } from "./eval-v20-capacity.ts";
+import { capacityFixture, capacityPng } from "./codex-capacity-fixture.ts";
 import { line,THREAD,turn } from "./testfixtures.ts";
 
 type Json=Record<string,any>;

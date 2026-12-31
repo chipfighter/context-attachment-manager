@@ -10,7 +10,7 @@ import { pinProject, readProjectMp4, readProjectWav } from "../../plugin/src/cor
 import { MediaStore } from "../../plugin/src/core/media/store.ts";
 import type { MediaProject } from "../../plugin/src/core/media/types.ts";
 import { VideoStore, videoAvailable, type VideoScope } from "../../plugin/src/core/media/video-store.ts";
-import { videoEdges } from "../transport/c6-scene.ts";
+import { videoEdges } from "../transport/media-video-fixture.ts";
 
 const skip = !["win32", "linux"].includes(process.platform);
 const binary = { skip: skip || process.env.CAM_TEST_VIDEO !== "1" };

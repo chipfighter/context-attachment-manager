@@ -8,7 +8,7 @@ import test, { type TestContext } from "node:test";
 import { rewriteCodexInput } from "../../plugin/src/adapters/codex/engine.ts";
 import { hasGeneratedReader } from "../../plugin/src/adapters/codex/history-readers.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
-import { capacityPng } from "./eval-v20-capacity.ts";
+import { capacityPng } from "./codex-capacity-fixture.ts";
 import { line, startThread, THREAD, turn } from "./testfixtures.ts";
 
 type Json = Record<string, any>;

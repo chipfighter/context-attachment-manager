@@ -42,7 +42,7 @@ test("local documentation links and runnable spike paths resolve", () => {
     const prose = body.replace(/^```[^\n]*\n[\s\S]*?^```/gm, "").replace(/`[^`\n]*`/g, "");
     for (const [, target] of prose.matchAll(/\]\(([^\s)]+)\)/g)) errors.push(...check(file, target));
     // Old task logs name files as they were at the time. Only current examples must run.
-    if (file.startsWith("docs/history/") || file.startsWith("eval/archive/") || file === "CHANGELOG.md") continue;
+    if (file.startsWith("docs/history/") || file === "CHANGELOG.md") continue;
     for (const [path] of body.matchAll(/\bspike\/[\w/-]+[\w.-]*\.ts\b/g))
       if (!existsSync(join(root, path))) errors.push(file + " -> " + path);
   }

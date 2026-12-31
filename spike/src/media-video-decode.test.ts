@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { decodeVideo, previewVideo, probeVideo, videoPageSizes, type VideoSpec } from "../../plugin/src/core/media/video-decode.ts";
 import { inspectWav } from "../../plugin/src/core/media/wav.ts";
-import { verifySync, videoEdges } from "../transport/c6-scene.ts";
+import { verifySync, videoEdges } from "../transport/media-video-fixture.ts";
 
 const skip = process.env.CAM_TEST_VIDEO !== "1";
 

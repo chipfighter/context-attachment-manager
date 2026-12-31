@@ -245,7 +245,7 @@ The [platform adapter](https://github.com/chipfighter/context-attachment-manager
 - [Real-world long Codex sessions](eval/codex-long-sessions.md)　In a paired video review continuation (turn 44, after 5 compactions), stock Codex took 21 requests and 8 min 13 s after an HD upload failed; Codex + CAM recovered four stills from history in 5 requests and 1 min 45 s (−75.6% total input; Q2 alone was ~13 s slower). On a second huge forked session (turn 71), CAM finished auto-compaction and retrieved the chosen original plus two previews in ~126 s, while stock dropped five times over ~401 s without finishing.
 - [Multi-version real-session telemetry](eval/codex-history-telemetry.md)　Across 3,773 metered responses in those two real projects (`v0.21.3`–`v0.24.0`), weighted cache hit rate was 97.71% (99.54% median per response), 971 matched HTTP bodies shrank from 103.88 GB to 12.17 GB (−88.3%), 257 requests over 256 MiB completed under budget, and all 394 delivered images matched originals byte-for-byte.
 
-[See the real-world reports, methodology and archived synthetic checks →](eval/README.md)
+[See the real-world reports and methodology →](eval/README.md)
 
 ---
 

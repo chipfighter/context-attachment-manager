@@ -5,7 +5,7 @@ import { audioMarker, emptyWindow, projectAudio } from "../../plugin/src/adapter
 import type { VideoGroup } from "../../plugin/src/adapters/codex/video-group.ts";
 import type { AudioCall, AudioGroup } from "../../plugin/src/core/media/types.ts";
 import { renderWav } from "../../plugin/src/core/media/wav.ts";
-import { sample } from "../transport/astra-clips.ts";
+import { sample } from "../transport/audio-clips.ts";
 
 type Json = Record<string, any>;
 const budget = 16 * 1024 ** 2;

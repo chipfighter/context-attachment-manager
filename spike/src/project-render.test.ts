@@ -10,7 +10,7 @@ import { inspectWav } from "../../plugin/src/core/media/wav.ts";
 import { decodePng } from "../../plugin/src/core/png.ts";
 import { render, RenderError } from "../../plugin/src/core/project/render.ts";
 import type { Rendered } from "../../plugin/src/core/project/types.ts";
-import { verifySync, videoEdges } from "../transport/c6-scene.ts";
+import { verifySync, videoEdges } from "../transport/media-video-fixture.ts";
 import { labelsIn, pdfFile } from "./pdf-fixtures.ts";
 import { workflow } from "./project-workflow-fixtures.ts";
 import { png } from "./testkit.ts";

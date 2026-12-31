@@ -12,7 +12,7 @@ import { PLUGIN_ID, SERVER_NAME } from "../../plugin/src/adapters/codex/install.
 import { decodeBody, encodeBody, outboundProxy } from "../../plugin/src/core/engine/transport.ts";
 import { closeConnections, sendUpstream } from "../../plugin/src/core/engine/upstream.ts";
 import { forwardHeaders, routeOf } from "../../plugin/src/proxy.ts";
-import { systemEnv } from "../transport/v20-replay-host.ts";
+import { systemEnv } from "../transport/host-loopback.ts";
 import { AppServer } from "./appserver.ts";
 import { actions, base, cli, hash, instructions, model, observer, projectOnly, session, verifyOutput, withIdentity, witnesses, type Json } from "./project-codex-host.ts";
 import type { Fixture, verify } from "./project-codex-probe.ts";

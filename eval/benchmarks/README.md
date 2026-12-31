@@ -2,7 +2,7 @@
 
 [简体中文](README_CN.md) · [Evaluation index](../README.md)
 
-This directory defines how to run a formal comparison. Current reports focus on real long-running multimodal sessions—see the [evaluation index](../README.md). A release can ship with regression checks alone. Earlier synthetic benchmarks and historical trials remain archived in Git tag [`v0.24.0`](https://github.com/chipfighter/context-attachment-manager/tree/v0.24.0/eval).
+This directory defines how to run a formal comparison. Current reports focus on real long-running multimodal sessions—see the [evaluation index](../README.md). A release can ship with regression checks alone.
 
 ## Choose the smallest test that answers the question
 
@@ -17,7 +17,7 @@ Schedule large live suites when the decision warrants them. Before starting, rec
 These examples run offline from the repository root on Node.js 24+. Select individual files as needed. Neither command contacts a model.
 
 ```sh
-node --test spike/src/eval-order-cost.test.ts spike/src/screenshot-groups.test.ts spike/src/notes.test.ts
+node --test spike/src/screenshot-groups.test.ts spike/src/notes.test.ts
 node --test spike/src/codex-rating-cache.test.ts spike/src/claude-cache.test.ts spike/src/visual-antigravity-rewrite.test.ts spike/src/sdk.test.ts
 ```
 
@@ -38,7 +38,7 @@ Keep rare changes in repetitive sequences visible to the test. Track explicit ch
 2. **Set the scoring rules first.** Define the target IDs and order, when to abstain or clarify, task success and acceptable regressions. Vary layouts, image families and seeds. Hold out tasks from tuning. Separate scripted replay from autonomous selection.
 3. **Pair the runs.** Use identical assets and questions within each pair, fresh sessions and alternating run order. Show independent task counts, repeats per task, run conditions and paired differences. Report repeated fixtures, forks of the same history and questions within one task separately. Estimate uncertainty across independent tasks. Show individual results for small samples.
 4. **Separate routes.** Distinguish HTTP, WebSocket and fallback in Codex. Record breakpoints, cache writes and resume in Claude Code. Separate ordinary retrieval, host rereads and handoff in Antigravity App. For custom agents, identify host labels, pinned IDs, authorization scope and available usage fields. Simulated providers verify protocol and delivery only.
-5. **Keep the evidence auditable.** Publish reproducible synthetic fixtures, sanitized counters, grading rules, commands, failures and limitations. Keep real sessions and original user assets local. Tie every claim to its build and workload.
+5. **Keep the evidence auditable.** Publish sanitized counters, grading rules, reproduction steps, failures and limitations. Keep real sessions and original user assets local. Tie every claim to its build and workload.
 
 ## Report quality, cost and cache behavior together
 

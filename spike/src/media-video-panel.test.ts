@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { startThread } from "./testfixtures.ts";
-import { videoEdges } from "../transport/c6-scene.ts";
+import { videoEdges } from "../transport/media-video-fixture.ts";
 import { VideoStore } from "../../plugin/src/core/media/video-store.ts";
 import { MediaStore } from "../../plugin/src/core/media/store.ts";
 import { previewVideo } from "../../plugin/src/core/media/video-decode.ts";

@@ -10,7 +10,7 @@ import { codexHistoryLimit, codexRequestReader, InsufficientOmissions, type Chec
 import { BodyTooLarge, readManagedBody, requestLimit } from "../../plugin/src/core/engine/request-body.ts";
 import { encodeBody } from "../../plugin/src/core/engine/transport.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
-import { capacityFixture } from "./eval-v20-capacity.ts";
+import { capacityFixture } from "./codex-capacity-fixture.ts";
 import { THREAD } from "./testfixtures.ts";
 
 const MiB=1024**2;

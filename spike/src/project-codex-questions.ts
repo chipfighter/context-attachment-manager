@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { connectProject } from "../../sdk/src/project.ts";
 import type { ProjectStore } from "../../plugin/src/core/project/store.ts";
-import { sample } from "../transport/astra-clips.ts";
+import { sample } from "../transport/audio-clips.ts";
 import { CORNER_IMAGES } from "./testkit.ts";
 import { hash } from "./project-codex-host.ts";
 

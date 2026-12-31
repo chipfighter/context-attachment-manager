@@ -1,6 +1,5 @@
 // Purpose: one Claude Code process for the v0.12 probes (v12-claude-*.ts): messages in and events out as JSON lines,
-// as Claude Desktop runs it (the same as eval-long.ts's, which runs on import and cannot be shared). Image data stays out
-// of the log.
+// as Claude Desktop runs it. Image data stays out of the log.
 // Input: Claude Code's arguments, environment, folder and a log file. Output: each turn's events and its result.
 
 import { spawn, type ChildProcess } from "node:child_process";

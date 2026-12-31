@@ -6,7 +6,7 @@ import test from "node:test";
 import { rewriteBody } from "../../plugin/src/adapters/codex/engine.ts";
 import { commitReplay, type ReplayReceipt } from "../../plugin/src/adapters/codex/replay.ts";
 import { logToolFor } from "../../plugin/src/adapters/codex/tool-logs.ts";
-import { capacityFixture } from "./eval-v20-capacity.ts";
+import { capacityFixture } from "./codex-capacity-fixture.ts";
 import { line } from "./testfixtures.ts";
 
 function fixture(root: string, screens: number) {

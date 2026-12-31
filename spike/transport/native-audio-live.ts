@@ -11,8 +11,8 @@ import { createServer, type ServerResponse } from "node:http";
 import { join, resolve } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { AppServer } from "../src/appserver.ts";
-import { excerpt, receipts, sample } from "./astra-clips.ts";
-import { systemEnv } from "./v20-replay-host.ts";
+import { excerpt, receipts, sample } from "./audio-clips.ts";
+import { systemEnv } from "./host-loopback.ts";
 import { findCodexCli } from "../../plugin/src/adapters/codex/codexcli.ts";
 import { codexHome } from "../../plugin/src/adapters/codex/codexconfig.ts";
 
@@ -144,7 +144,7 @@ async function run(offline: boolean, slot: string | undefined, compact: boolean,
   mkdirSync(profile);
   const home = offline ? profile : codexHome();
   Object.assign(process.env, { CODEX_HOME: home, CAM_DATA_DIR: data, CAM_LANG: "zh", CAM_AUTO_UPDATE: "0", CAM_UPSTREAM_H2: "0" });
-  const { settings, server } = await import("./v20-pilot-tools.ts");
+  const { settings, server } = await import("./host-settings.ts");
   const { text, archiveThreads } = await import("../src/testkit.ts");
   const { nativeRequest, requestIdentity, rewriteBody } = await import("../../plugin/src/adapters/codex/engine.ts");
   const { writeSelection } = await import("../../plugin/src/core/selection.ts");
@@ -275,7 +275,7 @@ async function run(offline: boolean, slot: string | undefined, compact: boolean,
     const opts = cfg.options.filter(v => !/^(model=|model_reasoning_effort=|features\.code_mode|features\.respect_system_proxy)/.test(v));
     opts.push('model="' + model + '"', 'model_reasoning_effort="low"', "features.code_mode=true", "features.code_mode_only=true",
       "features.respect_system_proxy=" + !offline, "chatgpt_base_url=" + JSON.stringify(offline ? url.split("/backend-api")[0] : "https://chatgpt.com"),
-      ...mcp(key, [server], "cam_read_audio"), ...mcp("studio", [join(import.meta.dirname, "astra-clips.ts"), "--mcp", "native", file, journal], "read_audio"));
+      ...mcp(key, [server], "cam_read_audio"), ...mcp("studio", [join(import.meta.dirname, "audio-clips.ts"), "--mcp", "native", file, journal], "read_audio"));
     if (offline) {
       const catalog = join(dir, "catalog.json");
       writeFileSync(catalog, JSON.stringify({ models: [{

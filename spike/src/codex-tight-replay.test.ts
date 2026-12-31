@@ -6,8 +6,8 @@ import test from "node:test";
 import { WsTurn } from "../../plugin/src/adapters/codex/ws.ts";
 import { rewriteBody } from "../../plugin/src/adapters/codex/engine.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
-import { capacityFixture, capacityPng } from "./eval-v20-capacity.ts";
-import { wsPair } from "./eval-v20-wire-long.ts";
+import { capacityFixture, capacityPng } from "./codex-capacity-fixture.ts";
+import { wsPair } from "./codex-wire-fixture.ts";
 import { line, turn, startThread, THREAD } from "./testfixtures.ts";
 
 type Item = Record<string,any>;

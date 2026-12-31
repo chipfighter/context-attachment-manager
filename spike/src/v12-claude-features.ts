@@ -1,8 +1,8 @@
 // Purpose: v0.12 gate 1 on Claude (docs/history/v0.12/plan.md §5; user 2026-11-22: Codex's quota was used up, so the gate runs
 // on Claude, and the user tries Codex by hand). Do the models write the new feature lines: one of five categories and a
 // name, the characters in the picture, the user's ratings, and nothing about it in the reply?
-// Claude Code's command line with a copy of this checkout's plugin, its own engine and the eval's own configuration
-// (eval-long-setup.ts), one session; the user's words never name a category. Turns: a heroine's three views and her cat;
+// Claude Code's command line with a copy of this checkout's plugin, its own engine and test configuration
+// (claude-setup-fixture.ts), one session; the user's words never name a category. Turns: a heroine's three views and her cat;
 // a keyframe of both in the study (its file name and the words carry a shot number); four screenshots of a settings
 // page, one step apart; a scanned contract page; a palette; a rating of the keyframe.
 // Input: [--label name] [--lang zh|en] [--model haiku|sonnet] [--effort low] [--port 17941]; CAM_EVAL_CLAUDE_CONFIG (the
@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addNotes, lineParts, type Notes } from "../../plugin/src/core/notes.ts";
 import { Session } from "./claude-session.ts";
-import { claudeConfigDir, preparePlugin, repo, startEngine } from "./eval-long-setup.ts";
+import { claudeConfigDir, preparePlugin, repo, startEngine } from "./claude-setup-fixture.ts";
 import { CATEGORY_IMAGES } from "./testkit.ts";
 
 type Json = Record<string, any>;

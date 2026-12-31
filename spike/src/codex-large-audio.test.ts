@@ -13,7 +13,7 @@ import { nativeToolFor } from "../../plugin/src/adapters/codex/native-reader.ts"
 import { codexRequestReader, type CheckOmissions } from "../../plugin/src/adapters/codex/request-reader.ts";
 import { BodyTooLarge, readManagedBody } from "../../plugin/src/core/engine/request-body.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
-import { capacityPng } from "./eval-v20-capacity.ts";
+import { capacityPng } from "./codex-capacity-fixture.ts";
 import { line, startThread, THREAD, turn } from "./testfixtures.ts";
 
 type Row = Record<string, any>;

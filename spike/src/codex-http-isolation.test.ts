@@ -14,8 +14,8 @@ import { fileURLToPath } from "node:url";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import { engineHealth } from "../../plugin/src/engine.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
-import { capacityFixture } from "./eval-v20-capacity.ts";
-import { checkTools } from "./eval-v20-wire-long.ts";
+import { capacityFixture } from "./codex-capacity-fixture.ts";
+import { checkTools } from "./codex-wire-fixture.ts";
 import { engineTestPort } from "./proxy-test-ports.ts";
 import { line, red, startThread, turn, upload } from "./testfixtures.ts";
 

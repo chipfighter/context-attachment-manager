@@ -8,7 +8,7 @@ import test from "node:test";
 import { rewriteIndexedInput } from "../../plugin/src/adapters/codex/engine.ts";
 import { loadRequestIndex } from "../../plugin/src/adapters/codex/request-index.ts";
 import { findImages } from "../../plugin/src/adapters/protocols/openai-responses/images.ts";
-import { protectPrefix } from "./eval-v20-boundary.ts";
+import { protectPrefix } from "./codex-boundary-fixture.ts";
 import { assistant, blue, line, red, startThread, THREAD, turn, upload } from "./testfixtures.ts";
 
 test("a verified original batch keeps the 12 tool exchanges byte-stable only until the host replaces history",()=>{

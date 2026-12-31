@@ -8,7 +8,7 @@ import { rewriteCodexInput } from "../../plugin/src/adapters/codex/engine.ts";
 import { WsTurn } from "../../plugin/src/adapters/codex/ws.ts";
 import { findImages } from "../../plugin/src/adapters/protocols/openai-responses/images.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
-import { capacityPng } from "./eval-v20-capacity.ts";
+import { capacityPng } from "./codex-capacity-fixture.ts";
 import { line, startThread, THREAD, turn } from "./testfixtures.ts";
 
 // Six 64 x 64 PNGs fit. The seventh leaves room for four after a batch.

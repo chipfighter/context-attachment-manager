@@ -5,7 +5,7 @@ import { mkdtempDisposableSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { scene } from "../transport/c4-scene.ts";
+import { scene } from "../transport/media-cycle-fixture.ts";
 import { audioFixture } from "./media-relay-fixture.ts";
 
 type Json = Record<string, any>;

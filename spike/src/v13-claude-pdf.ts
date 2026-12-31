@@ -1,5 +1,5 @@
 // Purpose: v0.13 — PDFs in a real Claude Code session (docs/design.md#pdf). Claude Code's command line with a copy of this
-// checkout's plugin and its own engine (eval-long-setup.ts), one session in a folder holding two PDFs: a report of four
+// checkout's plugin and its own engine (claude-setup-fixture.ts), one session in a folder holding two PDFs: a report of four
 // pages with text, and a scan of two pages (images only). Turns: read the report, one sentence; a detail of its third
 // page (the PDF is a placeholder by then, so the model fetches the page); read the scan, one sentence; a detail of its
 // first page; a closing turn. The engine's log says what each request did with the PDFs.
@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Session } from "./claude-session.ts";
-import { claudeConfigDir, preparePlugin, repo, startEngine } from "./eval-long-setup.ts";
+import { claudeConfigDir, preparePlugin, repo, startEngine } from "./claude-setup-fixture.ts";
 
 // A brief of four pages (the facts the turns ask about are on pages 3 and 1 of the two documents), two handwritten-
 // looking notes, and the pictures of both for `--kind image`.

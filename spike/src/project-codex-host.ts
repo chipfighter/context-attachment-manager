@@ -13,7 +13,7 @@ import { findCodexCli, runCodex } from "../../plugin/src/adapters/codex/codexcli
 import { PLUGIN_ID, SERVER_NAME } from "../../plugin/src/adapters/codex/install.ts";
 import { GoogleSession } from "../../plugin/src/adapters/antigravity/handoff-profile.ts";
 import { ProjectIdentities } from "../../plugin/src/project-identity.ts";
-import { systemEnv } from "../transport/v20-replay-host.ts";
+import { systemEnv } from "../transport/host-loopback.ts";
 import { AppServer } from "./appserver.ts";
 import { archiveThreads, text } from "./testkit.ts";
 
