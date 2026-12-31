@@ -2,47 +2,47 @@
 
 [产品方案](plan.md) · [验收与测试预算](acceptance.md) · [维护指南](../../README.md)
 
-**版本验收**　2026-12-21，算法冻结于整体验收构建 `1343c5a484b3`。[十轮真机对照](../../../eval/validation/retrieval/v20-pilot_CN.md)完成。已验证自主回读与最终交付，测试脚本在第九轮触发保护，CAM 组续接一次。未通过全程无人干预验收，未证明普遍节费。
+**版本验收**　2026-12-21，算法冻结于整体验收构建 `1343c5a484b3`。[十轮真机对照](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/v20-pilot_CN.md)完成。已验证自主回读与最终交付，测试脚本在第九轮触发保护，CAM 组续接一次。未通过全程无人干预验收，未证明普遍节费。
 
-**T20-03、06、08 交叉检查与简化**　汇总[普通对话和独立任务对照](../../../eval/benchmarks/v20-general_CN.md)。复用请求内选图结果和轮次校验。核实[压缩后换批](../../../spike/src/codex-tight-replay.test.ts)、[工具不可用和报错原文](../../../spike/src/codex-history-replay.test.ts)。未调整已有预测参数。
+**T20-03、06、08 交叉检查与简化**　汇总[普通对话和独立任务对照](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-general_CN.md)。复用请求内选图结果和轮次校验。核实[压缩后换批](../../../spike/src/codex-tight-replay.test.ts)、[工具不可用和报错原文](../../../spike/src/codex-history-replay.test.ts)。未调整已有预测参数。
 
-**T20-03、06、08 提前释放额度**　[输入差额](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/plugin/src/adapters/codex/cache-samples.ts)与[已确认回执](../../../plugin/src/core/cache-feedback.ts)共同估算同一分区的净节省，扣除额外开销和已用额度。对相同的两个长任务[回放提前结束与立即回看](../../../spike/src/eval-v20-session-forks.ts)，分别核对总费用、额外取图和峰值。见[取舍和反例](../../../eval/benchmarks/v20-session-wire_CN.md)。
+**T20-03、06、08 提前释放额度**　[输入差额](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/plugin/src/adapters/codex/cache-samples.ts)与[已确认回执](../../../plugin/src/core/cache-feedback.ts)共同估算同一分区的净节省，扣除额外开销和已用额度。对相同的两个长任务[回放提前结束与立即回看](../../../spike/src/eval-v20-session-forks.ts)，分别核对总费用、额外取图和峰值。见[取舍和反例](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-session-wire_CN.md)。
 
-**T20-03、06、08 全程费用与整轮峰值**　[用量反馈](../../../plugin/src/core/cache-feedback.ts)累计已确认的输入，并限制可采信的历史时间范围。[释放估价](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/plugin/src/adapters/codex/screen-cache.ts)比较立即结束与继续繁忙工作的风险。[逐轮核价](../../../spike/src/eval-v20-session-peaks.ts)复查同一批长任务、图前后位置和中途停止，见[验收数据与反例](../../../eval/benchmarks/v20-session-wire_CN.md)。
+**T20-03、06、08 全程费用与整轮峰值**　[用量反馈](../../../plugin/src/core/cache-feedback.ts)累计已确认的输入，并限制可采信的历史时间范围。[释放估价](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/plugin/src/adapters/codex/screen-cache.ts)比较立即结束与继续繁忙工作的风险。[逐轮核价](../../../spike/src/eval-v20-session-peaks.ts)复查同一批长任务、图前后位置和中途停止，见[验收数据与反例](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-session-wire_CN.md)。
 
-**T20-03、06、08 同一会话的改写成本**　[统一估价](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/plugin/src/adapters/codex/screen-cache.ts)按已确认的实际位置分别计量图片、工具文字和对话文字。同一 WS 增量前缀允许[前后两批暂留](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/plugin/src/adapters/codex/screen-continuity.ts)，不叠加已省文字。复用原任务，增加[同一份源码和文稿的前后位置对照](../../../spike/src/eval-v20-session-context.ts)。见[实际请求与反例](../../../eval/benchmarks/v20-session-wire_CN.md)。
+**T20-03、06、08 同一会话的改写成本**　[统一估价](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/plugin/src/adapters/codex/screen-cache.ts)按已确认的实际位置分别计量图片、工具文字和对话文字。同一 WS 增量前缀允许[前后两批暂留](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/plugin/src/adapters/codex/screen-continuity.ts)，不叠加已省文字。复用原任务，增加[同一份源码和文稿的前后位置对照](../../../spike/src/eval-v20-session-context.ts)。见[实际请求与反例](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-session-wire_CN.md)。
 
-**T20-03、06、08 连续会话和首次省略**　[截图记录](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/plugin/src/adapters/codex/screen-continuity.ts)在增量传输中保留前一阶段尚待退出的位置，按图后文稿和可能的回读计价。[历史预算](../../../plugin/src/adapters/codex/history-budget.ts)在确认首次省略时处理可逐字取回的[重复测量记录](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/plugin/src/adapters/codex/log-rows.ts)。见[回归](../../../spike/src/codex-joint-release.test.ts)和[两条连续会话](../../../eval/benchmarks/v20-session-wire_CN.md)。日志工具不可用或日志不适合摘录时收益受限。
+**T20-03、06、08 连续会话和首次省略**　[截图记录](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/plugin/src/adapters/codex/screen-continuity.ts)在增量传输中保留前一阶段尚待退出的位置，按图后文稿和可能的回读计价。[历史预算](../../../plugin/src/adapters/codex/history-budget.ts)在确认首次省略时处理可逐字取回的[重复测量记录](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/plugin/src/adapters/codex/log-rows.ts)。见[回归](../../../spike/src/codex-joint-release.test.ts)和[两条连续会话](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-session-wire_CN.md)。日志工具不可用或日志不适合摘录时收益受限。
 
-**T20-01、06、08 正常回执校准**　[计量读取器](../../../plugin/src/core/engine/response-usage.ts)只使用正常响应。[会话内校准](../../../plugin/src/core/cache-feedback.ts)核实连续前缀和时间间隔后，调整 Codex 截图暂留或 Claude Code 缓存标记竞争时的选择。缺报、方向反转和切换模型时撤回原判断，见[策略回归](../../../spike/src/cache-feedback.test.ts)。[协议与客户端回放](../../../eval/benchmarks/v20-feedback-wire_CN.md)覆盖 15 条新任务和 22 条旧任务，另验收长任务容量。持续命中和突发失效仍有费用反例。
+**T20-01、06、08 正常回执校准**　[计量读取器](../../../plugin/src/core/engine/response-usage.ts)只使用正常响应。[会话内校准](../../../plugin/src/core/cache-feedback.ts)核实连续前缀和时间间隔后，调整 Codex 截图暂留或 Claude Code 缓存标记竞争时的选择。缺报、方向反转和切换模型时撤回原判断，见[策略回归](../../../spike/src/cache-feedback.test.ts)。[协议与客户端回放](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-feedback-wire_CN.md)覆盖 15 条新任务和 22 条旧任务，另验收长任务容量。持续命中和突发失效仍有费用反例。
 
-**T20-03、06、08 停顿与缓存变化**　[估价模块](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/plugin/src/adapters/codex/screen-cache.ts)以当前可核实的相同日志、空闲时间和近期视觉需求估算保留图片的收益。确认时间和中断检查见[生产路径测试](../../../spike/src/codex-idle-screen.test.ts)，结果见[新任务与停顿扫描](../../../eval/benchmarks/v20-idle-wire_CN.md)。[日志工具声明](../../../plugin/src/adapters/codex/tool-logs.ts)同时支持从最后一份完整清单开始逐项核实增加和移除通知，未核实的声明不提供省略资格。
+**T20-03、06、08 停顿与缓存变化**　[估价模块](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/plugin/src/adapters/codex/screen-cache.ts)以当前可核实的相同日志、空闲时间和近期视觉需求估算保留图片的收益。确认时间和中断检查见[生产路径测试](../../../spike/src/codex-idle-screen.test.ts)，结果见[新任务与停顿扫描](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-idle-wire_CN.md)。[日志工具声明](../../../plugin/src/adapters/codex/tool-logs.ts)同时支持从最后一份完整清单开始逐项核实增加和移除通知，未核实的声明不提供省略资格。
 
-**T20-02、03、04、06、08 短对话与截图转文字**　[工具声明回环](../../../eval/benchmarks/v20-declarations-host_CN.md)区分真实 MCP 与显式声明。实现[纯文字连续增量](../../../spike/src/codex-ws-text.test.ts)、[已发送截图短期保留](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/plugin/src/adapters/codex/screen-continuity.ts)和[按压力及新画面退出](../../../spike/src/codex-screen-continuity.test.ts)。[16 条任务](../../../eval/benchmarks/v20-switch-wire_CN.md)另测全冷、连续写作和最后明确撤图。保留并纳入 Codex 子代理取图修复，子线程共享根会话时只在本地确认归属后按子线程自身权限取图，见[来源核验](../../../spike/src/codex-verified-history.test.ts)。
+**T20-02、03、04、06、08 短对话与截图转文字**　[工具声明回环](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-declarations-host_CN.md)区分真实 MCP 与显式声明。实现[纯文字连续增量](../../../spike/src/codex-ws-text.test.ts)、[已发送截图短期保留](https://github.com/chipfighter/context-attachment-manager/blob/v0.20.0/plugin/src/adapters/codex/screen-continuity.ts)和[按压力及新画面退出](../../../spike/src/codex-screen-continuity.test.ts)。[16 条任务](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-switch-wire_CN.md)另测全冷、连续写作和最后明确撤图。保留并纳入 Codex 子代理取图修复，子线程共享根会话时只在本地确认归属后按子线程自身权限取图，见[来源核验](../../../spike/src/codex-verified-history.test.ts)。
 
-**T20-03、06、08 工具日志与副本**　[重放试算](../../../plugin/src/adapters/codex/history-budget.ts)按可用性核对和价格决定是否对旧日志、过期截图副本再腾空间。[按行读取](../../../plugin/src/adapters/codex/tool-logs.ts)只认确认过的当前任务记录。覆盖[隔离与分页](../../../spike/src/codex-log-security.test.ts)、[同轮折叠与再取](../../../spike/src/codex-history-replay.test.ts)、[多档协议对照](../../../eval/benchmarks/v20-log-wire_CN.md)、[真实 MCP 回环](../../../eval/benchmarks/v20-log-host_CN.md)及[副本时机](../../../eval/benchmarks/v20-copy-policy_CN.md)。已有日志压力时按近期日志大小预留。普通容量下保留当轮副本。操作日志不享受图片入口余量。
+**T20-03、06、08 工具日志与副本**　[重放试算](../../../plugin/src/adapters/codex/history-budget.ts)按可用性核对和价格决定是否对旧日志、过期截图副本再腾空间。[按行读取](../../../plugin/src/adapters/codex/tool-logs.ts)只认确认过的当前任务记录。覆盖[隔离与分页](../../../spike/src/codex-log-security.test.ts)、[同轮折叠与再取](../../../spike/src/codex-history-replay.test.ts)、[多档协议对照](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-log-wire_CN.md)、[真实 MCP 回环](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-log-host_CN.md)及[副本时机](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-copy-policy_CN.md)。已有日志压力时按近期日志大小预留。普通容量下保留当轮副本。操作日志不享受图片入口余量。
 
 **T20-03、06、08 重连与跨轮稳定性**　实现[按完整动作比较最近截图](../../../plugin/src/adapters/codex/replay.ts)、[同轮压缩和跨轮占位](../../../spike/src/codex-tight-replay.test.ts)、[当轮取回与禁用核验](../../../spike/src/codex-tight-recall.test.ts)、[大帧入口](../../../spike/src/codex-tight-ingress.test.ts)和[拒收反馈](../../../spike/src/codex-replay-pressure.test.ts)。[真实 CLI 回环](../../../spike/transport/v20-replay-host.ts)区分已知上限和首次 413 后的宿主重试。[百步回放](../../../spike/src/eval-v20-endurance.ts)检查输入与上行字节、完整前缀和工具结果。[最终回复特征](../../../spike/src/eval-v20-late-notes.ts)已能避免回填旧占位。[顺便多省图](../../../spike/src/eval-v20-natural-report.ts)、提前折叠取图副本以及最后一张图提前退出仍限于实验。
 
 **T20-06、08 完整重发**　实现[完整重放保护](../../../plugin/src/adapters/codex/replay.ts)，实际回放覆盖[多次重连](../../../spike/src/eval-v20-replay-wire.ts)、[HTTP 进程重启](../../../spike/src/eval-v20-replay-http.ts)、[取回及隔离](../../../spike/src/codex-replay-recall.test.ts)和[并行组、压缩、失败与回退](../../../spike/src/codex-replay.test.ts)。[文字阶段](../../../spike/src/eval-v20-text-exit.ts)保留三种离线算法，等待独立复验。
 
-**T20-06、08 追问与重连成本**　[39 条新任务](../../../eval/benchmarks/v20-revisit_CN.md)按脚本独立核对即时回答与追加收尾。[帧账本](../../../spike/src/eval-v20-ws-cost.ts)对同一已发送前缀分别模拟重连缓存损失，排除本机拒绝和探针。下一步用真实编码与可恢复历史验证完整重放超限时的额外省略。提前省略不能推迟后续批次，重连也不能忘记已省略位置。
+**T20-06、08 追问与重连成本**　[39 条新任务](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-revisit_CN.md)按脚本独立核对即时回答与追加收尾。[帧账本](../../../spike/src/eval-v20-ws-cost.ts)对同一已发送前缀分别模拟重连缓存损失，排除本机拒绝和探针。下一步用真实编码与可恢复历史验证完整重放超限时的额外省略。提前省略不能推迟后续批次，重连也不能忘记已省略位置。
 
-**T20-06、08 请求入口和重放**　[历史图片预算](../../../plugin/src/adapters/codex/request-reader.ts)在 260 张图的完整回放中经真实本地代理验证。固定、明确限额、位置不唯一及原件变化不得放宽限制。另有[WS 传输](../../../spike/src/eval-v20-wire-policy.ts)和[25 条新对话](../../../eval/benchmarks/v20-continuity_CN.md)的离线对照。延后换批及允许单张截图跨轮仍属试验。
+**T20-06、08 请求入口和重放**　[历史图片预算](../../../plugin/src/adapters/codex/request-reader.ts)在 260 张图的完整回放中经真实本地代理验证。固定、明确限额、位置不唯一及原件变化不得放宽限制。另有[WS 传输](../../../spike/src/eval-v20-wire-policy.ts)和[25 条新对话](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-continuity_CN.md)的离线对照。延后换批及允许单张截图跨轮仍属试验。
 
-**T20-06、08 长任务自动化**　[新策略](../../../spike/src/eval-v20-boundary.ts)补充增量冻结、空间预留和按已知压缩条件保护最早一组。实际请求回放核对[12 次工具调用和压缩](../../../spike/src/codex-boundary.test.ts)、[60 步 HTTP 和 WS](../../../spike/src/eval-v20-wire-long.ts)。[18 条长任务与 12 条短对话](../../../eval/benchmarks/v20-automation_CN.md)中有原生先超限、仅代理先超限及双方均完成的例子。压缩假设会改变结论，不开启默认跨轮保留。
+**T20-06、08 长任务自动化**　[新策略](../../../spike/src/eval-v20-boundary.ts)补充增量冻结、空间预留和按已知压缩条件保护最早一组。实际请求回放核对[12 次工具调用和压缩](../../../spike/src/codex-boundary.test.ts)、[60 步 HTTP 和 WS](../../../spike/src/eval-v20-wire-long.ts)。[18 条长任务与 12 条短对话](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-automation_CN.md)中有原生先超限、仅代理先超限及双方均完成的例子。压缩假设会改变结论，不开启默认跨轮保留。
 
-**T20-06、08 动态组合**　新增[策略选择](../../../spike/src/eval-v20-router.ts)、[两组自然用语任务](../../../eval/benchmarks/v20-router_CN.md)与[退出和首次改写回归](../../../spike/src/eval-v20-router.test.ts)。阶段切换、容量和重试分开验证。滚动估价导致保留过久。仅计算延迟新增风险的候选在九条项目任务中减少 23 次取图，但转文字时仍有额外开销，尚未通过独立复验。
+**T20-06、08 动态组合**　新增[策略选择](../../../spike/src/eval-v20-router.ts)、[两组自然用语任务](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-router_CN.md)与[退出和首次改写回归](../../../spike/src/eval-v20-router.test.ts)。阶段切换、容量和重试分开验证。滚动估价导致保留过久。仅计算延迟新增风险的候选在九条项目任务中减少 23 次取图，但转文字时仍有额外开销，尚未通过独立复验。
 
-**T20-06、08 混合任务预测**　新增[五种预测](../../../spike/src/eval-v20-predict.ts)和[交替任务回放](../../../spike/src/eval-v20-mixed.ts)，对照现行省略、上轮两种估计和原生模拟。专门覆盖连续截图、旧组回看、换目标、转文字、断线和隐含需求。已用合成数据跑通 26 步实际请求改写和 MCP 取图。经济性结论见[第三轮报告](../../../eval/benchmarks/v20-mixed_CN.md)。不扩大默认发送范围。
+**T20-06、08 混合任务预测**　新增[五种预测](../../../spike/src/eval-v20-predict.ts)和[交替任务回放](../../../spike/src/eval-v20-mixed.ts)，对照现行省略、上轮两种估计和原生模拟。专门覆盖连续截图、旧组回看、换目标、转文字、断线和隐含需求。已用合成数据跑通 26 步实际请求改写和 MCP 取图。经济性结论见[第三轮报告](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-mixed_CN.md)。不扩大默认发送范围。
 
 | 第二轮项目 | 决定 |
 | --- | --- |
 | T20-03、04 连续截图 | [30 与 100 张回放](../../../spike/src/codex-feature-runs.test.ts)中，相同助手记录下中文占位字符减少约 26%，英文约 40%。保留单帧身份和异常顺序。跨语言模型遵从度未测。 |
-| T20-06、08 保留和回看 | 已实现[联合计价](../../../spike/src/eval-v20-retention.ts)、[实际改写与取图回放](../../../spike/src/eval-v20-upload.ts)及后续取图空间预留。两种预测在长任务上均未稳定胜过现行策略，跨轮保留不上默认路径。见[对照和反例](../../../eval/benchmarks/v20-retention_CN.md)。 |
-| T20-06、08 请求容量 | [容量验证](../../../eval/benchmarks/v20-capacity_CN.md)分别测原生先失败、CAM 先失败和双方均失败。WS 增量在已知回放必超本地解码上限时推迟主动换批。未知上游限制和被迫全量重发仍是风险。 |
+| T20-06、08 保留和回看 | 已实现[联合计价](../../../spike/src/eval-v20-retention.ts)、[实际改写与取图回放](../../../spike/src/eval-v20-upload.ts)及后续取图空间预留。两种预测在长任务上均未稳定胜过现行策略，跨轮保留不上默认路径。见[对照和反例](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-retention_CN.md)。 |
+| T20-06、08 请求容量 | [容量验证](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-capacity_CN.md)分别测原生先失败、CAM 先失败和双方均失败。WS 增量在已知回放必超本地解码上限时推迟主动换批。未知上游限制和被迫全量重发仍是风险。 |
 
-**第一轮基线**　构建 `52ae1bda24c8`，1,047 项离线回归通过。两个真实会话使用同一合成任务，详见[14 轮对照](../../../eval/validation/retrieval/v20-review_CN.md)。未达到经济性目标，暂不发布性能结论。
+**第一轮基线**　构建 `52ae1bda24c8`，1,047 项离线回归通过。两个真实会话使用同一合成任务，详见[14 轮对照](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/v20-review_CN.md)。未达到经济性目标，暂不发布性能结论。
 
 | 范围 | 本轮决定与证据 |
 | --- | --- |
@@ -51,7 +51,7 @@
 | T20-03 | [30 张回放](../../../spike/transport/issue33-prefix-replay.ts)的四组首差均推迟到第 21 张。两次 427 步 WS 回放覆盖重连和 HTTP 退回路径的关联测试，均能恢复原图。Claude 冻结同轮特征，仍使用自己的同轮标题。 |
 | T20-04 | 已验证 Codex 主任务共用一条说明，省略时不重复逐图取图规则。合成订单中 9/9 记录齐全。其他图类与语言未做完整专项。 |
 | T20-05 | [较早评价](../../../spike/src/compact-ratings.test.ts)只补 Codex 清单内未重发图片，新增预算 1,024 个 UTF-16 代码单元。未做用户语义核实、分项决定或 Claude 清单扩展。 |
-| T20-06 | [65 对合成轨迹](../../../eval/benchmarks/v20-timing_CN.md)验证计量与反例。延迟省略、同步省略继续限于离线。 |
+| T20-06 | [65 对合成轨迹](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/benchmarks/v20-timing_CN.md)验证计量与反例。延迟省略、同步省略继续限于离线。 |
 | T20-07 | 四种协议共用一次按位置分类和按需查重，见[规模回归](../../../spike/src/plan-scale.test.ts)。其他入口仅离线回归，未推断真实命中率。 |
 | T20-08 | 候选保留隔离修复与稳定占位。短说明仅在已核实的 Codex 自动入口启用。旧版对照、跨端真机和多语言质量仍缺。下面未勾选项表示尚未完整通过原定范围。 |
 

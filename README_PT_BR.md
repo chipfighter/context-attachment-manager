@@ -143,7 +143,7 @@ A compactação do próprio agente, e a remoção de resultados antigos de ferra
 
 ## Resultados
 
-No [teste com o Codex](eval/README.md), pedimos que ele localizasse pedidos específicos no mesmo conjunto de capturas de tela muito parecidas, com e sem o CAM. Com o CAM, o total de tokens de entrada caiu, mas o número de tokens de entrada fora do cache aumentou. Esses dados não comprovam uma redução nos custos.
+Na [comparação de longas sessões multimodais reais do Codex](eval/codex-long-sessions.md), o Codex padrão levou 21 requisições e 8 min 13 s em uma revisão de vídeo, enquanto com o CAM foram 5 requisições e 1 min 45 s (−75,6% de tokens de entrada). Em outra grande sessão bifurcada, a compactação automática do Codex padrão falhou 5 vezes sem resposta final, enquanto o CAM concluiu em ~126 s recuperando o original e duas prévias byte a byte. Ao longo de 3.773 respostas medidas nos dois projetos, a taxa ponderada de acerto de cache foi de 97,71%. Veja os detalhes e limites no [índice de avaliações](eval/README.md).
 
 <a name="faq"></a>
 

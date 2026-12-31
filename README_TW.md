@@ -113,7 +113,7 @@ Codex 與 Claude Code 已經過測試，Codex 與 Claude 的桌面版可使用�
 
 ## 實測結果
 
-我們在 [Codex 對照測試](eval/README_CN.md)中分別啟用和停用 CAM，請 Codex 從同一組外觀相似的截圖中找出指定訂單。啟用 CAM 後，輸入 token 總數減少，但未命中快取的輸入 token 反而增加。這些結果無法證明費用會降低。
+在[真實多媒體長對話對照](eval/codex-long-sessions_CN.md)中，同一個影片審閱續聊任務，原生 Codex 花了 21 次請求、8 分 13 秒，啟用 CAM 僅需 5 次請求、1 分 45 秒（總輸入 token 減少 75.6%）。在另一項超大分岔會話中，原生 Codex 自動壓縮連續中斷 5 次未能作答，CAM 約 126 秒完成並逐位元組找回原畫與兩份預覽。兩個真實專案共 3,773 筆回應的長期快取命中率為 97.71%。詳情與邊界見[評測索引](eval/README_CN.md)。
 
 <a name="faq"></a>
 

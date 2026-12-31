@@ -143,7 +143,7 @@ Die Komprimierung des Agenten selbst und das Löschen alter Tool-Ergebnisse auf 
 
 ## Ergebnisse
 
-Im [Codex-Test](eval/README.md) sollte Codex mit und ohne CAM in denselben, sehr ähnlichen Screenshots bestimmte Bestellungen finden. Mit CAM sank die Gesamtzahl der Eingabetokens, doch mehr Tokens kamen nicht aus dem Cache. Ob das Kosten spart, lässt sich daraus nicht ableiten.
+Im [Praxisvergleich langer multimodaler Codex-Sitzungen](eval/codex-long-sessions.md) brauchte Standard-Codex für eine Videoprüfung 21 Anfragen und 8 Min. 13 Sek., während CAM mit 5 Anfragen und 1 Min. 45 Sek. auskam (−75,6 % Eingabetokens). In einer sehr großen verzweigten Sitzung brach die automatische Komprimierung bei Standard-Codex fünfmal ohne Endergebnis ab, während CAM nach ~126 Sek. fertig war und das Original samt zwei Vorschauen bytegenau abrief. Über 3.773 gemessene Antworten in beiden Projekten lag die gewichtete Cache-Trefferquote bei 97,71 %. Details und Grenzen stehen im [Evaluationsindex](eval/README.md).
 
 <a name="faq"></a>
 

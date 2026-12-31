@@ -4,7 +4,7 @@
 
 [返回架构总览](plan.md) · [调度与传输](scheduling.md) · [验收](acceptance.md)
 
-以下描述目标契约。[C2 已实现部分](../../../eval/validation/retrieval/codex-c2_CN.md)包括授权、本地 WAV 回读、版本和独立存储。[C3](../../../eval/validation/retrieval/codex-c3_CN.md)已接入单次有序音频组、HTTP 发送和 WS 回退。[C4 单轮对照](../../../eval/validation/retrieval/codex-c4_CN.md)已接入同轮受控 HTTP 换批。[C5 增量验证](../../../eval/validation/retrieval/codex-c5_CN.md)增加了独立于历史回执的连接内状态。[C6 视频版本与同步验证](../../../eval/validation/retrieval/codex-c6_CN.md)增加独立 MP4 授权、不可变快照、按实际时间分页及面板回看。跨端交接仍待实施。
+以下描述目标契约。[C2 已实现部分](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c2_CN.md)包括授权、本地 WAV 回读、版本和独立存储。[C3](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c3_CN.md)已接入单次有序音频组、HTTP 发送和 WS 回退。[C4 单轮对照](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c4_CN.md)已接入同轮受控 HTTP 换批。[C5 增量验证](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c5_CN.md)增加了独立于历史回执的连接内状态。[C6 视频版本与同步验证](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/codex-c6_CN.md)增加独立 MP4 授权、不可变快照、按实际时间分页及面板回看。跨端交接仍待实施。
 
 ## 1. 把版本、使用位置和实际片段分别记录
 
@@ -66,7 +66,7 @@
 
 **同轮保留与重试分开。** 首发确认后，按原工具项、结果位置、有序视图、当前轮和权限代次建立保留记录。下一步输入出现新工具时，合法的完整重放仍可按这个记录在原位置附同版内容，无须再次调用工具。WS 正常续传只继承已确认的前缀，不重复附加。保留记录不允许移到新位置，不赋予新调用权。退出、跨轮、撤权、失去版本证明或无法验证前缀后停止继承。已确认退出后，后续请求不得凭原回执复活该位置。
 
-如果代理断开、工程版本不匹配或当前路径不能展开，工具端不再签发新回执。已签发的文字即使无代理也必须明确其本身不含原声。宿主直接执行 `audio()` 仍会自行入账。不能靠通用工具钩子保证接管，见[原生调用对照](../../../eval/validation/retrieval/astra-audio_CN.md)。
+如果代理断开、工程版本不匹配或当前路径不能展开，工具端不再签发新回执。已签发的文字即使无代理也必须明确其本身不含原声。宿主直接执行 `audio()` 仍会自行入账。不能靠通用工具钩子保证接管，见[原生调用对照](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.0/eval/validation/retrieval/astra-audio_CN.md)。
 
 ## 4. 时间与质量
 

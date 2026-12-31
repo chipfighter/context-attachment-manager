@@ -143,7 +143,7 @@ La compression de l’agent lui-même, et l’effacement d’anciens résultats 
 
 ## Résultats
 
-Lors du [test avec Codex](eval/README.md), nous lui avons demandé de retrouver des commandes parmi les mêmes captures d’écran très similaires, avec et sans CAM. Avec CAM, le nombre total de tokens en entrée a diminué, mais celui des tokens hors cache a augmenté. Ces résultats ne suffisent pas à démontrer une baisse des coûts.
+Lors d’une [comparaison sur de longues sessions multimodales réelles de Codex](eval/codex-long-sessions.md), Codex natif a eu besoin de 21 requêtes et 8 min 13 s pour une revue vidéo, contre 5 requêtes et 1 min 45 s avec CAM (−75,6 % de tokens en entrée). Sur une autre très grande session ramifiée, la compaction automatique de Codex natif a échoué 5 fois sans réponse finale, tandis que CAM a terminé en ~126 s en récupérant l’original et deux aperçus à l’octet près. Sur 3 773 réponses mesurées dans ces deux projets, le taux pondéré de succès du cache était de 97,71 %. Voir l’[index des évaluations](eval/README.md) pour les détails et limites.
 
 <a name="faq"></a>
 

@@ -113,7 +113,7 @@ Setelah giliran yang memuat gambar, sisa giliran itu diproses ulang satu kali da
 
 ## Hasil pengujian
 
-Dalam [uji Codex](eval/README.md), kami meminta Codex mencari pesanan tertentu di antara tangkapan layar yang mirip satu sama lain. Dengan gambar yang sama, mengaktifkan CAM mengurangi total token input, tetapi menambah jumlah token input yang tidak ada di cache. Hasil ini belum membuktikan adanya penghematan biaya.
+Dalam [perbandingan sesi panjang multimodal Codex di proyek nyata](eval/codex-long-sessions.md), Codex bawaan memerlukan 21 permintaan dan 8 menit 13 detik pada tinjauan video, sedangkan CAM selesai dalam 5 permintaan dan 1 menit 45 detik (total token input −75,6%). Pada sesi fork besar lainnya, kompresi otomatis Codex bawaan terputus 5 kali tanpa jawaban akhir, sementara CAM selesai dalam ~126 detik dan memulihkan file asli beserta dua pratinjau secara identik byte demi byte. Dari 3.773 respons terukur pada kedua proyek, rasio hit cache tertimbang mencapai 97,71%. Lihat [indeks evaluasi](eval/README.md) untuk rincian dan batasannya.
 
 <a name="faq"></a>
 

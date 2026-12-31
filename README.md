@@ -242,12 +242,10 @@ The [platform adapter](https://github.com/chipfighter/context-attachment-manager
 
 ## Test results and limits
 
-- [Design reviews](eval/validation/handoff/projects.md)　Across eight Codex chats and 14 user turns in English and Chinese, all four checks of digits on the selected original were correct, including after a change of selection. Name the design when a project has multiple reviews.
-- [Audio comparison](eval/validation/retrieval/native-audio_CN.md)　With one recording allowed per call, Astra replayed each of three clips once and counted the tones correctly in both languages.
-- [v0.20 live review](eval/validation/retrieval/v20-pilot.md)　CAM used 2.69% less input and cost 19.69% more at the published rates. Stock Codex finished in one run. The CAM test hit the script’s response limit after answer nine and resumed to finish.
-- [v0.20 offline replay](eval/benchmarks/v20-general_CN.md)　With a 3 MiB request limit, CAM completed 105 steps. Stock Codex stopped at screenshot 11.
+- [Real-world long Codex sessions](eval/codex-long-sessions.md)　In a paired video review continuation (turn 44, after 5 compactions), stock Codex took 21 requests and 8 min 13 s after an HD upload failed; Codex + CAM recovered four stills from history in 5 requests and 1 min 45 s (−75.6% total input; Q2 alone was ~13 s slower). On a second huge forked session (turn 71), CAM finished auto-compaction and retrieved the chosen original plus two previews in ~126 s, while stock dropped five times over ~401 s without finishing.
+- [Multi-version real-session telemetry](eval/codex-history-telemetry.md)　Across 3,773 metered responses in those two real projects (`v0.21.3`–`v0.24.0`), weighted cache hit rate was 97.71% (99.54% median per response), 971 matched HTTP bodies shrank from 103.88 GB to 12.17 GB (−88.3%), 257 requests over 256 MiB completed under budget, and all 394 delivered images matched originals byte-for-byte.
 
-[See the test cases, usage and limitations →](eval/README.md)
+[See the real-world reports, methodology and archived synthetic checks →](eval/README.md)
 
 ---
 
