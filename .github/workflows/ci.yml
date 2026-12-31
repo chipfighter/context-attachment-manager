@@ -5,7 +5,7 @@ name: CI
 on:
   # Release can reuse matching main checks or call this matrix at the tag commit.
   push:
-    branches: ["**"]
+    branches: ["main"]
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -43,8 +43,8 @@ jobs:
           node-version: 24
       - name: Unit tests
         working-directory: spike
-        # Several Windows tests start a separate engine with a bounded startup time.
-        run: node --test ${{ runner.os == 'Windows' && '--test-concurrency=1' || '' }}
+        # On Windows, keep engine-lifecycle and timing-sensitive tests serial while running the rest in parallel.
+        run: node scripts/run-unit-tests.mjs
       - name: Root regression tests
         # Manual release verification can check out a tag from before this suite.
         if: ${{ github.event_name != 'workflow_dispatch' || !inputs.commit || hashFiles('test/*.test.mjs') != '' }}
