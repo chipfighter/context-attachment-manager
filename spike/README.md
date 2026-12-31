@@ -21,8 +21,8 @@ node sdk/node_modules/typescript/bin/tsc --project spike/tsconfig.json --typeRoo
 
 | 位置 | 用途 |
 | --- | --- |
-| [src/](src/) | `*.test.ts` 是回归用例。共用合成数据、宿主探针、提示词自测与 `eval-*.ts` 也在这里。只运行所需入口，不能把所有 `.ts` 当成离线测试。 |
-| [transport/](transport/) | Codex 传输回放、实验和测试。保留 `issue33-` 前缀以便追溯。用[前缀回放](transport/issue33-prefix-replay.ts)查首个差异，用[传输回放](transport/issue33-ws-replay.ts)的 `--production` 和 `--production --drop-late` 查常规与断线场景。实验参数不代表默认配置。[真机入口](transport/issue33-live.ts)会使用账户额度。 |
+| [src/](src/) | `*.test.ts` 是回归用例。共用夹具、宿主探针与提示词自测也在这里。只运行所需入口，不能把所有 `.ts` 当成离线测试。 |
+| [transport/](transport/) | Codex 与媒体传输测试夹具及本地回环工具。 |
 | [scripts/](scripts/) | [面板预览](scripts/panel-dev.ts)和[自测任务归档](scripts/archive-test-threads.ts)。 |
 
 `src/*.test.ts` 会漏掉 `transport/` 下的测试。完整回归用上面的递归命令。改 SDK 分发时另在 [sdk](../sdk/) 安装开发依赖并运行 `npm run test:pack`。安装和升级另有[插件冒烟测试](src/plugin-smoke.ts)与[安装脚本冒烟测试](src/scripts-smoke.ts)，依赖外部 CLI 和环境，不能用单元测试代替。
@@ -59,12 +59,10 @@ node --test --test-concurrency=1 spike/src/local-marketplace.test.ts spike/src/p
 
 排查 Codex 重试时，先用[请求索引测试](src/codex-request-index.test.ts)核对发出的历史范围。若完整请求正确，差异只出现在增量传输或断线后，再查 [WebSocket 测试](src/codex-ws.test.ts)和传输回放。
 
-验证同轮压缩后的原图补发时，同时检查上游收到的图片、累计请求字节和编号取回。以下命令使用离线夹具，后两条启动本机模拟上游。对照旧版使用 `--source` 指定含 `plugin/src/proxy.ts` 的旧版源码目录。
+验证同轮压缩后的原图补发时，同时检查上游收到的图片、累计请求字节和编号取回：
 
 ```sh
 node --test --test-concurrency=1 spike/src/codex-compaction-resend.test.ts spike/src/codex-compaction-reader.test.ts spike/src/codex-ws-compaction-resend.test.ts spike/src/codex-history-replay.test.ts spike/src/claude-compaction.test.ts spike/src/platform-compaction.test.ts
-node spike/src/eval-compaction-resend.ts
-node spike/src/eval-compaction-resend.ts --no-reader
 ```
 
 ### 对话音频与项目媒体
@@ -77,7 +75,7 @@ node spike/src/eval-compaction-resend.ts --no-reader
 
 ```sh
 node --test --test-concurrency=1 "spike/src/media-*.test.ts"
-node --test --test-concurrency=1 "spike/src/*antigravity*.test.ts" spike/src/platforms.test.ts spike/transport/a1-replay.test.ts
+node --test --test-concurrency=1 "spike/src/*antigravity*.test.ts" spike/src/platforms.test.ts
 ```
 
 需要 FFmpeg、FFprobe 与无头浏览器检查时，可按需设置 `CAM_TEST_VIDEO=1`、`CAM_TEST_VIDEO_PANEL=1` 或在 Windows 上设置 `CAM_TEST_ASTRA_VOICE=1`。

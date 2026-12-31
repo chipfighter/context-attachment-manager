@@ -17,7 +17,7 @@
 以下是仓库根目录下的离线检查示例，使用 Node.js 24+。可以只运行受影响的文件。它们不会请求模型。
 
 ```sh
-node --test spike/src/eval-order-cost.test.ts spike/src/screenshot-groups.test.ts spike/src/notes.test.ts
+node --test spike/src/screenshot-groups.test.ts spike/src/notes.test.ts
 node --test spike/src/codex-rating-cache.test.ts spike/src/claude-cache.test.ts spike/src/visual-antigravity-rewrite.test.ts spike/src/sdk.test.ts
 ```
 
@@ -38,7 +38,7 @@ node --test spike/src/codex-rating-cache.test.ts spike/src/claude-cache.test.ts 
 2. **先定答案和边界。** 每题写清目标图片及顺序、是否允许不取图、何时需要澄清、任务成功判据及可接受的退步幅度。覆盖不同页面、图片类型和种子，保留未参与开发的样本。分开测固定脚本和模型自主决定。
 3. **配对运行。** 同一对用相同素材和问题，各开独立会话，轮换先后。报告独立任务数、每个任务的重复次数、运行条件及逐对差值。相同素材的重复、同一历史的分叉和同一任务的多道题分别计数。按独立任务估计不确定性，样本不足时直接列出所有结果。
 4. **分入口看。** Codex 区分 HTTP、WebSocket 和回退。Claude Code 记录断点、缓存写入和续接。Antigravity App 区分普通取图、宿主重读与跨端交接。自建 Agent 记录宿主提供的描述、固定项、权限范围和用量字段。模拟服务只能核对协议和交付。
-5. **保留可核查证据。** 发布可重建的合成素材、脱敏计数、判分方法、复现命令、失败和限制。真实会话与原始素材留在本机。给出每项结论对应的版本和任务范围。
+5. **保留可核查证据。** 发布脱敏计数、判分方法、复现步骤、失败和限制。真实会话与原始素材留在本机。给出每项结论对应的版本和任务范围。
 
 ## 同时看准确性、总成本和缓存
 

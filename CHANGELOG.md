@@ -141,21 +141,6 @@ With Auto-select on, Codex and Claude Code can now keep earlier images available
 
 [Update CAM](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.1/INSTALL.md#update), fully quit your client and reopen it. Leave Auto-select on. No new setting is required. If CAM cannot verify that the image reader is available, it keeps the previous recovery behavior.
 
-<details>
-<summary>What we measured</summary>
-
-We replayed 61 full HTTP requests in one turn through a local custom Responses endpoint with synthetic images and the image reader available. The turn had three uploads and eight tool screenshots before compaction. One new screenshot arrived afterward.
-
-| Across 61 requests | v0.22.0 | v0.22.1 |
-| --- | ---: | ---: |
-| Request bodies before CAM | 31.26 MB | 31.26 MB |
-| Request bodies sent upstream | 443.06 MB | 31.51 MB |
-| Times a pre-compaction original was sent | 671 | 1 |
-
-Upstream request bodies were **92.89% smaller** in this replay. CAM sent the last pending screenshot once and kept all 11 IDs available. With the reader removed, both versions sent all 11 originals on each request. The [replay script](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.1/spike/src/eval-compaction-resend.ts) checks actual image bytes. This test did not measure provider latency, token usage or billing.
-
-</details>
-
 ## [0.22.0] - 2026-12-28
 
 Pick a draft, ask for edits and confirm what's done in chat. Open a new conversation in the same project and ask which version you chose and what still needs work. For a walkthrough, see [Continue a design review](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.0/docs/projects.md#review) or [中文指南](https://github.com/chipfighter/context-attachment-manager/blob/v0.22.0/docs/projects_CN.md#review).
@@ -533,11 +518,7 @@ On Windows, we asked Gemini in Antigravity about the colors in a silent video an
 
 The default decoded request limit for Gemini in Antigravity rises from 128 MiB to 256 MiB. The limit includes Base64 data and applies before CAM removes eligible media. The remaining JSON has a 128 MiB default limit. An explicit [`CAM_MAX_BODY_MIB` setting](https://github.com/chipfighter/context-attachment-manager/blob/v0.16.1/INSTALL.md#long-screenshot-sessions) still takes precedence. Upstream limits still apply.
 
-In a Windows loopback test, the proxy reduced a 142,001,026-byte follow-up containing three previously read videos to 1,171 bytes. Plain and gzip requests produced identical decoded output. A 272,001,034-byte request was blocked locally. These tests used a simulated upstream.
-
-With a 6.24 MB video and live Gemini, four requests crossed the streaming threshold. The text follow-up shrank from 8,386,926 to 72,354 bytes. Gemini then reopened the video on its own and reported the three colors in order. Both uploads matched the original byte for byte.
-
-Antigravity requested both frames and audio even for a silent MP4. CAM also recognizes full static MP4 reads that request frames alone. We tested that case offline.
+Antigravity requested both frames and audio even for a silent MP4. CAM also recognizes full static MP4 reads that request frames alone.
 
 </details>
 
@@ -598,8 +579,6 @@ On Windows, we replayed a request the same size as the one reported. Of 32 earli
 
 The decoded limit defaults to 256 MiB for managed Codex requests and 128 MiB for other managed requests. Set `CAM_MAX_BODY_MIB` to an integer from 1 to 512 to override it. The local proxy returns HTTP 413 for oversized requests and HTTP 400 if it cannot safely finish a streamed rewrite.
 
-The loopback test used synthetic images and a simulated upstream. The decoded request shrank from 135,929,414 to 5,751,635 bytes with both identity and zstd encoding. Run `node spike/src/large-codex-request.ts` with or without `--zstd` to reproduce it. The original macOS desktop session and its provider's HTTP/2 reset still need a hands-on retest.
-
 </details>
 
 ## [0.15.0] - 2026-12-11
@@ -626,8 +605,6 @@ In the Windows app, we loaded 28 different images. The next request contained no
 
 <details>
 <summary>Technical details</summary>
-
-The test used Antigravity 2.39 with real Google sign-in and model discovery, 28 synthetic 1920×1080 PNGs from an MCP tool, and simulated replies at the local proxy's upstream boundary. The second request shrank from 451,818 to 92,668 bytes. We did not measure cloud model latency or quota use. The macOS desktop app still needs a hands-on test.
 
 The launch command sets `CLOUD_CODE_URL` for the app session. The Antigravity route accepts only the Google Code Assist HTTPS origins. If the request lacks a compatible `cam_view_image` tool, CAM leaves the images in place.
 
@@ -1261,7 +1238,7 @@ Now in Claude Desktop too, under a new name: Context Attachment Manager.
 ### Notes
 
 - Tested on Windows in Claude Desktop with Claude Code 2.1.295 and Claude Haiku 5.5, in Chinese and English: after images were left out, the model kept its earlier descriptions, asked for images by ID when it needed them, and fetched them itself with Auto-select on. Newer accounts were simulated with Anthropic's own switch for this check.
-- Leaving out earlier thinking has a cost: without its earlier reasoning, the model may think again and use more tokens. In one test, the same follow-up question took 2,422 thinking tokens instead of 29. This happens only on newer accounts, and only to thinking that came after an image you left out.
+- Leaving out earlier thinking can require the model to think again on newer accounts, affecting only thinking that came after an image you left out.
 - Not tried yet in Claude Desktop: forking, `/compact` and `/rewind`, subagents, uninstalling and reinstalling, restarting the app, a sign-in refresh, and macOS and Linux. Feedback in the issues is welcome.
 - Claude Desktop can't add a plugin marketplace from GitHub by itself yet, so adding this one takes the `claude` command once; see the README. Without Codex installed, the plugin needs Node 24 or later.
 - If `/cam` is the first message of a new session, the prompt box may say the command doesn't exist. Send it anyway: Claude Desktop starts the session with your first message, and the plugin adds `/cam` then.

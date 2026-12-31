@@ -15,7 +15,7 @@ import { WsDecoder, wsFrame } from "../../plugin/src/core/engine/ws-frames.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { autoFeatureNote } from "../../plugin/src/core/words.ts";
 import { png } from "./testkit.ts";
-import { wholeGroups } from "../transport/issue33-groups.ts";
+import { wholeGroups } from "../transport/codex-ws-groups.ts";
 import { line, red, startThread, THREAD, turn } from "./testfixtures.ts";
 
 type Json = Record<string, any>;

@@ -7,7 +7,7 @@ import { openMedia } from "../../plugin/src/core/media/database.ts";
 import { MediaRequestError } from "../../plugin/src/core/media/feedback.ts";
 import { MediaStore } from "../../plugin/src/core/media/store.ts";
 import type { AudioCall, MediaProject } from "../../plugin/src/core/media/types.ts";
-import { sample } from "../transport/astra-clips.ts";
+import { sample } from "../transport/audio-clips.ts";
 
 const skip = !["win32","linux"].includes(process.platform);
 const file = "mix/同名.wav";

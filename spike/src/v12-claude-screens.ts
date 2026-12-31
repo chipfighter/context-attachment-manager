@@ -1,8 +1,8 @@
 // Purpose: v0.12 gate 2 on Claude (docs/history/v0.12/plan.md §5): within one turn of computer use, the older screenshots
 // become placeholders in batches (core/session.ts inTurnOut). Does Anthropic accept every request, how much thinking
 // does the engine leave out, does the cache keep reading, and does the model still finish the task?
-// Claude Code's command line with a copy of this checkout's plugin, its own engine and the eval's configuration
-// (eval-long-setup.ts), and v12-screen-server.ts as an MCP server: turn 1 pages through a 25-page wizard with next_page
+// Claude Code's command line with a copy of this checkout's plugin, its own engine and test configuration
+// (claude-setup-fixture.ts), and v12-screen-server.ts as an MCP server: turn 1 pages through a 25-page wizard with next_page
 // (a screenshot per call) and asks which page had the red warning box (page 9, a placeholder by the end); turn 2 asks
 // how far page 3's progress bar was (an earlier turn's image: fetch it, or answer from what was noted).
 // Input: [--label name] [--lang zh|en] [--model sonnet|haiku] [--effort medium] [--port 17945]; CAM_EVAL_CLAUDE_CONFIG,
@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Session } from "./claude-session.ts";
-import { claudeConfigDir, preparePlugin, repo, startEngine } from "./eval-long-setup.ts";
+import { claudeConfigDir, preparePlugin, repo, startEngine } from "./claude-setup-fixture.ts";
 
 type Json = Record<string, any>;
 const here = dirname(fileURLToPath(import.meta.url));

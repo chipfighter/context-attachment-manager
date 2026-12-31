@@ -17,7 +17,7 @@ import { ProjectStore } from "../../plugin/src/core/project/store.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { codexProjectPanel } from "../../plugin/src/project-host-panel.ts";
 import { callProjectTool } from "../../plugin/src/project-tools.ts";
-import { systemEnv } from "../transport/v20-replay-host.ts";
+import { systemEnv } from "../transport/host-loopback.ts";
 import { projectProxyReady } from "./project-proxy-ready.ts";
 import { engineTestPort } from "./proxy-test-ports.ts";
 import { images, workspace, type Client } from "./visual-fixtures.ts";

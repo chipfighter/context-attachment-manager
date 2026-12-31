@@ -16,7 +16,7 @@
 | 大图内存、断线或传输退回 HTTP | [proxy.ts](../plugin/src/proxy.ts)、[Codex 请求读取](../plugin/src/adapters/codex/request-reader.ts)、[ws.ts](../plugin/src/adapters/codex/ws.ts) | [大图](../spike/src/codex-large-images.test.ts)、[增量](../spike/src/codex-ws.test.ts)、[帧](../spike/src/ws-frames.test.ts) |
 | Claude 续接、取图 | [Claude 索引](../plugin/src/adapters/claude/claude-index.ts)、[会话绑定](../plugin/src/adapters/claude/fetch-binding.ts) | [续接](../spike/src/claude-compaction.test.ts)、[绑定](../spike/src/claude-fetch-binding.test.ts)、[取图](../spike/src/claude-fetch-session.test.ts) |
 | Claude 追问时 PDF 页面消失 | [文档改写](../plugin/src/adapters/protocols/anthropic-messages/documents.ts)、[原件与切页](../plugin/src/adapters/claude/claude-pdfs.ts) | [跨轮取页](../spike/src/claude-pdf.test.ts)、[切页](../spike/src/pdf.test.ts) |
-| Antigravity 重复上传媒体 | [工具与分组](../plugin/src/adapters/protocols/gemini/antigravity-parts.ts)、[Gemini 媒体](../plugin/src/adapters/protocols/gemini/antigravity-media.ts)、[分块读取](../plugin/src/adapters/protocols/gemini/request-reader.ts) | [媒体规则](../spike/src/antigravity-media.test.ts)、[大请求](../spike/src/antigravity-stream.test.ts)、[身份](../spike/src/antigravity-a1-identity.test.ts)、[24 版对照](../spike/transport/a1-replay.test.ts) |
+| Antigravity 重复上传媒体 | [工具与分组](../plugin/src/adapters/protocols/gemini/antigravity-parts.ts)、[Gemini 媒体](../plugin/src/adapters/protocols/gemini/antigravity-media.ts)、[分块读取](../plugin/src/adapters/protocols/gemini/request-reader.ts) | [媒体规则](../spike/src/antigravity-media.test.ts)、[大请求](../spike/src/antigravity-stream.test.ts)、[身份](../spike/src/antigravity-a1-identity.test.ts) |
 | 交接开关、项目范围或关闭后清理 | [命令行](../plugin/src/cam.ts)、[目录与开关](../plugin/src/core/handoff/store.ts) | [命令状态](../spike/src/visual-cli.test.ts)、[两对引用](../spike/src/visual-pair-store.test.ts) |
 | 跨客户端选稿或回执错误 | [handoff.ts](../plugin/src/handoff.ts)、[范围](../plugin/src/handoff-scope.ts)、[匹配](../plugin/src/core/handoff/match.ts) | [交接](../spike/src/visual-handoff.test.ts)、[回执](../spike/src/visual-receipt.test.ts)、[Gemini](../spike/src/visual-ag-transfer.test.ts) |
 | 新会话没接上、选错稿或误判完成 | [同端续接](#review)、[历史重放](../plugin/src/core/review/history.ts) | [原话解析](../spike/src/review-intent.test.ts)、[选稿和反馈](../spike/src/review-reduce.test.ts) |
@@ -159,8 +159,6 @@ Code Mode 的日志声明须包含 `id`、`start`、`count` 及可选的 `offset
 官方主任务收到上游 HTTP 413 后，`ReplayPressure` 可在 60 秒内给同一轮后续完整 HTTP 请求一个临时大小参考。最多保存 128 个选择摘要及对应的弱引用、位置和数值。旧位置、换轮、选择改变和失效的记录不能继承新限额。同一位置首次被拒后尝试小于上次的请求，第二次在必发图片以外折半预留，第三次及以后尝试只保留必发内容。若目标无解，仅在同一位置有拒收记录时，可采用比本次常规方案更小且满足 HTTP 硬上限的最小可核实组合。外层元数据略增时仍能保留精简结果。引擎不发起重试。客户端不再重试、记录失效或最小组合过大仍可失败。见[压力回归](../spike/src/codex-replay-pressure.test.ts)。
 
 WS 入口在默认预算下可暂收 32–64 MiB 的完整历史，复用 [HTTP 延迟读取和省略核验](../plugin/src/adapters/codex/request-reader.ts)。每段最多 64 KiB，只有已完整匹配的字段先获得暂时余量。出站前重新核对出现键、调用、部件位置、类型、原件可读和实际替换，扣除压缩后新补发原件。守住 32 MiB 出站上限。显式 `CAM_MAX_BODY_MIB`、预热和增量不使用历史余量。
-
-[原图保留计算器](../spike/src/eval-v20-retention.ts)只给出候选组和成本分解。普通 HTTP、WS 与 MCP 均不传入实验的 `replayUploads`。[隔离回放](../spike/src/eval-v20-upload.ts)从上一次成功发送的上传位置和内容指纹生成候选，按消息整体评估。手动、旁聊、历史不明、压缩和实验生成图路径不启用。临时保留不能作为重复指向，仍参与版本冲突核对。
 
 [请求体读取](../plugin/src/core/engine/request-body.ts)按解码字节计量。可流式处理的 Codex 和 Antigravity Gemini 路径超过 4 MiB 转分块读取，普通预算 256 MiB。其他受管请求以及 Antigravity 分离内联媒体后剩余的 JSON 默认上限均为 128 MiB。配置和限制见[大请求说明](../INSTALL.md#long-screenshot-sessions)。Codex HTTP 通过 JSON 解析器提供的原始数字文本保留超出安全范围的整数，缓冲路径只在发现大整数时重新解析。可选重放规划失败时可按普通选图重做，历史抵扣仍须完整核验。只有仍持有完整原件且无需手动排除的缓冲路径才能回退原字节。超限在本地返回 413，流式正文无法安全解析时返回 400，不能转发半个请求。
 

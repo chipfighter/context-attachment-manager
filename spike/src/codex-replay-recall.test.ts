@@ -7,8 +7,8 @@ import test from "node:test";
 import { loadVerifiedThreadIndex } from "../../plugin/src/adapters/codex/thread-index.ts";
 import { readSelection, writeSelection } from "../../plugin/src/core/selection.ts";
 import { callTool } from "../../plugin/src/mcp-codex.ts";
-import { capacityFixture, capacityPng } from "./eval-v20-capacity.ts";
-import { wsPair } from "./eval-v20-wire-long.ts";
+import { capacityFixture, capacityPng } from "./codex-capacity-fixture.ts";
+import { wsPair } from "./codex-wire-fixture.ts";
 import { line, turn } from "./testfixtures.ts";
 
 type Item = Record<string, any>;

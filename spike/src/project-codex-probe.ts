@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { ProjectStore } from "../../plugin/src/core/project/store.ts";
 import { kinds, type Listing, type Sharing } from "../../plugin/src/core/project/types.ts";
-import { sample } from "../transport/astra-clips.ts";
+import { sample } from "../transport/audio-clips.ts";
 import { pdfFile } from "./pdf-fixtures.ts";
 import { hash, offline, type Call, type Json } from "./project-codex-host.ts";
 import { testImages } from "./testkit.ts";

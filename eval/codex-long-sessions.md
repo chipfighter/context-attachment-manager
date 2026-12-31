@@ -83,7 +83,7 @@ Breaking down first request, waits and follow-ups explains the paradox:
 
 ## 4. Weighted cost estimate and sensitivity
 
-Using the repository's historical relative weights (**20** uncached input : **1** cached read : **100** output incl. reasoning—an analytical assumption, not official subscription billing):
+Using illustrative relative weights (**20** uncached input : **1** cached read : **100** output incl. reasoning—an analytical assumption, not official subscription billing):
 
 | Project A (both questions) | Stock weighted units | CAM weighted units | Delta |
 |---|---:|---:|---:|

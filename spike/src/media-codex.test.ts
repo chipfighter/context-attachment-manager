@@ -11,7 +11,7 @@ import { codexProject, type CodexMediaEvidence } from "../../plugin/src/adapters
 import { prepareCodexAudio } from "../../plugin/src/adapters/codex/media.ts";
 import { PLUGIN_ID } from "../../plugin/src/adapters/codex/install.ts";
 import { MediaStore } from "../../plugin/src/core/media/store.ts";
-import { sample } from "../transport/astra-clips.ts";
+import { sample } from "../transport/audio-clips.ts";
 
 const skip = !["win32","linux"].includes(process.platform);
 const cam = fileURLToPath(new URL("../../plugin/src/cam.ts", import.meta.url));

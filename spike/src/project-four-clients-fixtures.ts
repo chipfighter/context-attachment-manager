@@ -14,7 +14,7 @@ import type { ProjectAction } from "../../plugin/src/core/project/types.ts";
 import { ANTIGRAVITY_GOOGLE_ENDPOINT, registerRoute, routeBaseUrl } from "../../plugin/src/core/routes.ts";
 import { engineHealth } from "../../plugin/src/engine.ts";
 import { connectProject } from "../../sdk/src/index.ts";
-import { systemEnv } from "../transport/v20-replay-host.ts";
+import { systemEnv } from "../transport/host-loopback.ts";
 import { image } from "./claude-fixtures.ts";
 import { engineTestPort } from "./proxy-test-ports.ts";
 import { agFixture, googleHeaders, googleRoute, profile } from "./visual-antigravity-fixtures.ts";

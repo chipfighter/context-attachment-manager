@@ -14,7 +14,7 @@ import { decodeBody } from "../../plugin/src/core/engine/transport.ts";
 import { ProjectStore } from "../../plugin/src/core/project/store.ts";
 import { ANTIGRAVITY_GOOGLE_ENDPOINT, registerRoute, routeBaseUrl } from "../../plugin/src/core/routes.ts";
 import { projectProxyReady } from "./project-proxy-ready.ts";
-import { sample } from "../transport/astra-clips.ts";
+import { sample } from "../transport/audio-clips.ts";
 import { actions, audioView, file, hash, seed, slot, tool, videoView } from "./project-ag-fixtures.ts";
 import { inspectRequest } from "./project-ag-wire.ts";
 import { engineTestPort } from "./proxy-test-ports.ts";

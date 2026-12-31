@@ -7,4 +7,4 @@ if (!dir || dir !== env.USERPROFILE || dir !== env.HOME || env.APPDATA !== join(
     env.LOCALAPPDATA !== join(dir, "local") || env.GEMINI_HOME !== join(dir, ".gemini") ||
     env.TEMP !== join(dir, "temp") || env.TMP !== join(dir, "temp"))
   throw Error("isolated App environment required");
-await import("./eval-ag-sidecar.ts");
+await import("./ag-sidecar-fixture.ts");

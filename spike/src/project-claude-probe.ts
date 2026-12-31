@@ -15,7 +15,7 @@ import { locateNativeSession } from "../../plugin/src/core/handoff/location.ts";
 import { ProjectStore } from "../../plugin/src/core/project/store.ts";
 import type { Access, ProjectAction } from "../../plugin/src/core/project/types.ts";
 import { connectProject, type ProjectConnection } from "../../sdk/src/project.ts";
-import { sample } from "../transport/astra-clips.ts";
+import { sample } from "../transport/audio-clips.ts";
 import { Session } from "./claude-session.ts";
 import { fixture, startFixture } from "./handoff-claude-probe.ts";
 import { pdfFile } from "./pdf-fixtures.ts";

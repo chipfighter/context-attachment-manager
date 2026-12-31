@@ -18,7 +18,7 @@ import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { buildOf, dataDirId, engineHealth, ensureEngine, portOpen, recoverEngine, retireEngine, type Health } from "../../plugin/src/engine.ts";
 import { claimGuard, clearEngineStarts, guardOwner, reserveEngineStart } from "../../plugin/src/engine-restarts.ts";
 import { engineTestPort } from "./proxy-test-ports.ts";
-import { capacityFixture } from "./eval-v20-capacity.ts";
+import { capacityFixture } from "./codex-capacity-fixture.ts";
 
 function alive(pid: number) {
   try { process.kill(pid, 0); return true; } catch { return false; }

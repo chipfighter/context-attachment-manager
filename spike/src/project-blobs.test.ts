@@ -12,7 +12,7 @@ import { blobHashes, blobPath, checkRoot, cleanupStaging, exportBlob, MAX_BLOB_B
   stageFile, stageInbox, stageStream, vaultDir, verifiedBlobHandle } from "../../plugin/src/core/project/blobs.ts";
 import { pdfFile } from "./pdf-fixtures.ts";
 import { png } from "./testkit.ts";
-import { videoEdges } from "../transport/c6-scene.ts";
+import { videoEdges } from "../transport/media-video-fixture.ts";
 
 const skip = !["win32", "linux"].includes(process.platform);
 const key = "a".repeat(64);

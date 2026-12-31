@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { planWindow, type WindowGroup } from "../../plugin/src/core/media/window.ts";
-import { replayWindow } from "../transport/c4-window.ts";
+import { replayWindow } from "../transport/media-window-fixture.ts";
 
 const group = (n: number, confirmed = true): WindowGroup => ({ id: String(n), cost: 10, decoded: 4, confirmed });
 const options = { policy: "batch", available: 100, decoded: 40, since: 6 } as const;

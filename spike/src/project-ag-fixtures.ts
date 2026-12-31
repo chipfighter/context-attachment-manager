@@ -8,7 +8,7 @@ import { Readable } from "node:stream";
 import { render } from "../../plugin/src/core/project/render.ts";
 import type { ProjectStore } from "../../plugin/src/core/project/store.ts";
 import type { Kind } from "../../plugin/src/core/project/types.ts";
-import { makeScene } from "../transport/astra-scene.ts";
+import { makeScene } from "../transport/audio-scene.ts";
 import { screenshotSequences } from "./screenshot-fixtures.ts";
 
 export const actions = ["list", "decide", "read", "publish"] as const;

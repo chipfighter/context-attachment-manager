@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 import type { Decision, Rendered } from "../../plugin/src/core/project/types.ts";
-import { verifySync, videoEdges } from "../transport/c6-scene.ts";
+import { verifySync, videoEdges } from "../transport/media-video-fixture.ts";
 import { labelsIn, pdfFile } from "./pdf-fixtures.ts";
 import { grant, race, workflow } from "./project-workflow-fixtures.ts";
 import { png } from "./testkit.ts";

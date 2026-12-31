@@ -10,7 +10,7 @@ import { receiptKey, verifyReceipt } from "../../plugin/src/core/handoff/receipt
 import { parseReview } from "../../plugin/src/core/review/intent.ts";
 import { applyReview } from "../../plugin/src/core/review/reduce.ts";
 import type { ReviewSession, ReviewState, ReviewTurn } from "../../plugin/src/core/review/types.ts";
-import { loopbackRequest } from "../transport/v20-replay-host.ts";
+import { loopbackRequest } from "../transport/host-loopback.ts";
 import { AppServer } from "./appserver.ts";
 import { projectOnly } from "./project-codex-host.ts";
 import { account, engine, model } from "./review-codex-probe-peer.ts";

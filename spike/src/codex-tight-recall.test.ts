@@ -10,8 +10,8 @@ import { loadVerifiedThreadIndex } from "../../plugin/src/adapters/codex/thread-
 import { decodeBody, encodeBody } from "../../plugin/src/core/engine/transport.ts";
 import { readSelection, writeSelection } from "../../plugin/src/core/selection.ts";
 import { callTool } from "../../plugin/src/mcp-codex.ts";
-import { capacityFixture, capacityPng } from "./eval-v20-capacity.ts";
-import { wsPair } from "./eval-v20-wire-long.ts";
+import { capacityFixture, capacityPng } from "./codex-capacity-fixture.ts";
+import { wsPair } from "./codex-wire-fixture.ts";
 import { line, startThread, THREAD, turn } from "./testfixtures.ts";
 
 type Item = Record<string, any>;

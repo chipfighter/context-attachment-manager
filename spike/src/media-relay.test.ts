@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { AudioRelay, type AudioEdit } from "../../plugin/src/adapters/codex/audio-relay.ts";
-import { excerpt, sample } from "../transport/astra-clips.ts";
+import { excerpt, sample } from "../transport/audio-clips.ts";
 import { audioFixture as fixture } from "./media-relay-fixture.ts";
 
 type Json = Record<string, any>;

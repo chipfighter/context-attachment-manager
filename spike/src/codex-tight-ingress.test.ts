@@ -7,8 +7,8 @@ import { BodyTooLarge } from "../../plugin/src/core/engine/request-body.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
 import { readLargeReplay, type CheckOmissions } from "../../plugin/src/adapters/codex/request-reader.ts";
 import { rewriteWsPayload } from "../../plugin/src/adapters/codex/ws-input.ts";
-import { capacityFixture } from "./eval-v20-capacity.ts";
-import { ingressWS } from "./eval-v20-ws-ingress.ts";
+import { capacityFixture } from "./codex-capacity-fixture.ts";
+import { ingressWS } from "./codex-ws-ingress-fixture.ts";
 
 const base = 110*1024;
 const bytes = (items: Record<string, any>[]) => Buffer.from(JSON.stringify({ type:"response.create", input:items }));

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { rewriteBody } from "../../plugin/src/adapters/codex/engine.ts";
 import { WsTurn } from "../../plugin/src/adapters/codex/ws.ts";
-import { capacityFixture } from "./eval-v20-capacity.ts";
+import { capacityFixture } from "./codex-capacity-fixture.ts";
 import {writeSelection} from "../../plugin/src/core/selection.ts";
 import { line, THREAD, turn } from "./testfixtures.ts";
 

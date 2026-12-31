@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { WsTurn } from "../../plugin/src/adapters/codex/ws.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
-import { capacityFixture } from "./eval-v20-capacity.ts";
+import { capacityFixture } from "./codex-capacity-fixture.ts";
 
 for (const edge of [false,true]) test("append when replay exceeds the decoder from "+(edge?"image parts":"Base64 alone"), async () => {
   using tmp = mkdtempDisposableSync(join(tmpdir(), "cam-delta-"));

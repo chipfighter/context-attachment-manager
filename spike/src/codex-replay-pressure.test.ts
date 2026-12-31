@@ -7,7 +7,7 @@ import { rewriteBody } from "../../plugin/src/adapters/codex/engine.ts";
 import { ReplayPressure } from "../../plugin/src/adapters/codex/replay.ts";
 import { logToolFor } from "../../plugin/src/adapters/codex/tool-logs.ts";
 import { writeSelection } from "../../plugin/src/core/selection.ts";
-import { capacityFixture } from "./eval-v20-capacity.ts";
+import { capacityFixture } from "./codex-capacity-fixture.ts";
 import { line, turn } from "./testfixtures.ts";
 
 function setup(root:string,groups=7) {

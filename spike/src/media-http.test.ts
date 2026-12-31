@@ -14,7 +14,7 @@ import { zstdCompressSync } from "node:zlib";
 import { readManagedBody as readBody } from "../../plugin/src/core/engine/request-body.ts";
 import { decodeBody } from "../../plugin/src/core/engine/transport.ts";
 import type { sendUpstream as writer } from "../../plugin/src/core/engine/upstream.ts";
-import { sample } from "../transport/astra-clips.ts";
+import { sample } from "../transport/audio-clips.ts";
 import { engineTestPort } from "./proxy-test-ports.ts";
 
 type Json = Record<string, any>;

@@ -8,8 +8,8 @@ import { rewriteBody, rewriteCodexInput } from "../../plugin/src/adapters/codex/
 import { replayTarget, WS_INPUT_LIMIT } from "../../plugin/src/adapters/codex/replay.ts";
 import { codexRequestReader, replayItemBytes } from "../../plugin/src/adapters/codex/request-reader.ts";
 import { WsTurn } from "../../plugin/src/adapters/codex/ws.ts";
-import { capacityFixture, capacityPng } from "./eval-v20-capacity.ts";
-import { appendLayout, wsPair } from "./eval-v20-wire-long.ts";
+import { capacityFixture, capacityPng } from "./codex-capacity-fixture.ts";
+import { appendLayout, wsPair } from "./codex-wire-fixture.ts";
 import { line, startThread, THREAD, turn } from "./testfixtures.ts";
 
 type Item = Record<string, any>;

@@ -15,7 +15,7 @@ import { PLUGIN_ID } from "../../plugin/src/adapters/codex/install.ts";
 import { callListen, handleAudioRpc, listenDeclaration } from "../../plugin/src/audio-rpc.ts";
 import { MediaStore } from "../../plugin/src/core/media/store.ts";
 import { toolsFor } from "../../plugin/src/mcp-codex.ts";
-import { sample } from "../transport/astra-clips.ts";
+import { sample } from "../transport/audio-clips.ts";
 import { audioFixture } from "./media-relay-fixture.ts";
 
 const skip = !["win32", "linux"].includes(process.platform);

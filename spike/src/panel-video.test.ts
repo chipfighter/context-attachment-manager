@@ -11,7 +11,7 @@ import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { previewVideo, probeVideo } from "../../plugin/src/core/media/video-decode.ts";
-import { makeVideoBank, videoEdges } from "../transport/c6-scene.ts";
+import { makeVideoBank, videoEdges } from "../transport/media-video-fixture.ts";
 
 const enabled = process.env.CAM_TEST_VIDEO_PANEL === "1";
 const root = resolve(import.meta.dirname, "../..");
@@ -105,7 +105,7 @@ test("video review is opt-in and thread-local, seeks both cuts, and discards sta
     assert.equal(await evaluate("videoDialog.scrollWidth <= videoDialog.clientWidth && document.body.scrollWidth <= innerWidth"), true);
     const { data } = await send("Page.captureScreenshot", { format:"png" });
     mkdirSync(join(root, "local"), {recursive:true});
-    writeFileSync(join(root, "local/c6-panel-" + name + ".png"), Buffer.from(data, "base64"));
+    writeFileSync(join(root, "local/video-panel-" + name + ".png"), Buffer.from(data, "base64"));
   };
   await viewport(820, 740);
   await send("Page.addScriptToEvaluateOnNewDocument", {source: "window.bank=" + JSON.stringify(bank) + ";" + `

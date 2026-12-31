@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { WsTurn } from "../../plugin/src/adapters/codex/ws.ts";
 import { rewriteWsInput } from "../../plugin/src/adapters/codex/ws-input.ts";
-import { capacityFixture } from "./eval-v20-capacity.ts";
+import { capacityFixture } from "./codex-capacity-fixture.ts";
 import { line, THREAD } from "./testfixtures.ts";
 
 type Item = Record<string, any>;

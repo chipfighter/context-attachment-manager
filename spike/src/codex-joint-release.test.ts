@@ -5,7 +5,7 @@ import {tmpdir} from "node:os";
 import test,{type TestContext} from "node:test";
 import {rewriteBody} from "../../plugin/src/adapters/codex/engine.ts";
 import {logToolFor} from "../../plugin/src/adapters/codex/tool-logs.ts";
-import {capacityFixture} from "./eval-v20-capacity.ts";
+import {capacityFixture} from "./codex-capacity-fixture.ts";
 import {line,turn,THREAD} from "./testfixtures.ts";
 
 const rows=Array.from({length:360},(_,i)=>
