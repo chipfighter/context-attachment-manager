@@ -77,7 +77,13 @@ HTTP/2 响应已开始且检测到上游截断时，沿用协议重置后的连�
 
 **取图与分批。** [本地图片计划](../plugin/src/adapters/codex/image-batch.ts)使用索引中的 Base64 长度、实际标签、缺项和 MIME 类型计算响应大小。[标准输入输出服务](../plugin/src/plugin-server.ts)按 JSON-RPC 编号和 UTF-8 换行扣除封装开销，发送前再检查整行。超过 16 MiB 时整次只发有序 `steps`，每步为一组 `ids` 或一项 `tooLarge`。计划本身过长时用 `splitAt` 指出拆分位置。Code Mode 需转发文字和图片，按计划发起新调用。每次都重新检查绑定、选择和原件，分批通知不算交付或比较完成。见[标准输入输出和边界测试](../spike/src/codex-image-batch.test.ts)。
 
-**面板缩略图。** [视区调度](../plugin/src/panel/panel.html)先加载可见行，再预取上下各 200 像素，网格最多三个在途请求。预览优先。宿主误报隐藏时只为实际交互补载可见行。按会话、图片版本与每次预览的对象身份丢弃迟到结果，切换视图后重新计算待取项。临时错误延迟重试一次。缩略图与模型取原图相互独立。[Codex 面板](../plugin/src/adapters/codex/panel.ts)每次复查当前记录，仅在同一线程的每条已解析记录仍为原对象时复用最近的索引，原件仍需回读。网格可缩小 PNG 和[单扫描基线 JPEG](../plugin/src/core/jpeg-thumbnail.ts)。带方向信息、渐进式或不支持的格式经浏览器显示原图。见[网格交互](../spike/src/panel-state.test.ts)和[JPEG 验证](../spike/src/jpeg-thumbnail.test.ts)。
+**Codex 面板的历史缓存。** [面板](../plugin/src/adapters/codex/panel.ts)的列表、勾选和预览共用[精简的分段记录](../plugin/src/adapters/codex/panel-record.ts)。保留图片位置、摘要、调用顺序、音画分组和搜索所需的内容，跳过重复事件正文、音频数据和纯文本工具输出。每次上下文压缩只记录保留的图片键，缺少稳定标识的图片仍按内容和出现顺序计算。每次请求重新定位末段、核对文件和继承范围，普通追加从上一条完整记录之后继续。只有同一会话的可见记录逐条仍为同一对象时才复用编号。标题、选择和请求统计单独读取，预览按位置回读原图并核对内容。面板记录和完整历史共用内存预算，分开缓存。见[跨段读取量](../spike/src/codex-panel-cache.test.ts)、[面板与完整索引对照](../spike/src/codex-panel-parity.test.ts)及[长行边界](../spike/src/jsonl.test.ts)。
+
+**重启后跳过大字段。** 对可见范围至少 8 MiB 的未压缩文件，常规历史扫描和面板读取可在本机生成[分段索引](../plugin/src/adapters/codex/panel-cache.ts)。索引只保存位置、长度、文件状态、图片尺寸和摘要。面板按当前继承截止点回读行，检查文件身份、索引校验和、行边界和保留区间的摘要，跳过已经索引的媒体正文、重复事件及压缩记录。只在面板中使用这些提示。模型取图、权限核验和请求改写仍读取完整记录。索引缺失、损坏、文件替换或截断时回退到普通扫描。文件增长与内存缓存一样依赖宿主追加约定，不能通过首尾抽样排除中间改写。预览时原图校验失败会丢弃该页缓存，下次从原始记录重建。每份索引最多 4 MiB，代理按 64 MiB 独立预算清理。见[重启、分叉与失效测试](../spike/src/codex-panel-restart.test.ts)。
+
+**子任务列表。** 每次刷新只查一次会话目录来定位所有子任务。文件状态未变时复用名称和上次请求的显示摘要。权限和继承关系单独核验，不读取显示缓存。见[子任务刷新测试](../spike/src/codex-panel-cache.test.ts)。
+
+**面板缩略图。** [视区调度](../plugin/src/panel/panel.html)先加载可见行，再预取上下各 200 像素，网格最多三个在途请求。预览优先。宿主误报隐藏时只为实际交互补载可见行。按会话、图片版本与每次预览的对象身份丢弃迟到结果，切换视图后重新计算待取项。临时错误延迟重试一次。缩略图与模型取原图相互独立。网格可缩小 PNG 和[单扫描基线 JPEG](../plugin/src/core/jpeg-thumbnail.ts)。带方向信息、渐进式或不支持的格式经浏览器显示原图。见[网格交互](../spike/src/panel-state.test.ts)和[JPEG 验证](../spike/src/jpeg-thumbnail.test.ts)。
 
 [改写入口](../plugin/src/adapters/codex/engine.ts)通过任务和轮次选择历史。[请求索引](../plugin/src/adapters/codex/request-index.ts)用消息顺序、标识与压缩边界定位本次请求对应的前缀。面板读取完整时间线，普通取图在能定位时截止于对应调用或轮次。分叉时要验证父记录前缀，重试时不能直接使用磁盘上最新的整条时间线。大图按需要读取，避免为比较位置而序列化全部内容。
 

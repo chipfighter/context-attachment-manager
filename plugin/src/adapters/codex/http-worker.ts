@@ -4,7 +4,8 @@ import { PassThrough } from "node:stream";
 import { isMarkedAsUntransferable, parentPort, type MessagePort } from "node:worker_threads";
 import { describeBody } from "../../core/engine/describe-body.ts";
 import { BodyTooLarge, readManagedBody } from "../../core/engine/request-body.ts";
-import { pixelCacheDirOf } from "../../core/paths.ts";
+import { dataDir, pixelCacheDirOf } from "../../core/paths.ts";
+import { setPanelCacheProducer } from "./panel-cache.ts";
 import { setPixelCache } from "../../core/pixels.ts";
 import { imageSizesOf, rewriteBody } from "./engine.ts";
 import { rewriteCodexStream } from "./http-stream.ts";
@@ -154,6 +155,7 @@ function waitForStatus(port: MessagePort, hint: ReturnType<ReplayPressure["open"
 
 if (parentPort) {
   setPixelCache(pixelCacheDirOf());
+  setPanelCacheProducer(dataDir());
   parentPort.on("message", (start: Start) => { void run(start); });
   parentPort.postMessage("ready");
 }

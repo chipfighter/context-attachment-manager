@@ -46,6 +46,7 @@ import { checkForkPost } from "./adapters/codex/fork-http.ts";
 import { codexHistoryLimit, codexRequestReader } from "./adapters/codex/request-reader.ts";
 import { HttpRewriters, WorkerStartFailed, WorkerUnavailable } from "./adapters/codex/http-pool.ts";
 import { smallOpening, withHistoryCache } from "./adapters/codex/thread-index.ts";
+import { setPanelCacheProducer } from "./adapters/codex/panel-cache.ts";
 import { codexSession } from "./adapters/codex/session-chain.ts";
 import { reviewReadBytes } from "./core/handoff/native.ts";
 import { manageSocket, type WsPreview } from "./adapters/codex/ws.ts";
@@ -172,6 +173,7 @@ export async function runProxy(trial?: TransportTrial, observeInput?: (json: str
   };
   const claudeFetches = projectIdentities.claude;
   setPixelCache(pixelCacheDirOf());
+  setPanelCacheProducer(root);
   // v0.4: NO_PROXY may name one upstream host and not the other. v0.12: read again after a minute, so turning the
   // system proxy on or off (a VPN app does) reaches a running engine; it used to keep the setting it started with.
   // Refresh the OS proxy setting asynchronously in a single background flight so /__cam/health and request paths
