@@ -171,6 +171,14 @@ function onlyPdf(parts: Json[]): string | null {
   return paths.size === 1 ? baseName([...paths][0]) : null;
 }
 
+// When present these IDs identify an occurrence without hashing the body
+// again in each successive replacement history.
+export function explicitImageKey(item: Json, n: number): string | null {
+  if (typeof item.id === "string" && item.id) return `${item.id}#${n}`;
+  if (typeof item.call_id === "string" && item.call_id) return `${item.type}:${item.call_id}#${n}`;
+  return null;
+}
+
 export function findImages(items: Json[], allowRef = false): ImageRef[] {
   const calls = new Map<string, Json>();
   const seenFallback = new Map<string, number>();
@@ -180,8 +188,8 @@ export function findImages(items: Json[], allowRef = false): ImageRef[] {
     if ((item.type === "function_call" || item.type === "custom_tool_call") && item.call_id) calls.set(item.call_id, item);
     const turnId: string | null = item.internal_chat_message_metadata_passthrough?.turn_id ?? null;
     const keyFor = (n: number, contentId: string) => {
-      if (typeof item.id === "string" && item.id) return `${item.id}#${n}`;
-      if (typeof item.call_id === "string" && item.call_id) return `${item.type}:${item.call_id}#${n}`;
+      const explicit = explicitImageKey(item, n);
+      if (explicit) return explicit;
       const base = `${item.type}:${item.role ?? ""}:${turnId ?? ""}:${contentId}`;
       const seen = seenFallback.get(base) ?? 0;
       seenFallback.set(base, seen + 1);

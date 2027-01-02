@@ -111,7 +111,7 @@ curl -fsSL https://github.com/chipfighter/context-attachment-manager/releases/la
 
 The command installs the plugin with Codex's own command line and points Codex at the plugin's local engine. Restart Codex afterwards. Run it again later to upgrade.
 
-The GitHub release installers target the release commit. For this version, [v0.24.0](https://github.com/chipfighter/context-attachment-manager/releases/tag/v0.24.0) also provides **Source code (zip)** for the terminal commands below. Extracting the source alone leaves your installation unchanged.
+The GitHub release installers target the release commit. For this version, [v0.24.1](https://github.com/chipfighter/context-attachment-manager/releases/tag/v0.24.1) also provides **Source code (zip)** for the terminal commands below. Extracting the source alone leaves your installation unchanged.
 
 What it changes in Codex:
 
@@ -522,5 +522,7 @@ Use `cam video status <thread-id>` to check access. Replace `status` with `revok
 ### Storage and privacy
 
 Your selections and logs stay in the data folder: `%USERPROFILE%\.codex-attachment-manager` on Windows, `~/Library/Application Support/codex-attachment-manager` on macOS, `~/.local/share/codex-attachment-manager` on Linux. It holds selections, request statistics (sizes and counts, never content), logs (no conversation content or credentials) and the backup of `config.toml`. It can also hold saved files and the active marketplace for a local Git installation. Before deleting it, uninstall dependent plugins and keep any versions you still need.
+
+For large Codex conversations, `cache/panel-v1` stores file positions, lengths, timestamps, image dimensions and hashes. This helps the panel reopen without reading large media fields again. The cache contains no message text or media files. CAM can rebuild it from the original conversation. The first scan can take longer. The engine trims this cache to a 64 MiB budget.
 
 The private `state/handoff` directory holds a local signing key, opt-out settings and indexes of session and turn references, verification hashes and timing data. CAM reads original uploads and decisions from the clients’ own records. It stores no extra image library or transcript in these indexes. Review references expire seven days after the last recorded change. PNG handoff entries expire seven days after the upload or a linked change of decision. A lookup does not extend that period. The CLI’s `handoff off` command clears the affected references.

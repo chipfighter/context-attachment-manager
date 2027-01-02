@@ -27,6 +27,8 @@ import { zstdDecompressSync } from "node:zlib";
 import { sqliteHome } from "./codexconfig.ts";
 import { SEGMENT_NAME, segmentHeads, validCut } from "./segments.ts";
 import { inferRecalled } from "./recalled.ts";
+import { notePanelFields, panelCompactionKeys, panelRecord } from "./panel-record.ts";
+import { PanelCache, PanelCacheMiss, panelKeyDigest, restoredPicture, type PanelSlice } from "./panel-cache.ts";
 import { nativeVideoImageKeys } from "./video-native.ts";
 import { findImages, type ImageRef } from "../protocols/openai-responses/images.ts";
 import { record as jsonObject, matchesMemberCount, unambiguousJson } from "../protocols/json-fields.ts";
@@ -185,6 +187,21 @@ type Source = {
 const sources = new WeakMap<object, Source>();
 const contextProofs = new WeakMap<object, { source: Source; digest: string }>();
 const deferredImageUrls = new WeakMap<object, (matchingInput?: boolean) => string>();
+const panelKept = new WeakMap<Parsed, string[]>();
+const hashedPanelKeys = new WeakSet<Parsed>();
+const panelOrigins = new WeakMap<object, string>();
+const stalePanels = new Set<string>();
+
+// An edit followed by growth can look like an append at both boundaries.
+// If the original no longer matches, never serve the old bytes or keep trying
+// that page's stale preview offsets. The next panel read rebuilds it.
+export function invalidatePanelImage(item: object) {
+  const file = panelOrigins.get(item);
+  if (!file) return;
+  files.delete("panel\0" + file);
+  if (stalePanels.size >= 128) stalePanels.delete(stalePanels.values().next().value!);
+  stalePanels.add(file);
+}
 
 function audioParts(item: Json): Json[] | undefined {
   if (Array.isArray(item.output)) return item.output;
@@ -289,7 +306,23 @@ const FORK_ROW_BYTES = 16 * 1024 ** 2;
 const FORK_COMPACTION_BYTES = 48 * 1024 ** 2;
 
 type RowCache = Pick<FileCache, "weight" | "records" | "firstInvalid">;
-function parseRecord(line: Buffer, offset: number, file: string, cache: RowCache, parsed?: Json, socket: boolean | "worker" = false): void {
+function parseRecord(line: Buffer, offset: number, file: string, cache: RowCache, parsed?: Json,
+  mode: boolean | "worker" | "panel" = false, capture?: PanelCache, slice?: PanelSlice): void {
+  const panel = mode === "panel";
+  if (panel && slice?.event) {
+    cache.records.push({ offset, type: "event_msg", payload: {}, timestamp: null });
+    cache.weight += 512;
+    return;
+  }
+  if (panel && slice?.kept) {
+    const marker = { offset, type: "compacted", payload: { replacement_history: [] }, timestamp: null };
+    panelKept.set(marker, slice.kept);
+    hashedPanelKeys.add(marker);
+    cache.records.push(marker);
+    cache.weight += 512 + 272 * slice.kept.length;
+    return;
+  }
+  const socket = panel ? false : mode;
   const compactAll = parsed !== undefined;
   // A compaction can repeat many large ASCII media strings alongside
   // non-ASCII text. Count ASCII delimiters in a one-byte view and let
@@ -318,9 +351,24 @@ function parseRecord(line: Buffer, offset: number, file: string, cache: RowCache
     (record.type === "response_item" && (!record.payload?.type || typeof record.payload.type !== "string"))) {
     cache.firstInvalid ??= offset;
   }
-  // Only the separate worker transport index can drop duplicate event
-  // bodies and accounting details. It consumes their positions and kinds.
-  // Permissions, handoff and the general reader keep their own full rows.
+  // Project only for the dedicated panel cache. The general reader, handoff
+  // and all verification paths keep their own rows.
+  if (capture && binary) notePanelFields(capture, record, line, offset, binary, panel);
+  if (panel) {
+    if (record.type === "compacted" && Array.isArray(record.payload?.replacement_history)) {
+      // Keep each marker, since a fork can end before a later compaction.
+      const marker = { offset, type: "compacted", payload: { replacement_history: [] }, timestamp: null };
+      const keys = panelCompactionKeys(record.payload.replacement_history, binary);
+      if (binary) capture?.finishLine(line, offset, keys);
+      const serialized = JSON.stringify(keys);
+      panelKept.set(marker, JSON.parse(serialized));
+      cache.records.push(marker);
+      cache.weight += 512 + serialized.length * 4;
+      return;
+    }
+    record = panelRecord(record);
+  }
+  // The worker transport index consumes these events' positions and kinds.
   // scanPage still hashes every original byte, including these rows.
   if (structure && !large && (record.type === "token_usage_record" || (record.type === "event_msg" &&
       (record.payload.type === "item_completed" || record.payload.type === "token_count"))) &&
@@ -334,21 +382,28 @@ function parseRecord(line: Buffer, offset: number, file: string, cache: RowCache
   }
   if (structure) cache.weight += structure.weight;
   let retained = line.length;
+  let longTextBytes = 0;
   let replacementMedia = 0;
   let strings = 0;
   let hasAudio = false;
-  const source: Source = { file, offset, length: line.length };
-  if (!compactAll && record.type === "turn_context" && record.payload && typeof record.payload === "object")
+  const source: Source = { file, offset, length: slice?.length ?? line.length };
+  if (!panel && !compactAll && record.type === "turn_context" && record.payload && typeof record.payload === "object")
     contextProofs.set(record.payload, { source, digest:createHash("sha256").update(line).update("\n").digest("hex") });
   if (compactAll && (!record.payload || typeof record.payload !== "object")) throw new Error("missing rollout payload");
-  if ((compactAll || line.length >= 4096) && record.payload && typeof record.payload === "object") {
+  if ((panel || compactAll || line.length >= 4096) && record.payload && typeof record.payload === "object") {
     const deferred: { path: string[]; digest?: ReturnType<typeof imageDigest>; pixels?: string | null; check?: boolean }[] = [];
     function visit(value: Json, path: string[]): void {
       for (const [key, child] of Object.entries(value)) {
         if (child && typeof child === "object") { visit(child, [...path, key]); continue; }
         if (typeof child !== "string") continue;
         const bytes = child.length === 36 ? binary?.get(child) : undefined;
-        if (!bytes && !compactAll && child.length < 4096) continue;
+        if (capture && bytes && record.type === "response_item" && key === "audio_url") capture.skip(line, bytes);
+        // The panel keeps positions and types for native video grouping.
+        // It never reads audio. Defer even small images to verify a preview
+        // against its own original record on every grid read.
+        if (panel && key === "audio_url") { value[key] = ""; continue; }
+        if (!bytes && !compactAll && child.length < 4096 &&
+            !(panel && (key === "image_url" || (key === "result" && child)))) continue;
         const head = bytes ? bytes.subarray(0, 512).toString("latin1") : child;
         const inline = key === "image_url" && (value.type === "input_image" || value.type === "output_image")
           ? /^data:([^;,]+);base64,/.exec(head) : null;
@@ -357,14 +412,16 @@ function parseRecord(line: Buffer, offset: number, file: string, cache: RowCache
         const generated = key === "result" && value.type === "image_generation_call";
         // Events can repeat entire tool logs or media under different keys.
         // Opaque reasoning isn't used to align requests (compaction markers are).
-        const check = !compactAll && (record.type === "event_msg" ||
+        const check = !panel && !compactAll && (record.type === "event_msg" ||
           (record.type === "response_item" && value.type === "reasoning" && key === "encrypted_content"));
         if (!inline && !audio && !generated && !check && !(record.type === "event_msg" && path.includes("images"))) {
           // Long text occupies one or two bytes per code unit. Reserve the
           // higher object estimate for structure, keys and short strings.
           if (!compactAll) {
             if (bytes) value[key] = bytes.toString("latin1");
-            retained -= bytes?.length ?? Buffer.byteLength(child);
+            const length = bytes?.length ?? Buffer.byteLength(child);
+            retained -= length;
+            if (panel) longTextBytes += length;
             strings += bytes ? bytes.length + 128 : child.length * (/[^\x00-\xff]/.test(child) ? 2 : 1) + 128;
           }
           continue;
@@ -372,11 +429,14 @@ function parseRecord(line: Buffer, offset: number, file: string, cache: RowCache
         if (audio) hasAudio = true;
         const data = bytes ? bytes.subarray(inline?.[0].length ?? 0) : inline ? child.slice(inline[0].length) : child;
         const mime = inline?.[1] ?? "image/png";
-        const digest = (inline || generated) && !check ?
+        const cached = panel && (inline || generated) ? restoredPicture(slice, child) : undefined;
+        const digest = cached ? { contentId: cached.image[0], mime, base64Chars: cached.bytes - (inline?.[0].length ?? 0),
+          width: cached.image[2], height: cached.image[3] } : (inline || generated) && !check ?
           imageDigest(value, data, socket === "worker" ? JSON.parse(JSON.stringify(mime)) : mime) : undefined;
-        deferred.push({ path: [...path, key], digest,
-          pixels: digest ? pixelHashOfData(digest, typeof data === "string" ? data :
-            () => Buffer.from(data.toString("latin1"), "base64"), socket === "worker" ? 12_000_000 : undefined) : null, check });
+        const pixels = cached ? cached.image[1] : digest ? pixelHashOfData(digest, typeof data === "string" ? data :
+          () => Buffer.from(data.toString("latin1"), "base64"), socket === "worker" ? 12_000_000 : undefined) : null;
+        if (capture && bytes && digest && record.type === "response_item") capture.skip(line, bytes, digest, pixels);
+        deferred.push({ path: [...path, key], digest, pixels, check });
         const released = compactAll ? child.length : (bytes?.length ?? Buffer.byteLength(child)) - 128;
         retained -= released;
         if (large && path[0] === "replacement_history") replacementMedia += released;
@@ -387,9 +447,16 @@ function parseRecord(line: Buffer, offset: number, file: string, cache: RowCache
     // Only deferred media may exceed the ordinary per-row allowance.
     // Check before detaching the retained fields with a JSON round trip.
     if (large && line.length - replacementMedia > FORK_ROW_BYTES) throw Error("long fork record");
-    if (deferred.length) {
+    if (deferred.length || panel) {
       // Detach short parsed strings that V8 may represent as slices of a large JSON source.
-      record = JSON.parse(JSON.stringify(record));
+      const serialized = JSON.stringify(record);
+      if (panel) {
+        // Charge only the retained projection and the deferred locators.
+        // Measuring after installing the getters would fetch every original.
+        retained = Buffer.byteLength(serialized) - longTextBytes + deferred.length * 192;
+      }
+      record = JSON.parse(serialized);
+      if (panel && deferred.length) panelOrigins.set(record.payload, file);
       const proof = deferred.some(d => d.check) ? createHash("sha256").update(line).update("\n").digest("hex") : undefined;
       for (const { path, digest, pixels, check } of deferred) {
         let owner = record.payload;
@@ -406,7 +473,7 @@ function parseRecord(line: Buffer, offset: number, file: string, cache: RowCache
     }
   }
   // Bind even small, non-deferred clips to the complete original line.
-  if (record.type === "response_item" && record.payload && typeof record.payload === "object") {
+  if (!panel && record.type === "response_item" && record.payload && typeof record.payload === "object") {
     hasAudio ||= audioParts(record.payload)?.some(part => part?.type === "input_audio") ?? false;
     sources.set(record.payload, source);
   }
@@ -542,17 +609,19 @@ function readForkLines(file: string | number, start: number, end: number, visit:
 }
 
 type SocketScan = { stamp: FileStamp; remaining: number; weightLimit?: number; child:boolean };
-function scanPage(plain: string, until: number, socket?: SocketScan): FileCache {
+function scanPage(plain: string, until: number, mode?: SocketScan | "panel", disk?: { root: string; fresh?: boolean }): FileCache {
+  const panel = mode === "panel";
+  const socket = panel ? undefined : mode;
   const file = existing(plain);
   if (!file) throw missing(plain);
   const stat = statSync(file);
   if (socket && (file !== plain || !sameFile(socket.stamp, stat))) throw Error("fork changed");
-  const request = requests.getStore();
+  const request = panel ? undefined : requests.getStore();
   // The normal reader can advance concurrently, including beyond a
   // parent's cut. Share one eviction budget but never mix proof domains.
   const weightLimit = socket?.weightLimit;
   const worker = weightLimit !== undefined;
-  const cacheKey = worker ? "worker-fork\0" + file : socket ? "fork\0" + file : file;
+  const cacheKey = panel ? "panel\0" + file : worker ? "worker-fork\0" + file : socket ? "fork\0" + file : file;
   const local = request?.pages?.get(cacheKey);
   let cache = (local instanceof WeakRef ? local.deref() : local) ?? files.get(cacheKey);
   const compressed = file.endsWith(".zst");
@@ -622,11 +691,13 @@ function scanPage(plain: string, until: number, socket?: SocketScan): FileCache 
     const next: FileCache = { ...cache, records: cache.records.slice(), socketDigest: undefined,
       size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs };
     let prefix: FileCache | undefined;
-    const visit = (line: Buffer, offset: number) => {
+    let capture: PanelCache | undefined;
+    const visit = (line: Buffer, offset: number, slice?: PanelSlice) => {
       const { weight, firstInvalid } = next;
       const count = next.records.length;
       if (socket && count >= socket.remaining) throw Error("too many fork records");
-      parseRecord(line, offset, file, next, undefined, worker ? "worker" : !!socket);
+      parseRecord(line, offset, file, next, undefined, panel ? "panel" : worker ? "worker" : !!socket, capture, slice);
+      capture?.finishLine(line, offset);
       if (worker && next.weight > weightLimit) throw Error("large fork index");
       if (socket && next.firstInvalid !== undefined) throw Error("invalid fork record");
       hash?.update(line).update("\n");
@@ -667,7 +738,22 @@ function scanPage(plain: string, until: number, socket?: SocketScan): FileCache 
           work.scanned += end - cache.parsedTo;
           work.scanMs += performance.now() - started - (work.openMs - prior);
         }
-      } else next.parsedTo = readLines(source, cache.parsedTo, end, visit);
+      } else {
+        const hints = !socket && end - cache.parsedTo >= 65536 ? PanelCache.start(file, stat, end, disk?.root) : undefined;
+        let start = cache.parsedTo;
+        if (panel && hints && disk && !disk.fresh && !start && !stalePanels.has(file)) {
+          try { start = hints.restore(end, visit); }
+          catch (error) {
+            if (!(error instanceof PanelCacheMiss)) throw error;
+            return scanPage(plain, until, "panel", { root: disk.root, fresh: true });
+          }
+        }
+        capture = hints;
+        next.parsedTo = readLines(source, start, end, visit);
+        const invalidated = panel && (disk?.fresh === true || stalePanels.has(file));
+        if (next.firstInvalid === undefined) hints?.save(cache.parsedTo, next.parsedTo, invalidated);
+        if (panel) stalePanels.delete(file);
+      }
       next.scannedTo = end;
     }
     if (hash && next.parsedTo === end) next.socketDigest = hash.digest("hex");
@@ -890,7 +976,7 @@ function verifyPage(page: FileCache, owner: string, segment: string, end: number
 
 // Walk backwards once and join in history order. Only the panel's permissive
 // read may report a missing parent and continue after a second directory walk.
-function effective(tree: Tree, head: string, strict: boolean, missing: string[] | null): Parsed[] {
+function effective(tree: Tree, head: string, strict: boolean, missing: string[] | null, readPage: typeof records): Parsed[] {
   const seen = new Set<string>();
   const pages: Parsed[][] = [];
   const ordinals = new Map<Parsed[], number>();
@@ -904,7 +990,7 @@ function effective(tree: Tree, head: string, strict: boolean, missing: string[] 
       const file = tree.segments.get(id);
       if (!file) throw Object.assign(new Error(`rollout segment not found: ${id}`), { code: "ENOENT" });
       const readUntil = pending ? Math.max(end, ...pending.parents.map(p => p.end_byte_offset)) : end;
-      page = records(file, readUntil);
+      page = readPage(file, readUntil);
       // A move is fine. If both paths still exist, a bare number could refer
       // to either version. Plain and compressed forms of one path count once.
       const paths = tree.duplicates?.get(id);
@@ -1178,6 +1264,7 @@ export function buildIndex(threadId: string, history: Parsed[], options: { chron
   const summaries = new Set<number>();
   let recentReply = -1;
   const latest = history.findLast(record => record.type === "compacted" && Array.isArray(record.payload.replacement_history));
+  const hashed = latest && hashedPanelKeys.has(latest);
   // v0.10: the latest compaction of Codex: how many items came before it, and the images of the history it kept.
   let compaction: { before: number; kept: Set<string>; notes: Map<string, Notes> } | null = null;
   const interrupted = new Set<number>();
@@ -1185,8 +1272,10 @@ export function buildIndex(threadId: string, history: Parsed[], options: { chron
     if (record.type === "compacted" && Array.isArray(record.payload.replacement_history)) {
       if (recentReply >= 0 && summaryReply(items[recentReply], record.payload.message)) summaries.add(recentReply);
       recentReply = -1;
-      if (record === latest)
-        compaction = { before: items.length, kept: new Set(findImages(record.payload.replacement_history).map((ref) => ref.key)), notes: new Map() };
+      if (record === latest) {
+        const keys = panelKept.get(record) ?? findImages(record.payload.replacement_history).map(ref => ref.key);
+        compaction = { before: items.length, kept: new Set(keys), notes: new Map() };
+      }
     }
     if (record.type === "event_msg" && record.payload.type === "task_started" && record.payload.turn_id) {
       current = record.payload.turn_id;
@@ -1247,7 +1336,7 @@ export function buildIndex(threadId: string, history: Parsed[], options: { chron
       if (alias) aliases.set(alias, original);
       copies.set(ref.key, { key: ref.key, of: original.id, turn,
         ...(alias ? { alias } : {}),
-        ...(compaction && ref.item < compaction.before ? { compacted: !compaction.kept.has(ref.key), item: ref.item } : {}) });
+        ...(compaction && ref.item < compaction.before ? { compacted: !compaction.kept.has(hashed ? panelKeyDigest(ref.key) : ref.key), item: ref.item } : {}) });
       continue;
     }
     const entry: IndexedImage = { ...ref, id: nextId(ref.item), turn, bytes: Math.floor((ref.base64Chars * 3) / 4), pixelSha256 };
@@ -1279,7 +1368,8 @@ export function buildIndex(threadId: string, history: Parsed[], options: { chron
     if (entry.name) remember(entry);
     else entry.name = (entry.pixelSha256 && named.get("pixels:" + entry.pixelSha256)) ?? named.get(entry.contentId) ?? null;
   }
-  if (compaction) for (const entry of images) if (entry.item < compaction.before && !compaction.kept.has(entry.key)) entry.compacted = true;
+  if (compaction) for (const entry of images)
+    if (entry.item < compaction.before && !compaction.kept.has(hashed ? panelKeyDigest(entry.key) : entry.key)) entry.compacted = true;
   return { threadId, images, byKey, turns: turnNumbers.size, turnNumbers, copies, notes, items, interrupted,
     ...(inherited ? { inheritedHistory: true } : {}), ...(conflicting ? { conflictingImageTurn: true } : {}),
     ...(nativeVideoKeys?.size ? { nativeVideoKeys } : {}),
@@ -1446,6 +1536,45 @@ export function sessionMetaOf(sessionsDir: string, threadId: string): Json | nul
   });
 }
 
+// Resolve the grid's child labels in one directory pass. Cache only display
+// names, never metadata used for permissions, ancestry or model requests.
+const panelNames = new LruCache<{ stamp: FileStamp; name: string | null }>(1024);
+export function panelChildNames(sessionsDir: string, children: string[]): Map<string, string | null> {
+  if (!children.length) return new Map();
+  let attempted = false;
+  return withSegments(sessionsDir, ({ segments }) => {
+    const retryMissing = !attempted;
+    attempted = true;
+    const result = new Map<string, string | null>();
+    for (const id of children) {
+      const plain = segments.get(id);
+      if (!plain) continue;
+      try {
+        const file = existing(plain);
+        if (!file) throw missing(plain);
+        const stamp = retryRead(() => statSync(file));
+        const prior = panelNames.get(file);
+        if (prior && sameFile(prior.stamp, stamp)) {
+          result.set(id, prior.name);
+          continue;
+        }
+        const first = firstRecord(plain);
+        if (first?.type !== "session_meta") continue;
+        const spawn = first.payload.source?.subagent?.thread_spawn;
+        const name = spawn?.agent_nickname ?? spawn?.agent_path?.split("/").pop() ?? null;
+        result.set(id, name);
+        if (name === null || (typeof name === "string" && name.length <= 128))
+          panelNames.set(file, { stamp, name: JSON.parse(JSON.stringify(name)) });
+      } catch (error) {
+        // A moved session warrants one directory refresh. A missing or
+        // unreadable label must never prevent browsing the other tasks.
+        if (retryMissing && (error as NodeJS.ErrnoException)?.code === "ENOENT") throw error;
+      }
+    }
+    return result;
+  });
+}
+
 const noteTakers = new LruCache<boolean>();
 
 // v0.8: whether a thread's model writes feature lines (docs/history/v0.8/plan.md): the user's own tasks and their forks, not a
@@ -1510,7 +1639,7 @@ function registeredHead(sessionsDir: string, threadId: string, heads: string[], 
 // The thread's model-visible history records, following paginated segments back through history_base.
 // A non-null list collects gaps for the panel after retrying moved files.
 // The model's strict path passes null, and a permanent gap fails the read.
-function readHistory(sessionsDir: string, threadId: string, missing: string[] | null): Parsed[] {
+function readHistory(sessionsDir: string, threadId: string, missing: string[] | null, readPage = records): Parsed[] {
   const cached = trees.get(sessionsDir);
   const read = (tree: Tree, gaps: string[] | null) => {
     const { segments, threadOf } = tree;
@@ -1525,7 +1654,7 @@ function readHistory(sessionsDir: string, threadId: string, missing: string[] | 
     const heads = segmentHeads(own, id => baseOf(firstRecord(segments.get(id)!) ?? undefined)?.thread_id);
     const head = heads.length > 1 ? registeredHead(sessionsDir, threadId, heads, segments) : heads[0];
     if (!head) throw new Error(`expected one latest rollout segment for ${threadId}, found ${heads.length}`);
-    return effective(tree, head, missing === null, gaps);
+    return effective(tree, head, missing === null, gaps, readPage);
   };
   try { return read(allSegments(sessionsDir), null); } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
@@ -1535,6 +1664,13 @@ function readHistory(sessionsDir: string, threadId: string, missing: string[] | 
 
 export function readThreadHistory(sessionsDir: string, threadId: string, missing: string[] = []): Parsed[] {
   return readHistory(sessionsDir, threadId, missing);
+}
+
+// Only for the grid and its controls. Resolve the current head, parent cuts,
+// file identities and append boundaries exactly as on a full panel read.
+export function readPanelHistory(sessionsDir: string, threadId: string, missing: string[], root: string): Parsed[] {
+  return readHistory(sessionsDir, threadId, missing,
+    (file, until = Infinity) => retryRead(() => scanPage(file, until, "panel", { root })));
 }
 
 export function readVerifiedThreadHistory(sessionsDir: string, threadId: string): Parsed[] {

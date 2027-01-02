@@ -1,7 +1,7 @@
 {
   "name": "codex-attachment-manager",
   "displayName": "Context Attachment Manager",
-  "version": "0.24.0",
+  "version": "0.24.1",
   "description": "Retrieve earlier images and PDF pages and continue a design review in a new chat. In the same project, automatic Codex handoff can send decisions and requested PNGs to the other provider. Project library access requires separate approval.",
   "author": {
     "name": "chipfighter"

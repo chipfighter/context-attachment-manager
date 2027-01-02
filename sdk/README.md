@@ -80,7 +80,7 @@ For Gemini, `compactGeminiMedia(body)` returns `{ body, omitted }`. Use it only 
 
 ## Same-machine projects
 
-Use SDK 0.3.0 and a trusted CAM 0.24.0 checkout or plugin installation on the same machine for `connectProject()`. The owner enables the physical project directory in CAM. The host and CAM need access to the same local CAM data directory.
+Use SDK 0.3.0 and a trusted CAM 0.24.1 checkout or plugin installation on the same machine for `connectProject()`. The owner enables the physical project directory in CAM. The host and CAM need access to the same local CAM data directory.
 
 In the host, generate a 32-byte secret once with `randomBytes(32)` from `node:crypto`. Keep it in your application's private key store and reuse it across restarts. Never put the secret in command arguments, environment variables, logs, prompts or tool arguments. Pass the raw bytes directly to the SDK. It derives the participant identity from this secret, the application ID and the tenant ID. Changing any of them requires fresh approval. Sessions for the same participant share its project grants.
 

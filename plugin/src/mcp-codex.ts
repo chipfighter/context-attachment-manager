@@ -24,6 +24,7 @@ import { nativeOwner, readNativeAudio } from "./adapters/codex/native-audio.ts";
 import { sideChatIndex } from "./adapters/codex/side-chat.ts";
 import { connectDirectly, useEngine, usesEngine } from "./adapters/codex/setup.ts";
 import { hasRollout, readThreadHistory, sessionMetaOf, sideChatOrigin, verifiedImages, type ThreadIndex } from "./adapters/codex/thread-index.ts";
+import { setPanelCacheProducer } from "./adapters/codex/panel-cache.ts";
 import { threadTitle } from "./adapters/codex/thread-names.ts";
 import { codexPlatform } from "./adapters/codex/update.ts";
 import { hasRef, makeReceipt } from "./core/handoff/receipt.ts";
@@ -398,6 +399,7 @@ export function createCodexHost(port: number): { host: McpHost<Json | Promise<Js
   ensureAutoDefault(selectionDirOf());
   setupState(); // what Codex read when it started this session
   setPixelCache(pixelCacheDirOf());
+  setPanelCacheProducer(dataDir());
   startUpdater("codex", () => codexPlatform(), {
     running: versionOf(),
     onResult: (outcome) => { if (outcome.ran) logMcp({ event: "update", host: "codex", ...outcome.status }); },

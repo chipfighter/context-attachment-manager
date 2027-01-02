@@ -2,6 +2,31 @@
 
 When a version is released, its section here becomes the GitHub release notes.
 
+## [0.24.1] - 2027-01-02
+
+The Codex attachment panel opens faster in long conversations and spends less time loading thumbnails while you scroll.
+
+### Fixes
+
+- **Large histories.** The panel reuses a compact image timeline across previews, selection changes and refreshes. As new messages arrive, it reads the added records and checks the current branch.
+- **Reopening a conversation.** CAM saves positions and hashes so the panel can skip large media fields after a restart. The first scan can still take time. If the index is missing or damaged, CAM rebuilds it from the original history.
+- **Subagents.** Refreshing a large task list now reuses unchanged names and request summaries. If one subagent’s name is temporarily unavailable, you can still browse the rest of the panel.
+
+### After updating
+
+[Update CAM](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.1/INSTALL.md#update) and fully restart Codex. No settings changes are needed.
+
+更新后请完全退出并重新打开 Codex。长会话的面板会复用本机索引，加快缩略图、子任务列表和重启后的加载。首次建立索引仍需读取历史。
+
+<details>
+<summary>Cache and verification</summary>
+
+The local panel cache contains file positions, lengths, timestamps, image dimensions and hashes. It stores no message text or media files. The engine trims the cache to a 64 MiB budget. Previews check the original image, and model requests still use the full history reader.
+
+Tests cover [reopening and cache recovery](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.1/spike/src/codex-panel-restart.test.ts), [subagent lists and fork boundaries](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.1/spike/src/codex-panel-cache.test.ts) and [comparison with the full image timeline](https://github.com/chipfighter/context-attachment-manager/blob/v0.24.1/spike/src/codex-panel-parity.test.ts).
+
+</details>
+
 ## [0.24.0] - 2026-12-30
 
 CAM can reuse more of a long Codex conversation when you return to earlier images or continue work in a fork.

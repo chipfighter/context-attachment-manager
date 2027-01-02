@@ -5,14 +5,17 @@
 // Input: thread id, the sessions directory (rollouts are only read) and the tool's data directory.
 // Output: PanelState; selection changes are written to <data dir>/selection/.
 
+import { statSync } from "node:fs";
+import { join } from "node:path";
+import { LruCache } from "../../core/memory.ts";
 import { childrenDirOf, dataDir, requestStatsDirOf, selectionDirOf } from "../../core/paths.ts";
 import { readRequestStats, type RequestStats } from "../../core/request-stats.ts";
-import { writeSelection } from "../../core/selection.ts";
+import { SESSION_KEY, writeSelection } from "../../core/selection.ts";
 import { askedIn, changedSelection, imageRevision, imageUrl, joinTurns, offKeys, panelStateOf, piece, sendInfo, type ChildInfo, type PanelState, type SelectionChange } from "../../panel/panel-state.ts";
 import { readChildren } from "./children.ts";
 import { canonicalSelection } from "./recalled.ts";
 import { effectiveSelection } from "./selection.ts";
-import { buildIndex, imageData, readThreadHistory, sessionMetaOf, type Parsed, type ThreadIndex } from "./thread-index.ts";
+import { buildIndex, imageData, invalidatePanelImage, panelChildNames, readPanelHistory, type Parsed, type ThreadIndex } from "./thread-index.ts";
 import { threadTitle } from "./thread-names.ts";
 
 type Json = Record<string, any>;
@@ -61,25 +64,48 @@ export function panelState(threadId: string, history: Record_[], index: ThreadIn
     codexTurnTexts(history), index.nativeVideoKeys);
 }
 
+// The engine replaces each statistics file atomically. Retain only the
+// display summary and recheck its file on every poll, including deletions.
+type ChildSummary = Pick<ChildInfo, "images" | "last">;
+const summaries = new LruCache<{ stamp: string; value: ChildSummary }>(1024);
+function childSummary(id: string, dir: string): ChildSummary {
+  const empty = { images: null, last: null };
+  if (!SESSION_KEY.test(id)) return empty;
+  const file = join(dir, id + ".json");
+  try {
+    const info = statSync(file, { throwIfNoEntry: false });
+    if (!info) return empty;
+    const stamp = [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs].join("/");
+    const previous = summaries.get(file);
+    if (previous?.stamp === stamp) return previous.value;
+    const stats = readRequestStats(id, dir);
+    if (!stats) return empty;
+    const images = stats.lastHttp?.images;
+    const value = { images: typeof images === "number" ? images : null, last: sendInfo(stats).last };
+    summaries.set(file, { stamp, value });
+    return value;
+  } catch { return empty; }
+}
+
 // v0.7: oldest first, as the engine first saw each one.
 function childrenOf(taskId: string, options: PanelOptions): ChildInfo[] {
   const root = options.dataRoot ?? dataDir();
-  return Object.entries(readChildren(taskId, childrenDirOf(root)))
+  const rows = Object.entries(readChildren(taskId, childrenDirOf(root)));
+  const statsDir = requestStatsDirOf(root);
+  const names = panelChildNames(options.sessionsDir, rows.filter(([, child]) => child.kind === "subagent").map(([id]) => id));
+  return rows
     .sort(([, a], [, b]) => a.at.localeCompare(b.at))
-    .map(([threadId, child]): ChildInfo => {
-      const stats = readRequestStats(threadId, requestStatsDirOf(root));
-      const spawn = child.kind === "subagent" ? sessionMetaOf(options.sessionsDir, threadId)?.source?.subagent?.thread_spawn : null;
-      const images = stats?.lastHttp?.images;
-      return { threadId, kind: child.kind, name: spawn?.agent_nickname ?? spawn?.agent_path?.split("/").pop() ?? null, startedAt: child.at, images: typeof images === "number" ? images : null, last: sendInfo(stats).last };
-    });
+    .map(([threadId, child]): ChildInfo => ({
+      threadId, kind: child.kind, name: names.get(threadId) ?? null, startedAt: child.at, ...childSummary(threadId, statsDir),
+    }));
 }
 
 // A thread with no rollout yet (new, or the panel opened outside a thread) simply has no images. An earlier part of
 // the history that is gone for good is left out and reported.
-function historyOf(threadId: string, sessionsDir: string): { history: Parsed[]; missing: string[] } {
+function historyOf(threadId: string, { sessionsDir, dataRoot }: PanelOptions): { history: Parsed[]; missing: string[] } {
   const missing: string[] = [];
   try {
-    return { history: readThreadHistory(sessionsDir, threadId, missing), missing };
+    return { history: readPanelHistory(sessionsDir, threadId, missing, dataRoot ?? dataDir()), missing };
   } catch (error) {
     if (error instanceof Error && error.message.startsWith("no rollout found")) return { history: [], missing };
     throw error;
@@ -88,8 +114,8 @@ function historyOf(threadId: string, sessionsDir: string): { history: Parsed[]; 
 
 function load(threadId: string, options: PanelOptions) {
   const root = options.dataRoot ?? dataDir();
-  const { history, missing } = historyOf(threadId, options.sessionsDir);
-  const index = buildIndex(threadId, history);
+  const { history, missing } = historyOf(threadId, options);
+  const index = imageIndex(threadId, history);
   const selection = canonicalSelection(index, effectiveSelection(threadId, options.sessionsDir, selectionDirOf(root)));
   const stats = readRequestStats(threadId, requestStatsDirOf(root));
   const title = threadTitle(options.sessionsDir, threadId, history);
@@ -125,9 +151,11 @@ function imageIndex(threadId: string, history: Parsed[]) {
 }
 
 export function imageFor(threadId: string, id: string, maxSide: number, options: PanelOptions) {
-  const { history } = historyOf(threadId, options.sessionsDir);
+  const { history } = historyOf(threadId, options);
   const index = imageIndex(threadId, history);
   const image = index.aliases?.get(id) ?? index.images.find((candidate) => candidate.id === id);
   if (!image) throw new Error(`${id} is not an image of this thread`);
-  return { id, threadId, revision: imageRevision(threadId, image), dataUrl: imageUrl(image, imageData(index.items!, image), maxSide) };
+  const data = imageData(index.items!, image);
+  if (data === null && image.base64Chars) invalidatePanelImage(index.items![image.item]);
+  return { id, threadId, revision: imageRevision(threadId, image), dataUrl: imageUrl(image, data, maxSide) };
 }
